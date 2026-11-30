@@ -28,8 +28,8 @@ import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/medi
 import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
-import { hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
-import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
+import { aliceLocalHandoffReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
+import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
 
 type BookingFollowup = { kind: "booking_followup"; version: 1; questions: string[]; startTime: string;
   payload?: AliceTurnPayload; messages?: string[] };
@@ -147,7 +147,7 @@ export async function processAliceAutonomousTurn(
     } });
   };
   let externalSendStarted = false;
-  let clarifyPregnancy = false;
+  let clinicalReply: string | null = null;
   try {
     if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed"); return "skipped"; }
     const audio = await deps.prepareAudio(turn, database, now());
@@ -169,12 +169,15 @@ export async function processAliceAutonomousTurn(
       && context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
       && context.source.type === "image" && !context.source.body.trim();
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
-    clarifyPregnancy = context.handoffReason === "clinical_safety" && context.prompt.UNIDADE === "SBC"
+    if (context.handoffReason === "clinical_safety" && context.prompt.UNIDADE === "SBC"
       && turn.origin === "inbound" && turn.attempts === 1 && turn.messagesJson === null
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
-      && pending.length === 1 && pending[0].id === context.source.id && context.source.type === "text"
-      && hasUnclearPregnancyReference(context.source.body);
-    if (context.handoffReason && !canClarifyAdImage && !clarifyPregnancy) return human(context.handoffReason);
+      && pending.at(-1)?.id === context.source.id && context.source.type === "text") {
+      if (pending.some((message) => message.type === "text" && hasActivePostoperativeDrain(message.body))) {
+        clinicalReply = aliceLocalHandoffReply("clinical_safety");
+      } else if (pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
+    }
+    if (context.handoffReason && !canClarifyAdImage && !clinicalReply) return human(context.handoffReason);
     let payload: AliceTurnPayload | null = bookingFollowup?.payload || readAliceTurnPayload(turn.messagesJson);
     let messages = payload?.proposal.resposta || bookingFollowup?.messages || (Array.isArray(turn.messagesJson) ? turn.messagesJson.filter((value): value is string => typeof value === "string") : []);
     if (turn.messagesJson !== null && !messages.length && !bookingFollowup) return human("model_requested", "invalid_persisted_sequence");
@@ -195,17 +198,12 @@ export async function processAliceAutonomousTurn(
         data: { messagesJson: payload || messages, usageRecorded: turn.usageRecorded || !turn.generationStartedAt } });
       return saved.count > 0;
     };
-    if (clarifyPregnancy) {
-      if (!await saveOperationalReply(SBC_PREGNANCY_CONTEXT_QUESTION)) return "skipped";
+    if (clinicalReply) {
+      if (!await saveOperationalReply(clinicalReply)) return "skipped";
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
-      const endolaserOpening = !context.handoffReason && !context.prompt.ANEXOS_NAO_INTERPRETADOS
-        && context.source.type === "text" && pending.length === 1 && pending[0].id === context.source.id
-        && pinkFridaySbcPromptOffer(context.prompt)?.key === "endolaser"
-        && pinkFridaySbcOfferFromPrefilledMessage(context.source.body, context.conversation.instance.unit)?.key === "endolaser";
       const operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-        : endolaserOpening ? "Oi! 😊 O Endolaser é feito com uma fibra fina que aplica o laser sob a pele. A fibra é introduzida por uma microincisão com anestesia local, sem uso de placas. O calor do laser atua sobre a gordura localizada na região tratada. Qual região você gostaria de avaliar?"
-        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt);
+        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt) || sbcEndolaserAdReply(context, pending);
       if (operationalReply) {
         if (!await saveOperationalReply(operationalReply)) return "skipped";
       }
@@ -405,7 +403,7 @@ export async function processAliceAutonomousTurn(
         externalSendStarted = true;
       },
     });
-    if (clarifyPregnancy) {
+    if (clinicalReply) {
       if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
       return human("clinical_safety", "clinical_safety", sent);
     }
@@ -434,7 +432,7 @@ export async function processAliceAutonomousTurn(
     });
     return !recorded ? "skipped" : hasComplement ? "queued" : "sent";
   } catch (error) {
-    if (clarifyPregnancy && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) return human("clinical_safety");
+    if (clinicalReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) return human("clinical_safety");
     if (bookingFollowup && !(error instanceof AliceAutonomyStopped) && !externalSendStarted) {
       return human("model_requested", "booking_followup_requires_review");
     }

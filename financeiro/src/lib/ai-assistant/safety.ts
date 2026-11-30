@@ -39,6 +39,10 @@ export function hasUnclearPregnancyReference(text: string) {
   return reference.test(body) && !classifyAliceHandoff({ unit: "SBC", incomingMessages: [body.replace(reference, " ")] });
 }
 
+export function hasActivePostoperativeDrain(text: string) {
+  return /\b(?:(?:estou|to|continuo|ainda estou) com|ainda uso) (?:o |um )?dreno\b(?!\s+(?:detox|linfatico)\b)/u.test(normalizeForSafety(text));
+}
+
 export function classifyAliceHandoff(params: {
   unit: AliceUnit;
   campaignName?: string | null;
@@ -47,6 +51,7 @@ export function classifyAliceHandoff(params: {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
   if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(text))) return "unsupported_procedure";
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
+  if (params.unit === "SBC" && hasActivePostoperativeDrain(incoming)) return "clinical_safety";
   if (params.unit === "SBC" && /\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
   if (CLINICAL_SAFETY_PATTERNS.some((pattern) => pattern.test(text))) return "clinical_safety";
   if (params.unit === "SBC") {

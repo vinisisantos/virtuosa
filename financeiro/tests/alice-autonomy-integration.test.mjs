@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { activateFixture, database, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
 import { runnerFixture } from "./fixtures/alice-autonomy-runner.mjs";
+import { classifyAliceHandoff } from "../src/lib/ai-assistant/safety.ts";
 import {
   ALICE_AUTONOMY_INSTANCE_ID,
   aliceAutonomyAvailableAt,
@@ -89,6 +90,48 @@ test("abertura do Endolaser com pergunta clínica continua encaminhada à equipe
     assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
     assert.deepEqual(f.state.sends, []);
     assert.equal((await f.readTurn()).error, "clinical_safety");
+  } finally { await f.pg.close(); }
+});
+
+test("Endolaser responde duração e sessões da foto sem afirmar que existe agendamento", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    const first = { id: "first", body: "Quanto tempo é a sessão ?", type: "text", fromMe: false };
+    const source = { ...first, id: "source-a", body: "Essa foto do anuncio foram necessárias quantas sessões?" };
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages: [first, source],
+      prompt: { UNIDADE: "SBC", CAMPANHA: "ENDOLASER PINK FRIDAY" } });
+    const generate = f.deps.generate;
+    f.deps.generate = async (...args) => ({ ...await generate(...args), messages: [], needsHuman: true, generationFailure: "unproven_booking" });
+    f.deps.schedule = async () => assert.fail("perguntas sobre a sessão não autorizam reserva");
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /uma hora a uma hora e meia/u);
+    assert.match(f.state.sends[0], /pelo menos cinco sessões/u);
+    assert.equal((await f.readChat()).aiMode, "agent");
+  } finally { await f.pg.close(); }
+});
+
+test("dreno ainda em uso recebe acolhimento e encaminhamento clínico", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    const first = { id: "first", body: "Preciso de drenagem líquidos e inchasso pos cirugico", type: "text", fromMe: false };
+    const source = { ...first, id: "source-a", body: "Estou com dreno ainda" };
+    const messages = [first, source];
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages, prompt: { UNIDADE: "SBC" },
+      handoffReason: classifyAliceHandoff({ unit: "SBC", incomingMessages: messages.map(({ body }) => body) }) });
+    f.deps.schedule = async () => assert.fail("dúvida clínica não autoriza reserva");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /profissional habilitada/u);
+    assert.equal((await f.readTurn()).error, "clinical_safety");
+    assert.equal((await f.readChat()).aiMode, "manual");
+    assert.equal(f.state.handoffs.length, 1);
+    assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: ["Quanto custa o Dreno Detox?"] }), null);
   } finally { await f.pg.close(); }
 });
 
