@@ -51,6 +51,47 @@ test("diz o primeiro horário do dia pedido fora da semana sem gerar resposta pe
   } finally { await f.pg.close(); }
 });
 
+test("retorno pelo anúncio de Endolaser recebe informação mesmo quando o modelo pediria revisão", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    f.deps.now = () => new Date("2026-11-30T10:05:21Z");
+    const loadContext = f.deps.loadContext;
+    const source = { id: "source-a", body: "Olá! Vim pelo ENDOLASER PINK FRIDAY, posso ter mais informações sobre isso?",
+      type: "text", fromMe: false, timestamp: new Date("2026-11-30T10:04:37Z") };
+    const history = [
+      { id: "previous-ad", body: "Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?", type: "text", fromMe: false },
+      { id: "team-reply", body: "Qual região você quer tratar?", type: "text", fromMe: true },
+    ];
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages: [...history, source],
+      prompt: { UNIDADE: "SBC", CAMPANHA: "ENDOLASER PINK FRIDAY" } });
+    const generate = f.deps.generate;
+    f.deps.generate = async (...args) => ({ ...await generate(...args), messages: [], needsHuman: true, generationFailure: "human_review_requested" });
+    f.deps.schedule = async () => assert.fail("pedido de informações não autoriza reserva");
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Endolaser.*fibra.*microincisão.*anestesia local/u);
+    assert.doesNotMatch(f.state.sends[0], /Pink Friday|R\$|vigente|confirmad/iu);
+    assert.equal((await f.readChat()).aiMode, "agent");
+  } finally { await f.pg.close(); }
+});
+
+test("abertura do Endolaser com pergunta clínica continua encaminhada à equipe", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    const opening = { id: "opening", body: "Olá! Vim pelo ENDOLASER PINK FRIDAY, posso ter mais informações sobre isso?",
+      type: "text", fromMe: false };
+    const source = { ...opening, id: "source-a", body: "Estou amamentando, posso fazer?" };
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages: [opening, source],
+      prompt: { UNIDADE: "SBC", CAMPANHA: "ENDOLASER PINK FRIDAY" }, handoffReason: "clinical_safety" });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.deepEqual(f.state.sends, []);
+    assert.equal((await f.readTurn()).error, "clinical_safety");
+  } finally { await f.pg.close(); }
+});
+
 test("migração autônoma pode ser reaplicada sem ativar a Alice ou criar mensagens", async () => {
   const { pg, migration } = await database();
   try {

@@ -29,6 +29,7 @@ import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/schedu
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
+import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 
 type BookingFollowup = { kind: "booking_followup"; version: 1; questions: string[]; startTime: string;
   payload?: AliceTurnPayload; messages?: string[] };
@@ -198,7 +199,12 @@ export async function processAliceAutonomousTurn(
       if (!await saveOperationalReply(SBC_PREGNANCY_CONTEXT_QUESTION)) return "skipped";
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
+      const endolaserOpening = !context.handoffReason && !context.prompt.ANEXOS_NAO_INTERPRETADOS
+        && context.source.type === "text" && pending.length === 1 && pending[0].id === context.source.id
+        && pinkFridaySbcPromptOffer(context.prompt)?.key === "endolaser"
+        && pinkFridaySbcOfferFromPrefilledMessage(context.source.body, context.conversation.instance.unit)?.key === "endolaser";
       const operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
+        : endolaserOpening ? "Oi! 😊 O Endolaser é feito com uma fibra fina que aplica o laser sob a pele. A fibra é introduzida por uma microincisão com anestesia local, sem uso de placas. O calor do laser atua sobre a gordura localizada na região tratada. Qual região você gostaria de avaliar?"
         : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt);
       if (operationalReply) {
         if (!await saveOperationalReply(operationalReply)) return "skipped";
