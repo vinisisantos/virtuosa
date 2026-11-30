@@ -30,6 +30,7 @@ const { claimAliceAutonomousTurn, recoverAliceAutonomousTurns, enqueueAliceAuton
 const { validateAliceAutonomousTurn } = await import("../src/lib/ai-assistant/autonomy/guard.ts");
 const { loadAliceAutonomousContext } = await import("../src/lib/ai-assistant/autonomy/context.ts");
 const { processAliceAutonomousTurn, runAliceAutonomousBatch } = await import("../src/lib/ai-assistant/autonomy/runner.ts");
+const { sbcPumpTablePrice } = await import("../src/lib/ai-assistant/autonomy/gluteos-price-reply.ts");
 
 test("diz o primeiro horário do dia pedido fora da semana sem gerar resposta pelo modelo nem reservar", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
@@ -133,6 +134,30 @@ test("dreno ainda em uso recebe acolhimento e encaminhamento clínico", async ()
     assert.equal(f.state.handoffs.length, 1);
     assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: ["Quanto custa o Dreno Detox?"] }), null);
   } finally { await f.pg.close(); }
+});
+
+test("pergunta de valor após mudança de Endolaser para Glúteos Perfeitos pede o volume antes do preço", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    const source = { id: "source-a", fromMe: false, type: "text", body: "E valor desse procedimento?" };
+    const explanation = { id: "team", fromMe: true, type: "text", status: "read", respondedByName: "Alice",
+      body: "O Glúteos Perfeitos é um protocolo com ácido hialurônico não reticulado. Está disponível em 60 ml ou 120 ml." };
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages: [explanation, source],
+      prompt: { UNIDADE: "SBC", CAMPANHA: "ENDOLASER PINK FRIDAY" } });
+    f.deps.generate = async () => assert.fail("o modelo pode confundir a campanha de origem com a pergunta atual");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.deepEqual(f.state.sends, ["Você quer saber o valor do Glúteos Perfeitos de 60 ml ou de 120 ml?"]);
+  } finally { await f.pg.close(); }
+});
+
+test("preço do Pump usa a opção escolhida na tabela regular de SBC", () => {
+  const prices = "## Exceções oficiais de SBC — revisão\n"
+    + "- Glúteos Perfeitos Pump 60 ml: preço de tabela **R$ 1.234,00**. Pump 120 ml: preço de tabela **R$ 2.345,00**.\n"
+    + "## Pink Friday SBC — novembro de 2026\n### GLÚTEOS PERFEITOS PINK FRIDAY\nOutro preço";
+  assert.equal(sbcPumpTablePrice(prices, "60"), "R$ 1.234,00");
+  assert.equal(sbcPumpTablePrice(prices, "120"), "R$ 2.345,00");
+  assert.equal(sbcPumpTablePrice(prices.replace("Exceções oficiais de SBC", "Valores de Osasco"), "60"), null);
 });
 
 test("migração autônoma pode ser reaplicada sem ativar a Alice ou criar mensagens", async () => {

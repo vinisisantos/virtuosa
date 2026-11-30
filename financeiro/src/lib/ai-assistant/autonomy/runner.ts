@@ -30,6 +30,7 @@ import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
+import { sbcGluteosPriceReply } from "@/lib/ai-assistant/autonomy/gluteos-price-reply";
 
 type BookingFollowup = { kind: "booking_followup"; version: 1; questions: string[]; startTime: string;
   payload?: AliceTurnPayload; messages?: string[] };
@@ -203,7 +204,8 @@ export async function processAliceAutonomousTurn(
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
       const operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt) || sbcEndolaserAdReply(context, pending);
+        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt)
+          || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       if (operationalReply) {
         if (!await saveOperationalReply(operationalReply)) return "skipped";
       }
