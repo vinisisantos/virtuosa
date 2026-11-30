@@ -36,6 +36,51 @@ test('não agenda aceite de uma oferta cujo dia da semana contradiz a data', () 
 const message = (id, body, fromMe) => ({ id, body, fromMe, status: fromMe ? 'delivered' : 'received', type: 'text',
   ...(fromMe ? { respondedByName: 'Alice', respondedBy: null } : {}) });
 
+test('reserva o dia pedido com ponto fora da lista semanal e preserva a trava de datas ambíguas', () => {
+  const clock = new Date('2026-11-30T13:26:30Z');
+  const prompt = message('offer', 'Quer agendar sua avaliação gratuita? Qual dia funciona melhor?', true);
+  const incoming = (body) => message('reply', body, false);
+  for (const body of ['Pode ser dia 8.12 as 15:30 se possível', 'Pode ser dia 8/12 às 15h30?']) {
+    assert.equal(selectSbcSchedulingExchange([prompt, incoming(body)], clock, { allowDirectRequest: true })?.slot,
+      '2026-12-08T15:30', body);
+  }
+  for (const body of ['Pode ser dia 8.12 as 15:30 ou dia 9.12 às 15h30?', 'Dia 8.12 às 15:30, mas ainda vou ver',
+    'Dia 8.12 às 21h', 'Dia 8.12 às 15h30, estou grávida', 'Posso dia 08/02/2027 às 15h30?']) {
+    assert.equal(selectSbcSchedulingExchange([prompt, incoming(body)], clock, { allowDirectRequest: true })?.slot ?? null, null, body);
+  }
+});
+
+test('aproveita o aceite exato entre a pergunta de localização e o agradecimento', () => {
+  const clock = new Date('2026-11-30T18:45:12Z');
+  const offer = message('offer', '03/12/2026 (quinta-feira) temos 16h, 17h ou 18h30. Qual horário fica melhor?', true);
+  const prompt = message('ask', SBC_BOOKING_CHOICE_CLARIFICATION, true);
+  const place = message('place', 'Vcs ficam próximos a Av Redenção, né?', false);
+  const choice = message('choice', 'Dia 3 as 16 horas.', false);
+  const thanks = message('thanks', '🙏❤️', false);
+  const messages = [offer, prompt, place, choice, thanks];
+  const exchange = selectSbcSchedulingExchange(messages, clock, { allowDirectRequest: true });
+  assert.equal(exchange?.slot, '2026-12-03T16:00');
+  assert.equal(exchange?.reply.id, 'thanks');
+  assert.deepEqual(exchange?.pendingQuestions, [place.body]);
+  const declined = selectSbcSchedulingExchange([...messages, message('stop', 'Não posso mais', false)],
+    clock, { allowDirectRequest: true });
+  assert.equal(declined?.slot ?? null, null);
+});
+
+test('recupera o sábado datado por extenso e entende as 8 da manhã', async () => {
+  const { sbcRequestedEvaluationOffer } = await import('../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts');
+  const clock = new Date('2026-11-26T12:15:45Z');
+  const preferred = message('day', 'Sábado\nSó que esse sábado, não consigo só dia 5 de dezembro', false);
+  const period = { ...message('period', 'Qual período do sábado fica melhor para você fazer sua avaliação?', true), messageId: 'period-id' };
+  const ask = { ...message('ask', 'Qual o primeiro horário', false), quotedMessageId: 'period-id' };
+  const intro = message('intro', 'Você prefere vir durante a semana ou no sábado?', true);
+  assert.deepEqual(sbcRequestedEvaluationOffer([intro, preferred, period, ask], clock)?.slots, ['2026-12-05T08:00']);
+  const direct = message('direct', 'Sábado 5 dezembro ás 8 da manhã', false);
+  assert.equal(selectSbcSchedulingExchange([period, direct], clock, { allowDirectRequest: true })?.slot, '2026-12-05T08:00');
+  assert.equal(selectSbcSchedulingExchange([period, { ...direct, body: 'Sexta 5 dezembro às 8 da manhã' }], clock,
+    { allowDirectRequest: true })?.slot ?? null, null);
+});
+
 test('retoma dia 8 fora da semana corrente e só reserva o primeiro horário quando a cliente aceita', async () => {
   const { sbcRequestedEvaluationOffer } = await import('../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts');
   const clock = new Date('2026-11-30T12:32:25Z');

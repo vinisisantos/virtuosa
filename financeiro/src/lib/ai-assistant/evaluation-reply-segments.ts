@@ -11,6 +11,8 @@ const blocker = /\b(?:nao|nunca|talvez|caso|se|depend\w*|preciso|pensar|espera|a
 const greeting = /^(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|obrigad[ao]|obg(?:d[ao]?)?)$/u;
 const costQuestion = /^(?:tem (?:algum )?custo(?: (?:a|na|para a|da) avaliacao)?|a avaliacao (?:tem (?:algum )?custo|e (?:gratuita|paga))|quanto (?:custa|e) a avaliacao)$/u;
 const addressQuestion = /^(?:(?:qual (?:e )?(?:o )?|(?:me )?(?:manda|mande|envia|envie|pode mandar|pode enviar) (?:o )?)(?:endereco|localizacao)(?: (?:da clinica|pra mim|para mim|por favor))*|onde (?:fica|e) (?:a clinica|a virtuosa|o endereco))$/u;
+const landmarkQuestion = /^(?:voces|vcs|a clinica) fica(?:m)? (?:proxim[oa]s? (?:a|ao|da|do)|perto (?:da|do|de)) .{1,100}$/u;
+const thanksEmoji = /^(?:🙏[\u{1f3fb}-\u{1f3ff}]?|❤\uFE0F?)+$/u;
 const generalFear = /^(?:(?:eu )?(?:tenho|morro de|estou com|to com) (?:muito )?(?:medo|receio)(?: (?:de|da|do|das|dos|desse|dessa) (?:agulhas?|injecao|dor|doer|procedimento|tratamento|resultado)(?: demais)?)?|(?:mas )?doi(?: muito)?|e doloroso)$/u;
 const supplementaryQuestion = /^(?:mas )?(?:como funciona(?: (?:isso|o procedimento|o tratamento))?|como (?:e feit[oa]|e aplicad[oa])(?: (?:o procedimento|o tratamento))?|o que (?:e|seria)(?: (?:isso|o procedimento|o tratamento))?|e injetavel|tem agulha|usa agulha|tem anestesia|usa anestesia|qual (?:e )?(?:o |a )?(?:produto|marca|valor|preco)|quais (?:sao )?os valores|quanto custa(?: (?:isso|o procedimento|o tratamento))?|quanto tempo dura(?: (?:o procedimento|o tratamento|a sessao|a avaliacao|o efeito))?|como (?:ficou|fica|ficam|vai ficar)(?: o resultado)?(?: (?:apos|depois) (?:d?o|de) (?:procedimento|tratamento))?|qual (?:e )?o resultado|fica natural|tem (?:mais )?fotos(?: (?:pra|para) ver)?|pode (?:me )?(?:mandar|enviar) (?:mais )?fotos(?: por favor)?)$/u;
 const schedulingQuestion = /\b(?:horarios?|vagas?|data|dia|agend\w*|marcar|confirm\w*|disponiv\w*)\b/u;
@@ -38,11 +40,12 @@ export function splitEvaluationReply(body: string): EvaluationReplySegments {
   for (const raw of clauses) {
     const clause = raw.trim();
     const text = normalize(clause).replace(/[.!?]+$/gu, '').trim();
-    if (!text || greeting.test(text)) continue;
+    if (!text || greeting.test(text) || thanksEmoji.test(text.replace(/\s+/gu, ''))) continue;
     if (/^(?:eu )?trabalho (?:a|de) noite$/u.test(text)) continue;
     const selection = clause.replace(/[,;.\s]+(?:eu\s+)?saio do trabalho e vou direto[.!]?\s*$/iu, '').trim();
     if (costQuestion.test(text)) { result.asksEvaluationCost = true; continue; }
     if (addressQuestion.test(text)) continue;
+    if (landmarkQuestion.test(text)) { result.questions.push(clause); continue; }
     if (evaluationTemporalReference.test(text) || evaluationReplyAffirms(text) || bareHourSelection.test(text)) {
       result.selections.push(selection);
       continue;
@@ -57,9 +60,20 @@ export function splitEvaluationReply(body: string): EvaluationReplySegments {
   return result;
 }
 
+const months = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const writtenDate = new RegExp(`\\b(\\d{1,2}) (?:de )?(${months.join('|')})(?: de (\\d{4}))?\\b`, 'giu');
+
+export function normalizeEvaluationDate(text: string) {
+  return text.replace(/\b(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\d|\.\d)/gu,
+    (_date, day, month, year) => `${day}/${month}${year ? `/${year}` : ''}`)
+    .replace(writtenDate, (_date, day, month, year) => `${day}/${months.indexOf(month.toLowerCase()) + 1}${year ? `/${year}` : ''}`);
+}
+
 /** Preserva o pedido de agendamento quando a cliente explica o deslocamento ou recusa uma opção anterior. */
 export function splitDirectEvaluationReplies(bodies: readonly string[]) {
   const lines = bodies.flatMap((body) => body.split(/\r?\n|(?<=[.!?])[ \t]+/u)).map((line) => line.trim()
+    .replace(/[,\s]+se poss[ií]vel[.!?]*$/iu, '')
+    .replace(/(?<![\p{L}\p{N}])[aàá]s\s+(0?[1-9]|1[01])\s+d[ae]\s+manh[ãa](?!\p{L})/giu, 'às $1h')
     .replace(/\b(\d{1,2});(\d{2})\b/gu, '$1:$2')
     .replace(/\bdia[ \t]+(\d{1,2})[ \t]+(\d{1,2})[ \t]+(\d{2}|\d{4})\b/giu,
       (_, day, month, year) => `${day}/${month}/${year.length === 2 ? `20${year}` : year}`)
@@ -78,5 +92,5 @@ export function splitDirectEvaluationReplies(bodies: readonly string[]) {
     }
   }
   const relevant = lines.filter((line) => !/^(?:(?:eu )?(?:saio|saiu) do trabalho as \d{1,2}(?:h\d{0,2}|:\d{2})?(?: e (?:vou|iria) direto)?|(?:eu )?(?:vou|iria) direto)[.!]*$/u.test(normalize(line)));
-  return { ...splitEvaluationReply(relevant.join('\n')), rejectedTime };
+  return { ...splitEvaluationReply(normalizeEvaluationDate(relevant.join('\n'))), rejectedTime };
 }

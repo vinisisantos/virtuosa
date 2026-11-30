@@ -170,8 +170,9 @@ export function chooseRequestedEvaluationSlot(selections: readonly string[], per
   const keys = new Set<string>();
   const add = (matching: string[]) => { if (matching.length !== 1) return false; keys.add(matching[0]); return true; };
   for (const date of text.matchAll(datePattern)) if (!add(dateKeys.filter((key) => dateMatches(key, date)))) return null;
+  const datesForWeekday = keys.size ? [...keys] : dateKeys;
   for (const day of text.matchAll(weekdayPattern)) {
-    if (!add(dateKeys.filter((key) => weekdays[new Date(`${key}T12:00:00-03:00`).getUTCDay()] === day[1]))) return null;
+    if (!add(datesForWeekday.filter((key) => weekdays[new Date(`${key}T12:00:00-03:00`).getUTCDay()] === day[1]))) return null;
   }
   for (const day of text.matchAll(relativeDayPattern)) {
     const key = day[1] === 'hoje' ? todayKey : nextDateKey(todayKey);

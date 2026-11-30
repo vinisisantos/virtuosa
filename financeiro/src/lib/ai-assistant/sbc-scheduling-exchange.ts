@@ -4,7 +4,7 @@ import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
-import { isFirstEvaluationHourInquiry, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
+import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
   respondedBy?: string | null; respondedByName?: string | null; timestamp?: Date; createdAt?: Date;
@@ -93,7 +93,8 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
   if (!replies.length || parsed.blocked) return null;
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;
-  const permitted = [...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now)];
+  const permitted = [...new Set([...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
+    ...slotsOnExplicitEvaluationDate(parsed.selections.join(' '), replies[0], now)])];
   const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId)) return null;
   const dates = dateOffer && authoredByAlice(dateOffer) === true && !offerExpired(dateOffer, reply, now)
