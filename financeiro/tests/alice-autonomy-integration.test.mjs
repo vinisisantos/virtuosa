@@ -30,6 +30,27 @@ const { validateAliceAutonomousTurn } = await import("../src/lib/ai-assistant/au
 const { loadAliceAutonomousContext } = await import("../src/lib/ai-assistant/autonomy/context.ts");
 const { processAliceAutonomousTurn, runAliceAutonomousBatch } = await import("../src/lib/ai-assistant/autonomy/runner.ts");
 
+test("diz o primeiro horário do dia pedido fora da semana sem gerar resposta pelo modelo nem reservar", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    f.deps.now = () => new Date("2026-11-30T12:32:25Z");
+    f.deps.validate = async () => true;
+    const question = "Qual dia e período ficam melhores para você fazer sua avaliação?";
+    const message = (id, body, fromMe) => ({ id, body, fromMe, type: "text", status: "delivered",
+      timestamp: new Date("2026-11-30T12:31:00Z"), ...(fromMe ? { respondedByName: "Alice" } : {}) });
+    const source = message("source-a", "Qual o primeiro horário", false);
+    const loadContext = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source,
+      messages: [message("q1", question, true), message("day", "Dia 8", false), message("q2", question, true), source],
+      prompt: { UNIDADE: "SBC", HORARIOS_SBC: ["2026-12-01T10:00"] } });
+    f.deps.schedule = async () => assert.fail("uma pergunta não autoriza reservar");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.deepEqual(f.state.sends, ["Para terça-feira, 08/12/2026, o primeiro horário de avaliação é às 10h. Posso te agendar?"]);
+    assert.equal(f.state.generations, 0);
+    assert.equal((await f.readTurn()).appointmentId, null);
+  } finally { await f.pg.close(); }
+});
+
 test("migração autônoma pode ser reaplicada sem ativar a Alice ou criar mensagens", async () => {
   const { pg, migration } = await database();
   try {

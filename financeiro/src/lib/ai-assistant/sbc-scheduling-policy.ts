@@ -15,20 +15,25 @@ function addDays(key: string, days: number) {
   return saoPauloDateKey(date);
 }
 
+export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
+  const date = dateAtNoon(key);
+  if (!Number.isFinite(+date) || saoPauloDateKey(date) !== key) return [];
+  const hours = sbcAttendanceHours(date.getUTCDay());
+  if (!hours) return [];
+  const slots: string[] = [];
+  for (let minute = hours.firstMinute; minute <= hours.lastMinute; minute += 30) {
+    const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    if (new Date(`${key}T${time}:00-03:00`).getTime() > now.getTime()) slots.push(`${key}T${time}`);
+  }
+  return slots;
+}
+
 export function buildSbcEvaluationOptions(now: Date, days = 7): string[] {
   const first = saoPauloDateKey(now);
   const count = Math.min(7, Math.max(1, Math.floor(days)));
   const slots: string[] = [];
   for (let day = 0; day < count; day += 1) {
-    const key = addDays(first, day);
-    const weekday = dateAtNoon(key).getUTCDay();
-    const hours = sbcAttendanceHours(weekday);
-    if (!hours) continue;
-    const { firstMinute, lastMinute } = hours;
-    for (let minute = firstMinute; minute <= lastMinute; minute += 30) {
-      const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-      if (new Date(`${key}T${time}:00-03:00`).getTime() > now.getTime()) slots.push(`${key}T${time}`);
-    }
+    slots.push(...sbcEvaluationOptionsOn(addDays(first, day), now));
   }
   return slots;
 }
@@ -58,10 +63,11 @@ export function validateSbcEvaluationChoice(params: {
   return deriveSbcEvaluationChoice(params) === `${params.date}T${params.time}`;
 }
 
-export function deriveSbcEvaluationChoice(params: { offer: Message; reply: Message; now: Date }): string | null {
+export function deriveSbcEvaluationChoice(params: { offer: Message; reply: Message; now: Date; requestedDaySlots?: string[] }): string | null {
   const { offer, reply, now } = params;
   const sentStatus = normalizeWhatsAppMessageStatus(offer.status);
   if (!offer.fromMe || reply.fromMe || !sentStatus || !["sent", "delivered", "read", "played"].includes(sentStatus)) return null;
-  return chooseOfferedEvaluationSlot(offer.body, reply.body, buildSbcEvaluationOptions(now),
-    (key) => buildSbcEvaluationOptions(new Date(`${key}T00:00:00-03:00`), 1).length);
+  const slots = [...buildSbcEvaluationOptions(now), ...(params.requestedDaySlots || [])];
+  return chooseOfferedEvaluationSlot(offer.body, reply.body, slots,
+    (key) => sbcEvaluationOptionsOn(key, new Date(`${key}T00:00:00-03:00`)).length);
 }

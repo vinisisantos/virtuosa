@@ -35,6 +35,33 @@ test('não agenda aceite de uma oferta cujo dia da semana contradiz a data', () 
 
 const message = (id, body, fromMe) => ({ id, body, fromMe, status: fromMe ? 'delivered' : 'received', type: 'text',
   ...(fromMe ? { respondedByName: 'Alice', respondedBy: null } : {}) });
+
+test('retoma dia 8 fora da semana corrente e só reserva o primeiro horário quando a cliente aceita', async () => {
+  const { sbcRequestedEvaluationOffer } = await import('../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts');
+  const clock = new Date('2026-11-30T12:32:25Z');
+  const at = (item, seconds) => ({ ...item, timestamp: new Date(+clock + seconds * 1000) });
+  const askDay = at(message('earlier', 'Qual dia e período ficam melhores para você fazer sua avaliação?', true), -110);
+  const chosenDay = at(message('day', 'Dia 8', false), -93);
+  const repeated = at(message('repeat', askDay.body, true), -48);
+  const first = at(message('first', 'Qual o primeiro horário', false), -36);
+  const discussion = [askDay, chosenDay, repeated, first];
+  assert.deepEqual(sbcRequestedEvaluationOffer([askDay, chosenDay], clock)?.slots, ['2026-12-08T10:00', '2026-12-08T10:30']);
+  const open = sbcRequestedEvaluationOffer(discussion, clock);
+  assert.deepEqual(open?.slots, ['2026-12-08T10:00']);
+  assert.match(open?.body, /terça-feira, 08\/12\/2026.*10h/u);
+  assert.equal(selectSbcSchedulingExchange(discussion, clock, { allowDirectRequest: true })?.slot ?? null, null);
+  const sent = at(message('opening', open.body, true), 0);
+  const accept = at(message('accept', 'Pode ser', false), 20);
+  assert.equal(selectSbcSchedulingExchange([...discussion, sent, accept], at(accept, 25).timestamp, { allowDirectRequest: true })?.slot,
+    '2026-12-08T10:00');
+  assert.equal(selectSbcSchedulingExchange([...discussion, sent, { ...accept, body: 'Ainda vou ver' }], at(accept, 25).timestamp,
+    { allowDirectRequest: true })?.slot ?? null, null);
+  assert.equal(selectSbcSchedulingExchange([sent, accept], at(accept, 25).timestamp,
+    { allowDirectRequest: true })?.slot ?? null, null);
+  assert.equal(sbcRequestedEvaluationOffer([askDay, { ...chosenDay, body: 'Dia 8 ou dia 9' }, repeated, first], clock), null);
+  assert.equal(sbcRequestedEvaluationOffer([askDay, chosenDay, { ...repeated, respondedBy: 'human' }, first], clock), null);
+  assert.equal(sbcRequestedEvaluationOffer([askDay, chosenDay, repeated, { ...first, body: 'Qual o primeiro horário? Estou grávida' }], clock), null);
+});
 test('preferência só pelo sábado com vários horários mantém o diálogo, sem gravar nem escalar', () => {
   const offered = message('offer', 'Sábado 14/11 temos horários das 8h às 13h.', true);
   assert.equal(selectSbcSchedulingExchange([offered, message('reply', 'Prefiro sábado', false)], now), null);

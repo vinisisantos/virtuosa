@@ -1,4 +1,4 @@
-import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
@@ -18,11 +18,12 @@ function schedulingClocks(text: string): Clock[] {
     time: `${match[1].padStart(2, "0")}:${match[2] || match[3] || "00"}` }));
 }
 
-export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown) {
+export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots: readonly string[] = []) {
   const slots = buildSbcEvaluationOptions(now);
   const proposedGrid = prompt && typeof prompt === "object" ? (prompt as Record<string, unknown>).HORARIOS_SBC : undefined;
   const requestedSlots = Array.isArray(proposedGrid) ? new Set(proposedGrid.filter((slot): slot is string => typeof slot === "string")) : null;
-  const permitted = new Set(slots.filter((slot) => !requestedSlots || requestedSlots.has(slot)));
+  const permitted = new Set([...slots.filter((slot) => !requestedSlots || requestedSlots.has(slot)),
+    ...requestedDaySlots.filter((slot) => sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(slot))]);
   const dateKeys = [...new Set([...permitted].map((slot) => slot.slice(0, 10)))];
   const periods = aliceEvaluationAllowedPeriods(prompt, now);
   const offered = new Set<string>();
@@ -74,6 +75,6 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
   return null;
 }
 
-export function aliceAutonomySchedulingTextValid(messages: string[], now = new Date(), prompt?: unknown) {
-  return aliceAutonomySchedulingFailure(messages, now, prompt) === null;
+export function aliceAutonomySchedulingTextValid(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots?: readonly string[]) {
+  return aliceAutonomySchedulingFailure(messages, now, prompt, requestedDaySlots) === null;
 }

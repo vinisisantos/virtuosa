@@ -4,6 +4,7 @@ import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
+import { isFirstEvaluationHourInquiry, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
   respondedBy?: string | null; respondedByName?: string | null; timestamp?: Date; createdAt?: Date;
@@ -91,9 +92,9 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   const replies = burst.filter((message) => message.body.trim());
   const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
   if (!replies.length || parsed.blocked) return null;
-  const permitted = buildSbcEvaluationOptions(now);
-  const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;
+  const permitted = [...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now)];
+  const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId)) return null;
   const dates = dateOffer && authoredByAlice(dateOffer) === true && !offerExpired(dateOffer, reply, now)
     && ['sent', 'delivered', 'read', 'played'].includes(dateOffer.status) && dateAndTime(dateOffer.body)
@@ -155,10 +156,11 @@ function selectOfferedExchange<T extends Message>(messages: readonly T[], now: D
   const conflictingQuote = parsed.some(({ message, segments }) => segments.selections.length
     && message.quotedMessageId && message.quotedMessageId !== offer.messageId);
   const slot = hasUnsupportedContent || conflictingQuote || parsed.some(({ segments }) => segments.blocked) ? null
-    : deriveSbcEvaluationChoice({ offer, reply: { ...reply, body: selectionBody }, now });
+    : deriveSbcEvaluationChoice({ offer, reply: { ...reply, body: selectionBody }, now,
+      requestedDaySlots: options.allowDirectRequest ? slotsOnRequestedEvaluationDay(recent, offer, now) : undefined });
   // Escolher um dia ou recusar um período pede opções, não revisão de uma reserva.
   const currentText = recent.slice(lastTeamIndex + 1).map((message) => message.body).join(' ');
-  if (!slot && !hasUnsupportedContent && (evaluationRequestedPeriod(currentText)
+  if (!slot && !hasUnsupportedContent && (isFirstEvaluationHourInquiry(currentText) || evaluationRequestedPeriod(currentText)
     || !currentText.includes('?') && negotiating.test(normalize(currentText)))) return null;
   const currentIds = new Set(recent.slice(lastTeamIndex + 1).map((message) => message.id));
   const currentParsed = parsed.filter(({ message }) => currentIds.has(message.id));

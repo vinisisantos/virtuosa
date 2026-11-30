@@ -1,0 +1,89 @@
+import { saoPauloDateKey } from '#lib/date-filter';
+import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
+import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
+
+type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string;
+  timestamp?: Date; respondedBy?: string | null; respondedByName?: string | null;
+  messageId?: string; quotedMessageId?: string | null };
+
+const DAY_MS = 86_400_000;
+const weekdays = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+const normalize = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim();
+const asksForDay = /^(?:qual dia e periodo ficam melhores para voce fazer sua avaliacao|qual dia da semana e periodo ficam melhores para voce fazer sua avaliacao|qual dia posso agendar o seu horario de avaliacao)\?$/u;
+const offeredRequestedDay = /^Para [^,]+, \d{2}\/\d{2}\/\d{4}, posso agendar sua avaliação às /u;
+const explicitDate = /^(?:(?:pode ser|prefiro) )?(?:(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?[ ,]+)?(?:dia (\d{1,2})|(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?)(?: (?:pela|de|a) (manha|tarde|noite))?[.!?]*$/u;
+
+export function isFirstEvaluationHourInquiry(body: string) {
+  return /^qual (?:e )?(?:o )?primeiro horario(?: disponivel)?[.!?]*$/u.test(normalize(body));
+}
+
+function recent(message: Message, now: Date) {
+  const time = message.timestamp?.getTime();
+  return time === undefined || time <= now.getTime() && now.getTime() - time < DAY_MS;
+}
+
+function schedulingQuestion(message: Message | undefined, now: Date) {
+  return message?.fromMe === true && !message.respondedBy && /^alice(?: \(automação\))?$/iu.test(message.respondedByName || '')
+    && ['sent', 'delivered', 'read', 'played'].includes(message.status) && recent(message, now)
+    && (asksForDay.test(normalize(message.body)) || offeredRequestedDay.test(message.body));
+}
+
+function requestedDate(message: Message, now: Date) {
+  if (message.fromMe || message.type && message.type !== 'text' || !recent(message, now)) return null;
+  const match = normalize(message.body).match(explicitDate);
+  if (!match) return null;
+  const [, weekday, dayOfMonth, day, month, year, period] = match;
+  const anchor = new Date(`${saoPauloDateKey(message.timestamp || now)}T12:00:00-03:00`);
+  // A janela comum de sugestões continua com sete dias. Um dia pedido pela
+  // cliente pode ser resolvido até a próxima ocorrência desse dia do mês.
+  for (const date = anchor, end = +anchor + 31 * DAY_MS; +date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
+    if (date.getUTCDate() !== Number(dayOfMonth || day)
+      || month && date.getUTCMonth() + 1 !== Number(month) || year && date.getUTCFullYear() !== Number(year)) continue;
+    if (weekday && weekdays[date.getUTCDay()] !== weekday) return null;
+    return { key: saoPauloDateKey(date), period: period === 'manha' ? 'morning' : period === 'tarde' ? 'afternoon' : period === 'noite' ? 'evening' : null };
+  }
+  return null;
+}
+
+export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date) {
+  const latest = messages.at(-1);
+  if (!latest || latest.fromMe || latest.type && latest.type !== 'text' || !recent(latest, now)) return null;
+  const teamIndex = messages.findLastIndex((message) => message.fromMe);
+  const team = messages[teamIndex];
+  if (!schedulingQuestion(team, now) || latest.quotedMessageId && latest.quotedMessageId !== team.messageId) return null;
+
+  const first = isFirstEvaluationHourInquiry(latest.body);
+  const pending = messages.slice(teamIndex + 1);
+  let dateSource: Message = latest;
+  if (first) {
+    if (pending.length === 2) dateSource = pending[0];
+    else if (pending.length === 1 && teamIndex >= 2 && schedulingQuestion(messages[teamIndex - 2], now)) {
+      dateSource = messages[teamIndex - 1];
+    } else return null;
+  } else if (pending.length !== 1 || !asksForDay.test(normalize(team.body))) return null;
+
+  const date = requestedDate(dateSource, now);
+  if (!date || dateSource.quotedMessageId && dateSource.quotedMessageId !== (pending.includes(dateSource) ? team.messageId : messages[teamIndex - 2]?.messageId)) return null;
+  if (!first && buildSbcEvaluationOptions(now).some((slot) => slot.startsWith(date.key))) return null;
+  const slots = sbcEvaluationOptionsOn(date.key, now).filter((slot) => !date.period || evaluationSlotPeriod(slot.slice(11)) === date.period)
+    .slice(0, first ? 1 : 2);
+  if (!slots.length) return null;
+  const day = new Date(`${date.key}T12:00:00-03:00`);
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'America/Sao_Paulo' }).format(day);
+  const label = `${weekday}, ${date.key.split('-').reverse().join('/')}`;
+  const time = slots.map((slot) => slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h')).join(' ou ');
+  const body = first ? `Para ${label}, o primeiro horário de avaliação é às ${time}. Posso te agendar?`
+    : `Para ${label}, posso agendar sua avaliação às ${time}. Qual horário fica melhor?`;
+  return { body, slots, day: date.key };
+}
+
+/** Além da janela padrão, somente uma oferta de Alice comprovada pela conversa libera o dia pedido. */
+export function slotsOnRequestedEvaluationDay(messages: readonly Message[], offer: Message | undefined, now: Date) {
+  if (!offer || !offer.timestamp || !recent(offer, now) || offer.respondedBy
+    || !/^alice(?: \(automação\))?$/iu.test(offer.respondedByName || '')
+    || !['sent', 'delivered', 'read', 'played'].includes(offer.status)
+    || !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
+  const preceding = messages.slice(0, messages.indexOf(offer));
+  const context = sbcRequestedEvaluationOffer(preceding, offer.timestamp);
+  return context?.body === offer.body ? sbcEvaluationOptionsOn(context.day, now) : [];
+}

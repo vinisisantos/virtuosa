@@ -23,6 +23,7 @@ import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
 import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
@@ -179,6 +180,11 @@ export async function processAliceAutonomousTurn(
     // Turnos antigos passam pelas travas, mas não recebem resumo inventado nem nova geração.
     if (memoryRuntime && messages.length && !payload) payload = legacyAliceTurnPayload(messages);
     if (payload && !memoryRuntime) return human("model_requested", "memory_path_disabled");
+    const requestedOffer = !context.handoffReason && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
+      && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS && context.prompt.UNIDADE === "SBC"
+      && context.messages.at(-1)?.id === context.source.id ? sbcRequestedEvaluationOffer(context.messages, now()) : null;
+    const requestedDaySlots = requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
+      ? requestedOffer.slots : undefined;
     const saveOperationalReply = async (reply: string) => {
       messages = [reply];
       if (memoryRuntime) payload = { version: 1, persistMemory: false, proposal: { resposta: messages,
@@ -193,7 +199,7 @@ export async function processAliceAutonomousTurn(
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
       const operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-        : sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt);
+        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt);
       if (operationalReply) {
         if (!await saveOperationalReply(operationalReply)) return "skipped";
       }
@@ -297,7 +303,7 @@ export async function processAliceAutonomousTurn(
     if (bookingFollowup && messages.some(part => /\b\d{1,2}\/\d{1,2}\b/u.test(part) && /\b\d{1,2}(?:h|:\d{2})/iu.test(part))) {
       return human("model_requested", "booking_followup_new_offer");
     }
-    const schedulingFailure = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), context.prompt);
+    const schedulingFailure = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), context.prompt, requestedDaySlots);
     if (schedulingFailure) {
       if (bookingFollowup) return human("model_requested", "booking_followup_invalid_content");
       const continuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
@@ -388,7 +394,7 @@ export async function processAliceAutonomousTurn(
           }
         }
         if (!await deps.validate(turn, token, "sending", database)
-          || !aliceAutonomySchedulingTextValid(turn.nextMessageIndex === 0 ? messages : [message], now(), context.prompt)) throw new AliceAutonomyStopped();
+          || !aliceAutonomySchedulingTextValid(turn.nextMessageIndex === 0 ? messages : [message], now(), context.prompt, requestedDaySlots)) throw new AliceAutonomyStopped();
         if (Date.now() > deadline - 16_000) throw new AliceAutonomyStopped();
         externalSendStarted = true;
       },
