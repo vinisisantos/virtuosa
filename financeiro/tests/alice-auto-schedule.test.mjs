@@ -9,6 +9,7 @@ import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-poli
 import { selectSbcSchedulingExchange } from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
+import { pinkFridaySbcOfferFromPrefilledMessage } from "../src/lib/pink-friday-sbc.ts";
 
 function fixture(options = {}) {
   const now = options.now ? Date.parse(options.now) : Date.now();
@@ -27,7 +28,9 @@ function fixture(options = {}) {
   const prior = [sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
   const state = { ledger: null, appointment: null, sent: 0, updates: 0, locks: [], after: [], groupNotices: [], appointmentInput: null, confirmationInput: null,
     turnPatch: null, confirmationSawIntent: false };
-  const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit: "SBC", stage: options.stage || "novo_lead", commercialStatus: null, pipelineId: "pipeline", updatedAt: new Date(now - 100_000), notes: null };
+  const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit: "SBC", stage: options.stage || "novo_lead", commercialStatus: null,
+    pipelineId: options.legacyDeal ? null : "pipeline", stageId: options.legacyDeal ? null : "old-stage",
+    updatedAt: new Date(now - 100_000), notes: null };
   const tx = {
     $queryRaw: async (strings) => {
       const query = strings.join("?"); state.locks.push(query);
@@ -61,7 +64,7 @@ function fixture(options = {}) {
       assert.equal(where.notes.contains, '[pipelineDealId:deal]', 'consulta não bloqueia o horário ocupado por outra cliente');
       return options.existingAppointment || state.appointment;
     } },
-    salesPipeline: { updateMany: async () => { state.updates++; return { count: 1 }; } },
+    salesPipeline: { updateMany: async ({ data }) => { state.updates++; state.dealUpdate = data; return { count: 1 }; } },
     client: { updateMany: async () => ({ count: 1 }) },
   };
   let transactionTail = Promise.resolve();
@@ -69,7 +72,16 @@ function fixture(options = {}) {
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
     client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
-    pipeline: { findUnique: async () => ({ stages: [{ id: "stage", name: "Agendado" }] }) },
+    pipeline: {
+      findUnique: async () => ({ id: "pipeline", unit: "SBC", stages: [{ id: "stage", name: "Agendado" }] }),
+      findMany: async ({ where, take }) => {
+        assert.equal(where.unit, "SBC");
+        assert.equal(take, 2);
+        return Array.from({ length: options.pipelineCount ?? 1 }, (_, index) => ({
+          id: `pipeline-${index}`, stages: [{ id: `stage-${index}`, name: "Agendado" }],
+        }));
+      },
+    },
     aliceAutoSchedule: { updateMany: async ({ data }) => { state.ledger.state = data.state; return { count: 1 }; } },
     $transaction: async (fn) => {
       const previous = transactionTail; let release;
@@ -82,6 +94,7 @@ function fixture(options = {}) {
   class NextResponse {}
   const modules = {
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
+    "@/lib/pink-friday-sbc": { pinkFridaySbcOfferFromPrefilledMessage },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
     "@/lib/ai-assistant/autonomy/policy": autonomyPolicy,
     "@/lib/ai-assistant/policy": assistantPolicy,
@@ -130,6 +143,40 @@ test("registra uma vez e confirma uma vez mesmo com solicitações concorrentes"
   assert.equal(f.state.updates, 1);
   assert.ok(f.state.locks.some((query) => query.includes("FOR UPDATE")));
   assert.ok(f.state.locks.some((query) => query.includes("FOR SHARE")));
+});
+
+test("agenda oportunidade legada no único funil SBC e recusa vínculos ausentes ou ambíguos", async () => {
+  for (const pipelineCount of [1, 0, 2]) {
+    const f = fixture({
+      legacyDeal: true, pipelineCount, autonomy: true, now: "2026-12-01T14:18:09Z",
+      offerBody: "No sábado 05/12 pela manhã tenho 08h, 09h ou 10h. Qual fica melhor?",
+      replyBody: "10 horas",
+    });
+    const result = await f.run();
+    if (pipelineCount === 1) {
+      assert.equal(result.status, "booked", result.reason);
+      assert.equal(result.startTime, "2026-12-05T13:00:00.000Z");
+      assert.equal(f.state.dealUpdate.pipelineId, "pipeline-0");
+      assert.equal(f.state.dealUpdate.stageId, "stage-0");
+      assert.equal(f.state.sent, 1);
+    } else {
+      assert.equal(result.status, "review");
+      assert.equal(f.state.sent, 0);
+    }
+  }
+});
+
+test("reserva o procedimento do novo anúncio confirmado sem usar uma campanha antiga", async () => {
+  const params = {
+    noProcedure: true, campaignName: "GLÚTEOS PERFEITOS PINK FRIDAY",
+    sourceBody: "Olá! Vim pelo ENDOLASER PINK FRIDAY, posso ter mais informações sobre isso?",
+  };
+  const f = fixture({ ...params, autonomy: true });
+  assert.equal((await f.run()).status, "booked");
+  assert.equal(f.state.appointmentInput.evaluationProcedure, "ENDOLASER PINK FRIDAY");
+  const changedInterest = fixture({ ...params, autonomy: true, beforeOffer: ["Mudei de ideia"] });
+  assert.equal((await changedInterest.run()).status, "review");
+  assert.equal(changedInterest.state.sent, 0);
 });
 
 const mixedSaturdayOffer = 'Ótimo! No sábado 14/11 temos horários disponíveis das 8h às 13h.\n\nAlgum desses te encaixa melhor?\n\n08h00, 09h00 ou 10h30';

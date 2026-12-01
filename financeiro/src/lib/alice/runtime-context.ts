@@ -11,7 +11,7 @@ import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-pol
 import type { AliceGuardContext } from "@/lib/alice/guards";
 import type { AliceAutonomousContext, LegacyAliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
-import { arrivedFromPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
+import { latestPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 export type AliceMemoryRuntime = { scope: AliceMemoryScope; guard: AliceGuardContext };
 type HistoryRow = AliceContextMessage & { messageId: string; quotedMessageId: string | null; createdAt: Date; respondedBy: string | null };
@@ -38,16 +38,16 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const history = await projectAliceAudioHistory(rows, scope.conversationId, scope.instanceId, database);
   if (history.length > 1_000) throw new Error("alice_history_budget_exceeded");
   if (history.findLast((message) => !message.fromMe)?.id !== turn.sourceMessageId) throw new Error("alice_history_source_changed");
-  const campaign = typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada";
-  await getOrCreateMemory(scope, { nome: context.contactName, campanhaOrigem: campaign }, database);
+  const currentOffer = latestPinkFridayOpeningToday(rows, now, context.source.timestamp);
+  const campaign = currentOffer?.name || (typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada");
+  await getOrCreateMemory(scope, { nome: context.contactName, campanhaOrigem: context.originCampaignName }, database);
   const memory = await observeAliceHistory(scope, history, turn.sourceMessageId, database);
   const appointment = await currentAliceAppointment(scope, context.conversation.contact.phone, database);
   const accepted = history.filter((message) => !message.fromMe || ["sent","delivered","read","played"].includes(message.status));
   const lastTeam = accepted.findLastIndex((message) => message.fromMe);
   const pending = accepted.slice(lastTeam + 1).filter((message) => !message.fromMe);
   const current = pending.length ? pending : [context.source];
-  const arrivedByAdToday = context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
-    || arrivedFromPinkFridayOpeningToday(campaign, rows, now, context.source.timestamp);
+  const arrivedByAdToday = Boolean(currentOffer) || context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true;
   const knowledge = buildAliceKnowledgeContext({ unit: "SBC", campaignName: campaign,
     messageText: [...current, ...history.filter((message) => !message.fromMe).slice(0, 2)].map((message) => message.body).join(" "), now, arrivedByAdToday });
   const prompt = { ...buildAliceContext({ scope, memory, history, knowledge: knowledge || {}, campaignName: campaign,

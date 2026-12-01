@@ -9,6 +9,7 @@ import { getPipelineProcedureSelections } from "@/lib/pipeline/procedure-audit";
 import { formatProcedureNames } from "@/lib/pipeline/procedure-names";
 import { evaluationProcedureDraft } from "@/lib/evaluation-procedure-draft";
 import { campaignFromPrefilledMetaLeadMessage } from "@/lib/campaign-track-mapping";
+import { pinkFridaySbcOfferFromPrefilledMessage } from "@/lib/pink-friday-sbc";
 import { isDiscardPipelineStage, pipelineStageKeyFromName } from "@/lib/pipeline/stages";
 import { pausesCommercialCallbacks } from "@/lib/pipeline/commercial-status";
 import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stage-events";
@@ -39,13 +40,12 @@ function explicitCampaignOpening(text: string, campaign: string) {
   return opening?.[1].replace(/ (?:r \d+(?: \d+)*|\d+ \d{2})$/u, "") === campaign;
 }
 
-function procedureFromConfirmedCampaign(campaignName: string | null, messages: RecentMessage[], offerId: string) {
+function procedureFromConfirmedCampaign(campaignName: string | null, messages: RecentMessage[], offerId: string,
+  allowConfirmedReentry: boolean) {
   const candidate = evaluationProcedureDraft({ campaignName });
-  if (!candidate) return null;
   const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "")
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const campaign = normalize(candidate);
-  if (campaign.length < 4) return null;
   const index = messages.findIndex((message) => message.id === offerId);
   if (index < 0) return null;
   const incoming = messages.slice(Math.max(0, index - 25), index).filter((message) => !message.fromMe).reverse();
@@ -55,11 +55,16 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
     const origin = campaignFromPrefilledMetaLeadMessage(message.body, "SBC");
     if (origin || /^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? /u.test(text)) {
       const sameEpisode = messages[index].timestamp.getTime() - message.timestamp.getTime() < 24 * 60 * 60_000;
-      return sameEpisode && (origin ? normalize(origin.campaignName) === campaign
+      if (!sameEpisode) return null;
+      const reentry = allowConfirmedReentry && (!message.type || message.type === "text")
+        ? pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC") : null;
+      const reentryProcedure = reentry && evaluationProcedureDraft({ campaignName: reentry.name });
+      if (reentryProcedure) return { procedure: reentryProcedure, source: message };
+      return campaign.length >= 4 && (origin ? normalize(origin.campaignName) === campaign
         : explicitCampaignOpening(text, campaign))
         ? { procedure: candidate, source: message } : null;
     }
-    if (message === incoming[0] && (` ${text} `).includes(` ${campaign} `)) return { procedure: candidate, source: message };
+    if (campaign.length >= 4 && message === incoming[0] && (` ${text} `).includes(` ${campaign} `)) return { procedure: candidate, source: message };
   }
   return null;
 }
@@ -134,14 +139,20 @@ export async function tryAliceAutoSchedule(params: {
   });
   if (gabrielas.length !== 1) return review("Não foi possível identificar Gabriela Anselmo como responsável ativa em SBC.");
   const procedureNames = (await getPipelineProcedureSelections(prisma, [deal.id])).get(deal.id) || [];
-  const campaignProcedure = procedureNames.length ? null : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id);
+  const campaignProcedure = procedureNames.length ? null
+    : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy));
   const procedure = formatProcedureNames(procedureNames) || campaignProcedure?.procedure;
   if (!procedure) return review("Informe o procedimento de interesse antes de agendar.");
+  const stages = { select: { id: true, name: true }, orderBy: { position: "asc" as const } };
+  // Só recupera vínculos legados quando há um único funil da própria unidade.
+  const legacyPipelines = autonomy && !deal.pipelineId && !deal.stageId
+    ? await prisma.pipeline.findMany({ where: { unit: "SBC" }, select: { id: true, stages }, take: 2 })
+    : [];
   const pipeline = deal.pipelineId ? await prisma.pipeline.findUnique({
-    where: { id: deal.pipelineId }, include: { stages: { orderBy: { position: "asc" } } },
-  }) : null;
+    where: { id: deal.pipelineId, unit: "SBC" }, select: { id: true, stages },
+  }) : legacyPipelines.length === 1 ? legacyPipelines[0] : null;
   const stage = pipeline?.stages.find((item) => pipelineStageKeyFromName(item.name) === "agendado");
-  if (!stage) return review("Não foi encontrada a etapa Agendado no funil da cliente.");
+  if (!pipeline || !stage) return review("Não foi encontrada a etapa Agendado no funil da cliente.");
 
   const booked = await prisma.$transaction(async (tx) => {
     if (autonomy) {
@@ -213,8 +224,8 @@ export async function tryAliceAutoSchedule(params: {
       || normalizeAppointmentClientName(currentClient.name) !== clientName
       || (!procedureNames.length && currentClient.campaignName !== client.campaignName)) return null;
     if (campaignProcedure) {
-      const verified = procedureFromConfirmedCampaign(currentClient.campaignName, currentMessages, currentExchange.offer.id);
-      if (verified?.source.id !== campaignProcedure.source.id) return null;
+      const verified = procedureFromConfirmedCampaign(currentClient.campaignName, currentMessages, currentExchange.offer.id, Boolean(autonomy));
+      if (verified?.source.id !== campaignProcedure.source.id || verified.procedure !== campaignProcedure.procedure) return null;
       const source = await tx.whatsAppMessage.findFirst({
         where: { id: campaignProcedure.source.id, conversationId: params.conversationId, fromMe: false, type: "text", status: { not: "deleted" }, body: campaignProcedure.source.body },
         select: { id: true },
@@ -228,7 +239,7 @@ export async function tryAliceAutoSchedule(params: {
     if (existing) return null;
     const changed = await tx.salesPipeline.updateMany({
       where: { id: deal.id, unit: "SBC", updatedAt: deal.updatedAt, closedAt: null, lostReason: null },
-      data: { stage: "agendado", stageId: stage.id, clientName },
+      data: { stage: "agendado", stageId: stage.id, clientName, ...(deal.pipelineId ? {} : { pipelineId: pipeline.id }) },
     });
     if (!changed.count) return null;
     const appointment = await upsertPipelineEvaluationAppointment({

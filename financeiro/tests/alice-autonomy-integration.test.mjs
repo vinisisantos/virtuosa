@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { activateFixture, database, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
 import { runnerFixture } from "./fixtures/alice-autonomy-runner.mjs";
+import { ALICE_KNOWLEDGE as FIXTURE_KNOWLEDGE } from "./fixtures/alice-test-knowledge.mjs";
 import { classifyAliceHandoff } from "../src/lib/ai-assistant/safety.ts";
 import {
   ALICE_AUTONOMY_INSTANCE_ID,
@@ -17,8 +18,16 @@ import {
 
 globalThis.prisma = {};
 globalThis.fetch = async () => { throw new Error("Rede externa proibida neste teste isolado"); };
+const knowledge = { ...FIXTURE_KNOWLEDGE, documents: [...FIXTURE_KNOWLEDGE.documents.filter(({ path }) => path !== "knowledge/prices.md"),
+  { path: "knowledge/prices.md", content: "## Pink Friday SBC — novembro de 2026\n### ENDOLASER PINK FRIDAY\nPreço teste\n### GLÚTEOS PERFEITOS PINK FRIDAY\nPreço teste" },
+  ...["knowledge/payments.md", "knowledge/pink-friday-sbc.md", "knowledge/pink-friday-sbc-endolaser.md",
+    "knowledge/pink-friday-sbc-gluteos.md"].map((path) => ({ path, content: "Conteúdo sintético aprovado no teste." })),
+] };
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === "server-only") return { url: "data:text/javascript,export {};", shortCircuit: true };
+  if (specifier === "@/generated/alice-knowledge") {
+    return { url: `data:text/javascript,${encodeURIComponent(`export const ALICE_KNOWLEDGE = ${JSON.stringify(knowledge)};`)}`, shortCircuit: true };
+  }
   if (specifier.startsWith(".") && context.parentURL?.startsWith("file:")) {
     const source = new URL(`${specifier}.ts`, context.parentURL);
     if (existsSync(source)) return next(source.href, context);
@@ -92,6 +101,41 @@ test("abertura do Endolaser com pergunta clínica continua encaminhada à equipe
     assert.deepEqual(f.state.sends, []);
     assert.equal((await f.readTurn()).error, "clinical_safety");
   } finally { await f.pg.close(); }
+});
+
+test("nova entrada pelo Endolaser supera campanha antiga de glúteos só no atendimento atual", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  const originalMemoryFlag = process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED;
+  process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED = "true";
+  try {
+    const source = "Olá! Vim pelo ENDOLASER PINK FRIDAY, posso ter mais informações sobre isso?";
+    await f.pg.query('UPDATE "WhatsAppMessage" SET body=$1 WHERE id=$2', [source, "source-a"]);
+    f.adapter.client.findMany = async () => [{
+      phone: "5511900001234", campaignName: "GLÚTEOS PERFEITOS PINK FRIDAY",
+      campaignAttribution: "automatic_meta", arrivedAt: new Date("2026-10-02T20:24:41Z"),
+    }];
+    const generatedReview = f.deps.generate;
+    f.deps.loadContext = async (...args) => {
+      const context = await loadAliceAutonomousContext(...args);
+      assert.equal(context.originCampaignName, "GLÚTEOS PERFEITOS PINK FRIDAY");
+      assert.equal(context.prompt.CAMPANHA, "ENDOLASER PINK FRIDAY");
+      assert.equal(context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE, true);
+      return context;
+    };
+    f.deps.generate = async (...args) => ({
+      ...await generatedReview(...args), messages: [], needsHuman: true, generationFailure: "human_review_requested",
+    });
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.match(f.state.sends[0], /Endolaser.*fibra/u);
+    assert.equal((await f.adapter.client.findMany())[0].campaignName, "GLÚTEOS PERFEITOS PINK FRIDAY");
+    assert.equal((await f.pg.query('SELECT "campanhaOrigem" FROM "LeadMemory"')).rows[0].campanhaOrigem, "GLÚTEOS PERFEITOS PINK FRIDAY");
+  } finally {
+    if (originalMemoryFlag === undefined) delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED;
+    else process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED = originalMemoryFlag;
+    await f.pg.close();
+  }
 });
 
 test("Endolaser responde duração e sessões da foto sem afirmar que existe agendamento", async () => {

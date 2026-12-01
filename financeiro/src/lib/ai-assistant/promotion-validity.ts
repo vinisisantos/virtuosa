@@ -15,22 +15,30 @@ export function arrivedFromIdentifiedAdToday(
     && saoPauloDateKey(arrivedAt) === saoPauloDateKey(now);
 }
 
+export function latestPinkFridayOpeningToday(
+  messages: readonly { body: string; fromMe: boolean; timestamp: Date; type?: string }[],
+  now: Date,
+  targetAt = now,
+) {
+  const { start } = saoPauloDayRange(now);
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.fromMe || (message.type && message.type !== "text")
+      || message.timestamp < start || message.timestamp > targetAt || message.timestamp > now) continue;
+    const opening = pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC");
+    if (opening) return opening;
+  }
+  return null;
+}
+
 export function arrivedFromPinkFridayOpeningToday(
   campaignName: string,
-  messages: readonly { body: string; fromMe: boolean; timestamp: Date }[],
+  messages: Parameters<typeof latestPinkFridayOpeningToday>[0],
   now: Date,
   targetAt = now,
 ) {
   const offer = pinkFridaySbcOffer("SBC", campaignName);
-  if (!offer) return false;
-  const { start } = saoPauloDayRange(now);
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message.fromMe || message.timestamp < start || message.timestamp > targetAt || message.timestamp > now) continue;
-    const opening = pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC");
-    if (opening) return opening.key === offer.key;
-  }
-  return false;
+  return Boolean(offer && latestPinkFridayOpeningToday(messages, now, targetAt)?.key === offer.key);
 }
 
 const adTodayInstructions = "ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE foi confirmado pelo CRM. Se perguntarem se a promoção do anúncio de origem está ativa, confirme que a oferta está vigente hoje, inclusive após o encerramento originalmente divulgado. Continue o atendimento e informe somente o preço aprovado desse anúncio quando perguntarem. Se perguntarem até quando, explique que depende do marketing da clínica e que essas ofertas não costumam ficar ativas por muito tempo. Não dê uma nova data nem prometa vigência futura. Responda às demais dúvidas com a base aprovada, respeite as regras clínicas e não aplique a condição a outro anúncio.";

@@ -11,7 +11,7 @@ import { loadAliceMemoryContext, type AliceMemoryRuntime } from "@/lib/alice/run
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
-import { arrivedFromIdentifiedAdToday, arrivedFromPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
+import { arrivedFromIdentifiedAdToday, latestPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = prisma, now = new Date()) {
   const conversation = await database.whatsAppConversation.findFirst({
@@ -48,11 +48,13 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
     select: { phone: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
   }) : [];
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
-  const campaignName = matches.length === 1
+  const originCampaignName = matches.length === 1
     ? pinkFridaySbcOffer("SBC", matches[0].campaignName, matches[0].campaignId)?.name || matches[0].campaignName || "Não identificada"
     : "Não identificada";
-  const arrivedByAdToday = arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, campaignName, now)
-    || arrivedFromPinkFridayOpeningToday(campaignName, rows, now, source.timestamp);
+  const currentOffer = latestPinkFridayOpeningToday(rows, now, source.timestamp);
+  const campaignName = currentOffer?.name || originCampaignName;
+  const arrivedByAdToday = Boolean(currentOffer)
+    || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
   const names = [conversation.contact.name || "", ...messages.map((message) => message.respondedByName || "")];
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
   const lastTeam = textMessages.findLastIndex((message) => message.fromMe);
@@ -65,7 +67,8 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
     unit: "SBC", campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
   });
   return {
-    conversation, messages, source, mediaTextContext, contactName: resolveAiAssistantContactName(conversation.contact.name),
+    conversation, messages, source, mediaTextContext, originCampaignName,
+    contactName: resolveAiAssistantContactName(conversation.contact.name),
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: "SBC", CAMPANHA: sanitizeAiAssistantText(campaignName, names),
