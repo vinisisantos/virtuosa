@@ -26,7 +26,7 @@ type RecentMessage = { id: string; body: string; status: string; fromMe: boolean
 export type AliceAutoScheduleResult =
   | { status: "not_applicable" }
   | { status: "choice_required"; reason: string }
-  | { status: "review"; reason: string }
+  | { status: "review"; reason: string; missingClientName?: true }
   | { status: "booked"; confirmation: "submitted" | "uncertain"; startTime: string;
     pendingQuestions?: string[]; confirmationMessage?: { messageId: string; messageRowId: string; sentAt: Date } };
 
@@ -120,7 +120,7 @@ export async function tryAliceAutoSchedule(params: {
   if (matches.length !== 1) return review("Não foi possível identificar um único cadastro da cliente.");
   const client = matches[0];
   const clientName = normalizeAppointmentClientName(client.name);
-  if (!clientName) return review("Informe o nome da cliente antes de agendar.");
+  if (!clientName) return { status: "review", reason: "Informe o nome da cliente antes de agendar.", missingClientName: true };
 
   const [deals, assignees, scope] = await Promise.all([
     prisma.salesPipeline.findMany({ where: { unit: "SBC", clientId: client.id, closedAt: null, lostReason: null }, take: 3 }),

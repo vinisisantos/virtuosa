@@ -149,6 +149,7 @@ export async function processAliceAutonomousTurn(
   };
   let externalSendStarted = false;
   let clinicalReply: string | null = null;
+  let bookingNameReply = false;
   try {
     if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed"); return "skipped"; }
     const audio = await deps.prepareAudio(turn, database, now());
@@ -226,7 +227,9 @@ export async function processAliceAutonomousTurn(
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
               entityId: turn.id, unit: "SBC", details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
-          return human("model_requested", "booking_requires_review");
+          if (!booking.missingClientName) return human("model_requested", "booking_requires_review");
+          if (!await saveOperationalReply("Qual é o seu nome? A equipe precisa dele para registrar a avaliação.")) return "skipped";
+          bookingNameReply = true;
         }
         if (booking.status === "choice_required") {
           // Repetir o mesmo pedido não ajuda a cliente; a segunda dúvida seguida vai para a equipe.
@@ -409,6 +412,10 @@ export async function processAliceAutonomousTurn(
       if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
       return human("clinical_safety", "clinical_safety", sent);
     }
+    if (bookingNameReply) {
+      if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
+      return human("model_requested", "booking_requires_review", sent);
+    }
     const ids = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
     const nextIndex = turn.nextMessageIndex + 1;
     const hasComplement = responseIndex + 1 < messages.length;
@@ -435,6 +442,9 @@ export async function processAliceAutonomousTurn(
     return !recorded ? "skipped" : hasComplement ? "queued" : "sent";
   } catch (error) {
     if (clinicalReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) return human("clinical_safety");
+    if (bookingNameReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) {
+      return human("model_requested", "booking_requires_review");
+    }
     if (bookingFollowup && !(error instanceof AliceAutonomyStopped) && !externalSendStarted) {
       return human("model_requested", "booking_followup_requires_review");
     }
