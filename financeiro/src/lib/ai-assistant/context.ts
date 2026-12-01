@@ -9,6 +9,7 @@ import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { AiAssistantError, aiAssistantDigest } from "@/lib/ai-assistant/policy";
 import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { arrivedFromPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 type ContextMessage = {
   id: string;
@@ -148,8 +149,11 @@ export async function loadAliceSuggestionContext(params: {
   if (!config.enabled) throw new AiAssistantError("Alice está pausada nas configurações", 503);
 
   const contactName = resolveAiAssistantContactName(conversation.contact.name);
+  const now = new Date();
+  const arrivedByAdToday = unit === "SBC" && arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp);
   const sourceFingerprint = aiAssistantDigest({
-    promptRevision: "sbc-validade-promocional-v5",
+    promptRevision: "sbc-validade-promocional-v6",
+    arrivedByAdToday,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
     targetMessage: targetMessage ? [targetMessage.id, targetMessage.body, targetMessage.timestamp.toISOString()] : null,
   });
@@ -160,6 +164,8 @@ export async function loadAliceSuggestionContext(params: {
     aliceKnowledge = buildAliceKnowledgeContext({
       unit,
       campaignName,
+      now,
+      arrivedByAdToday,
       messageText: [
         ...pendingMessages,
         ...(sanitizedTargetMessage ? [sanitizedTargetMessage] : []),
@@ -183,9 +189,9 @@ export async function loadAliceSuggestionContext(params: {
     prompt: handoffReason ? null : {
       BASE_ALICE: aliceKnowledge,
       UNIDADE: unit,
-      ...(unit === "SBC" ? { HORARIOS_SBC: buildSbcEvaluationOptions(new Date()) } : {}),
+      ...(unit === "SBC" ? { HORARIOS_SBC: buildSbcEvaluationOptions(now), ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday } : {}),
       CAMPANHA: campaignName || "Não identificada",
-      TEMPO_CONVERSA: { agora: new Date().toISOString(), fusoHorario: "America/Sao_Paulo" },
+      TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
       MENSAGEM_ALVO: sanitizedTargetMessage,
       ...(unit === "SBC" ? { ULTIMA_MENSAGEM_CLIENTE: sanitizedLatestCustomerMessage } : {}),

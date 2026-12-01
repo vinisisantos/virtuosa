@@ -1,8 +1,8 @@
 import type { AiAssistantGeneration } from "@/lib/ai-assistant/provider";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
-import { pinkFridaySbcPromptOffer, pinkFridaySbcActive, pinkFridaySbcPromptNow, pinkFridaySbcOfferFromPrefilledMessage } from "@/lib/pink-friday-sbc";
+import { pinkFridaySbcOffer, pinkFridaySbcPromptOffer, pinkFridaySbcActive, pinkFridaySbcPromptNow, pinkFridaySbcOfferFromPrefilledMessage } from "@/lib/pink-friday-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
-import { saoPauloDateKey } from "@/lib/date-filter";
+import { saoPauloDateKey, saoPauloDayRange } from "@/lib/date-filter";
 
 export function arrivedFromIdentifiedAdToday(
   lead: { campaignAttribution?: string | null; arrivedAt?: Date | null } | undefined,
@@ -15,7 +15,25 @@ export function arrivedFromIdentifiedAdToday(
     && saoPauloDateKey(arrivedAt) === saoPauloDateKey(now);
 }
 
-const adTodayInstructions = "ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE foi confirmado pelo CRM. Se perguntarem se a promoção do anúncio de origem está ativa, confirme que a oferta está vigente hoje e continue o atendimento. Responda também às outras partes com informações aprovadas da mesma oferta. Se faltar só um detalhe comercial, confirme a vigência e explique qual detalhe ainda requer confirmação, sem encerrar a resposta nem pedir revisão apenas pela vigência. Não aplique a regra a outra oferta citada pela cliente, não deduza valores ou detalhes de imagens e não prometa vigência futura. Respeite o prazo explícito da oferta e as regras clínicas.";
+export function arrivedFromPinkFridayOpeningToday(
+  campaignName: string,
+  messages: readonly { body: string; fromMe: boolean; timestamp: Date }[],
+  now: Date,
+  targetAt = now,
+) {
+  const offer = pinkFridaySbcOffer("SBC", campaignName);
+  if (!offer) return false;
+  const { start } = saoPauloDayRange(now);
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.fromMe || message.timestamp < start || message.timestamp > targetAt || message.timestamp > now) continue;
+    const opening = pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC");
+    if (opening) return opening.key === offer.key;
+  }
+  return false;
+}
+
+const adTodayInstructions = "ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE foi confirmado pelo CRM. Se perguntarem se a promoção do anúncio de origem está ativa, confirme que a oferta está vigente hoje, inclusive após o encerramento originalmente divulgado. Continue o atendimento e informe somente o preço aprovado desse anúncio quando perguntarem. Se perguntarem até quando, explique que depende do marketing da clínica e que essas ofertas não costumam ficar ativas por muito tempo. Não dê uma nova data nem prometa vigência futura. Responda às demais dúvidas com a base aprovada, respeite as regras clínicas e não aplique a condição a outro anúncio.";
 
 function adReceivedToday(input: unknown) {
   return Boolean(input && typeof input === "object"
@@ -24,14 +42,21 @@ function adReceivedToday(input: unknown) {
 
 export const SBC_PROMOTION_VALIDITY_INSTRUCTIONS = "VALIDADE_PROMOCIONAL_SBC, política comercial confirmada pela clínica. Quando perguntarem até quando uma promoção, preço ou condição promocional continuará disponível, explique que não temos data de término confirmada: a duração depende do marketing e pode mudar de um dia para outro. Incentive aproveitar e fechar o pacote enquanto a condição estiver disponível, sem pressão, contagem regressiva ou falsa escassez. Não afirme que acaba hoje, amanhã ou em uma data específica. Não prometa manter preço por agendar ou fazer reserva. Esta regra responde à validade mesmo sem data na base; quando a pergunta for apenas essa, não marque needsHuman nem prometa consultar a equipe. Se houver outras dúvidas, responda com a base aprovada e preserve os encaminhamentos necessários. Não acrescente preço, explicação de procedimento ou pergunta de descoberta que a pessoa não pediu.";
 
-const deadlineReply = "Não temos uma data de término confirmada para essa promoção. A duração depende do marketing, então ela pode ser encerrada de um dia para outro.\n\nSe o pacote faz sentido para você, vale aproveitar para fechar enquanto essa condição estiver disponível 😊";
+const marketingDeadline = "A duração depende do marketing da clínica. Essas ofertas não costumam ficar ativas por muito tempo.";
+const deadlineReply = `Não temos uma data de término confirmada para essa promoção. ${marketingDeadline}\n\nSe o pacote faz sentido para você, vale aproveitar para fechar enquanto essa condição estiver disponível 😊`;
+const activeAdReply = "Sim, a oferta do anúncio pelo qual você chegou está vigente hoje.";
+const originalDeadlineReply = "O prazo original da Pink Friday terminou em 29/11/2026. A condição disponível hoje precisa ser confirmada com a equipe.";
+
+function adValidityReply(asksDeadline: boolean, asksActive: boolean) {
+  return [asksActive && activeAdReply, asksDeadline && marketingDeadline].filter(Boolean).join(" ");
+}
 
 export function sbcPromotionValidityInstructions(input: unknown) {
   const promotion = pinkFridaySbcPromptOffer(input);
-  const sameDayAd = adReceivedToday(input) && (!promotion || pinkFridaySbcActive(pinkFridaySbcPromptNow(input)));
+  const sameDayAd = adReceivedToday(input);
   const arrivalRule = sameDayAd ? "\n" + adTodayInstructions : "";
   if (!promotion) return SBC_PROMOTION_VALIDITY_INSTRUCTIONS + arrivalRule;
-  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: esta oferta específica é exclusiva de SBC e válida até domingo, 29/11/2026, inclusive. Esta data substitui a regra genérica sem término confirmado somente nesta campanha. Não invente hora de encerramento, desconto, pacote mínimo ou manutenção de preço por agendamento. Após 29/11/2026, não afirme que a promoção está vigente ou prorrogada: condições atuais precisam de confirmação. Use o agora do servidor. Nenhuma outra campanha herda preço, produto, validade ou condições desta oferta." + arrivalRule;
+  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: oferta exclusiva de SBC. O prazo original foi até 29/11/2026. Após essa data, a entrada pelo mesmo anúncio confirmada no dia mantém a condição para esse lead. Sem essa confirmação, não apresente a promoção como vigente e confirme a condição atual. Use a hora do servidor, não prometa manter preço por reserva e preserve os dados de cada oferta." + arrivalRule;
 }
 const price = "(?:valor|preco)(?: promocional)?(?: de (?:r\\$ ?)?\\d+(?: \\d{2})?)?";
 const subject = `(?:(?:essa|esse|esta|este|a|o) )?(?:promocao|oferta|condicao(?: promocional)?|${price}|pacote)`;
@@ -47,7 +72,7 @@ const deadlineOnlyPatterns = [
   new RegExp(`^${subject} (?:vale|vai|fica|continua|estara disponivel) ate (?:o |a )?${time}$`, "u"),
 ];
 const activeOnly = new RegExp(`^(?:${subject} (?:(?:ainda |continua )?(?:esta |e )?)?(?:valid[ao]|ativ[ao]|disponivel|valendo|vigente)(?: hoje)?|(?:ainda )?(?:esta |continua )?(?:valid[ao]|ativ[ao]|disponivel|valendo|vigente)(?: hoje)?)$`, "u");
-const colloquialActive = new RegExp(`^${subject} ainda (?:ta|esta)(?: hoje)?$`, "u");
+const colloquialActive = new RegExp(`^(?:${subject} )?ainda (?:ta|esta)(?: valid[ao]| ${status})?(?: hoje)?$`, "u");
 const asksBotoxBrand = /^(?:e )?qual (?:e )?a marca(?: do botox| da toxina(?: botulinica)?)?$/u;
 const contextualDeadline = new RegExp(`^(?:(?:e |mas )?${duration}|tem prazo|e por tempo limitado|(?:vai )?(?:acabar|terminar|encerrar) ${time})$`, "u");
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
@@ -65,23 +90,32 @@ function questionTexts(input: Record<string, unknown>) {
   return last ? [last.text as string] : [];
 }
 
+function promotionQuestions(messages: string[], offer: ReturnType<typeof pinkFridaySbcPromptOffer>) {
+  return messages.flatMap((message) => message.split(/[?\n]+/u))
+    .filter((line) => !offer || pinkFridaySbcOfferFromPrefilledMessage(line, "SBC")?.key !== offer.key)
+    .map(normalize).filter(Boolean);
+}
+
+const asksActive = (question: string) => activeOnly.test(question) || colloquialActive.test(question);
+const asksDeadline = (question: string) => deadlineOnlyPatterns.some((pattern) => pattern.test(question));
+
 function botoxPinkFridayBrandReply(input: unknown) {
-  if (pinkFridaySbcPromptOffer(input)?.key !== "botox") return null;
+  const offer = pinkFridaySbcPromptOffer(input);
+  if (offer?.key !== "botox") return null;
   const prompt = input as Record<string, unknown>;
   const messages = questionTexts(prompt);
   if (classifyAliceHandoff({ unit: "SBC", incomingMessages: messages })) return null;
-  const questions = messages.flatMap((message) => message.split(/[?\n]+/u))
-    .filter((message) => pinkFridaySbcOfferFromPrefilledMessage(message, "SBC")?.key !== "botox")
-    .map(normalize).filter(Boolean);
+  const questions = promotionQuestions(messages, offer);
   if (!questions.some((question) => asksBotoxBrand.test(question))) return null;
-  const asksValidity = (question: string) => activeOnly.test(question) || colloquialActive.test(question)
-    || deadlineOnlyPatterns.some((pattern) => pattern.test(question));
+  const deadlineQuestion = (question: string) => asksDeadline(question) || contextualDeadline.test(question);
+  const asksValidity = (question: string) => asksActive(question) || deadlineQuestion(question);
   if (!questions.every((question) => asksBotoxBrand.test(question) || asksValidity(question))) return null;
-  const active = pinkFridaySbcActive(pinkFridaySbcPromptNow(prompt));
+  const viaAd = adReceivedToday(prompt);
+  const active = viaAd || pinkFridaySbcActive(pinkFridaySbcPromptNow(prompt));
   const brand = active ? "A marca da toxina usada nessa oferta é Dysport." : "A marca usada nessa campanha era Dysport.";
   if (!questions.some(asksValidity)) return brand;
-  const validity = active ? "A promoção de Botox Pink Friday em São Bernardo está válida até 29/11/2026."
-    : "A promoção de Botox Pink Friday em São Bernardo terminou em 29/11/2026.";
+  const validity = viaAd ? adValidityReply(questions.some(deadlineQuestion), questions.some(asksActive))
+    : active ? "A promoção de Botox Pink Friday em São Bernardo está válida até 29/11/2026." : originalDeadlineReply;
   return `${validity} ${brand}`;
 }
 
@@ -94,18 +128,18 @@ function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
   if (!messages.length || classifyAliceHandoff({ unit: "SBC", campaignName, incomingMessages: messages })) return null;
   const promotion = pinkFridaySbcPromptOffer(prompt);
   const promotionActive = promotion && pinkFridaySbcActive(pinkFridaySbcPromptNow(prompt));
-  const sameDayAd = adReceivedToday(prompt) && (!promotion || promotionActive);
+  const sameDayAd = adReceivedToday(prompt);
   if (requireSameDayAd && !sameDayAd) return null;
   const context = JSON.stringify(prompt.CONVERSA || []);
-  const hasPromotion = /\b(?:promocao|oferta|condicao promocional|valor promocional|preco promocional)\b/u.test(normalize(`${campaignName} ${context}`));
-  const questions = messages.map(normalize).filter(Boolean);
-  if (!questions.length || !questions.every((text) => deadlineOnlyPatterns.some((pattern) => pattern.test(text))
-    || (hasPromotion && contextualDeadline.test(text)) || ((sameDayAd || promotion) && (activeOnly.test(text) || colloquialActive.test(text))))) return null;
-  const reply = promotion ? promotionActive
+  const hasPromotion = Boolean(promotion) || /\b(?:promocao|oferta|condicao promocional|valor promocional|preco promocional)\b/u.test(normalize(`${campaignName} ${context}`));
+  const deadlineQuestion = (question: string) => asksDeadline(question) || (hasPromotion && contextualDeadline.test(question));
+  const questions = promotionQuestions(messages, promotion);
+  if (!questions.length || !questions.every((text) => deadlineQuestion(text) || ((sameDayAd || promotion) && asksActive(text)))) return null;
+  const reply = sameDayAd ? adValidityReply(questions.some(deadlineQuestion), true)
+    : promotion ? promotionActive
     ? "Essa condição da Pink Friday é válida até 29/11/2026. O agendamento por si só não garante a manutenção do preço após esse prazo."
-    : "Essa condição da Pink Friday terminou em 29/11/2026. Para uma nova contratação, as condições atuais precisam ser confirmadas com a equipe."
-    : sameDayAd ? "Sim, a condição do anúncio pelo qual você chegou está vigente hoje. Não temos uma data de término confirmada."
-      : deadlineReply;
+    : originalDeadlineReply
+    : deadlineReply;
   return { reply, promotion };
 }
 

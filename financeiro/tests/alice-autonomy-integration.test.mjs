@@ -515,14 +515,14 @@ test("Alice responde a vigência e a marca da Pink Friday sem propor agendamento
       const context = await load(...args);
       return { ...context, source: { ...context.source, type: "text", body: messages.at(-1).text },
         prompt: { UNIDADE: "SBC", CAMPANHA: "BOTOX PINK FRIDAY", ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: true,
-          TEMPO_CONVERSA: { agora: "2026-11-28T13:22:00Z" }, MENSAGENS_RECENTES_SEM_RESPOSTA: messages } };
+          TEMPO_CONVERSA: { agora: "2026-11-30T13:22:00Z" }, MENSAGENS_RECENTES_SEM_RESPOSTA: messages } };
     };
     const generate = f.deps.generate;
     f.deps.generate = async (...args) => ({ ...await generate(...args), messages: [], needsHuman: true, generationFailure: "unproven_booking" });
     assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
     assert.equal(f.state.generations, 0);
     assert.equal(f.state.sends.length, 1);
-    assert.match(f.state.sends[0], /29\/11\/2026/u);
+    assert.match(f.state.sends[0], /vigente hoje/u);
     assert.match(f.state.sends[0], /Dysport/u);
     assert.doesNotMatch(f.state.sends[0], /agend|reserv/iu);
     assert.equal((await f.readTurn()).appointmentId, null);

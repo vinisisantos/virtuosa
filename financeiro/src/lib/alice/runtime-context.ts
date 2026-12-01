@@ -11,6 +11,7 @@ import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-pol
 import type { AliceGuardContext } from "@/lib/alice/guards";
 import type { AliceAutonomousContext, LegacyAliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
+import { arrivedFromPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 export type AliceMemoryRuntime = { scope: AliceMemoryScope; guard: AliceGuardContext };
 type HistoryRow = AliceContextMessage & { messageId: string; quotedMessageId: string | null; createdAt: Date; respondedBy: string | null };
@@ -45,11 +46,13 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const lastTeam = accepted.findLastIndex((message) => message.fromMe);
   const pending = accepted.slice(lastTeam + 1).filter((message) => !message.fromMe);
   const current = pending.length ? pending : [context.source];
+  const arrivedByAdToday = context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
+    || arrivedFromPinkFridayOpeningToday(campaign, rows, now, context.source.timestamp);
   const knowledge = buildAliceKnowledgeContext({ unit: "SBC", campaignName: campaign,
-    messageText: [...current, ...history.filter((message) => !message.fromMe).slice(0, 2)].map((message) => message.body).join(" "), now });
+    messageText: [...current, ...history.filter((message) => !message.fromMe).slice(0, 2)].map((message) => message.body).join(" "), now, arrivedByAdToday });
   const prompt = { ...buildAliceContext({ scope, memory, history, knowledge: knowledge || {}, campaignName: campaign,
     contactName: context.contactName, evaluationOptions: buildSbcEvaluationOptions(now), appointment, autonomous: true, now }),
-    ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true,
+    ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
     ...(context.mediaTextContext ? { ANEXOS_NAO_INTERPRETADOS: context.mediaTextContext } : {}) };
   const detectedFear = aliceFearPolicy(prompt);
   const fear = detectedFear && aliceHealthHistoryRequiresHuman(memory.saudeObservacoes)

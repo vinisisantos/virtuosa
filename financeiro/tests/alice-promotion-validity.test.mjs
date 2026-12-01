@@ -3,7 +3,7 @@ import test from "node:test";
 import { normalizeAiAssistantMessageLayout, parseGeneration } from "#lib/ai-assistant/provider";
 import { buildAliceAssistantRequest } from "#lib/ai-assistant/provider";
 import { buildClaudeRequest } from "#lib/ai-assistant/claude-provider";
-import { arrivedFromIdentifiedAdToday, sameDayAdPromotionReply } from "#lib/ai-assistant/promotion-validity";
+import { arrivedFromIdentifiedAdToday, arrivedFromPinkFridayOpeningToday, sameDayAdPromotionReply } from "#lib/ai-assistant/promotion-validity";
 
 const prompt = { UNIDADE: "SBC", CAMPANHA: "Lipo Laser", CONVERSA: [
   { role: "atendente", text: "Olá! Recebemos seu contato." },
@@ -85,7 +85,26 @@ test("usa atribuição e dia de São Paulo para comprovar a chegada pelo anúnci
   assert.equal(arrivedFromIdentifiedAdToday({ ...client, arrivedAt: new Date("2026-11-28T02:55:00Z") }, "Glúteo Perfeito", now), false);
 });
 
-test("preserva perguntas adicionais e o prazo explicitamente aprovado", () => {
+test("reentrada pelo anúncio conta no próprio dia sem alterar a chegada original do cadastro", () => {
+  const opening = { body: "Olá! Vim pelo ENDOLASER PINK FRIDAY, posso ter mais informações sobre isso?",
+    fromMe: false, timestamp: new Date("2026-11-30T03:03:00Z") };
+  const campaign = "ENDOLASER PINK FRIDAY";
+  const now = new Date("2026-12-01T02:50:00Z");
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [opening], now), true);
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [opening], new Date("2026-12-01T03:00:00Z")), false);
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [opening], now, new Date("2026-11-30T03:02:59Z")), false);
+  assert.equal(arrivedFromPinkFridayOpeningToday("Lipo Laser", [opening], now), false);
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [{ ...opening, fromMe: true }], now), false);
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [{ ...opening, body: `Ela disse: ${opening.body}` }], now), false);
+  const otherOpening = { ...opening, body: "Quero mais informações sobre o COMBO PINK FRIDAY!", timestamp: new Date("2026-12-01T02:00:00Z") };
+  assert.equal(arrivedFromPinkFridayOpeningToday(campaign, [opening, otherOpening], now), false);
+  const questions = [opening.body, "Ainda tá valendo?", "Até quando?"].map(text => ({ text }));
+  assert.match(sameDayAdPromotionReply({ UNIDADE: "SBC", CAMPANHA: campaign, ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: true,
+    TEMPO_CONVERSA: { agora: now.toISOString() }, MENSAGENS_RECENTES_SEM_RESPOSTA: questions }),
+  /vigente hoje.*marketing.*não costumam ficar ativas por muito tempo/i);
+});
+
+test("preserva perguntas adicionais e confirma a Pink Friday após o prazo quando o lead chega pelo anúncio", () => {
   const mixed = withQuestion("São 30 ml de cada lado?", { ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: true,
     MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Essa promoção está válida?" }, { text: "São 30 ml de cada lado?" }] });
   assert.match(buildClaudeRequest(mixed).system, /confirme que a oferta está vigente hoje/i);
@@ -94,7 +113,12 @@ test("preserva perguntas adicionais e o prazo explicitamente aprovado", () => {
   assert.equal(normalizeAiAssistantMessageLayout(previousAnswer, true, clinical).needsHuman, true);
   const expired = withQuestion("Essa promoção está válida?", { CAMPANHA: "BOTOX PINK FRIDAY",
     ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: true, TEMPO_CONVERSA: { agora: "2026-11-30T03:00:00Z" } });
-  assert.match(normalizeAiAssistantMessageLayout(previousAnswer, true, expired).messages.join(" "), /terminou em 29\/11\/2026/i);
+  assert.match(normalizeAiAssistantMessageLayout(previousAnswer, true, expired).response, /vigente hoje/i);
+  assert.match(sameDayAdPromotionReply(expired), /vigente hoje/i);
+  assert.match(sameDayAdPromotionReply({ ...expired, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Até quando essa promoção?" }] }),
+    /marketing.*costumam ficar ativas por muito tempo/i);
+  const withoutAd = { ...expired, ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: false };
+  assert.match(normalizeAiAssistantMessageLayout(previousAnswer, true, withoutAd).response, /prazo original.*terminou/i);
 });
 
 test("resposta de marca do Botox Pink Friday preserva vigência, escopo e dúvidas adicionais", () => {

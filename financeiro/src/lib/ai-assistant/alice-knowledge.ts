@@ -23,6 +23,7 @@ export function buildAliceKnowledgeContext(params: {
   campaignName: string;
   messageText: string;
   now?: Date;
+  arrivedByAdToday?: boolean;
 }) {
   if (!ALICE_KNOWLEDGE.available || !ALICE_KNOWLEDGE.activeUnits.includes(params.unit)) return null;
 
@@ -40,7 +41,8 @@ export function buildAliceKnowledgeContext(params: {
     unit: params.unit,
     excludedTopics: ALICE_KNOWLEDGE.excludedTopics,
     documents: selected,
-    ...(promotion ? { ofertaExclusiva: { campanha: promotion.name, validade: "29/11/2026", unidade: "SBC",
-      vigente: pinkFridaySbcActive(params.now), regra: "Use somente os preços e condições desta oferta. Após o prazo, não confirme preço promocional vigente nem prorrogação." } } : {}),
+    ...(promotion ? { ofertaExclusiva: { campanha: promotion.name, prazoOriginal: "29/11/2026", unidade: "SBC",
+      vigente: Boolean(params.arrivedByAdToday) || pinkFridaySbcActive(params.now),
+      regra: "Use só as condições desta oferta. A chegada confirmada pelo mesmo anúncio no dia mantém a vigência para esse lead, mesmo após o prazo original. Informe o preço apenas quando perguntarem. Se perguntarem até quando e a chegada foi confirmada, explique que depende do marketing e que essas ofertas não costumam durar muito." } } : {}),
   };
 }
