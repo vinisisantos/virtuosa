@@ -44,7 +44,7 @@ const orders = [
     totalPrice: 126,
     batchNumber: 92,
     createdAt: '2026-09-04T15:06:00.000Z',
-    estimatedArrival: '2026-09-20',
+    estimatedArrival: '2026-09-20T00:00:00.000Z',
     costRecognizedAt: '2026-09-05T12:00:00.000Z',
   },
   {
@@ -59,6 +59,7 @@ const orders = [
     totalPrice: 418,
     batchNumber: 93,
     createdAt: '2026-09-03T09:30:00.000Z',
+    estimatedArrival: '2026-09-18T00:00:00.000Z',
     costRecognizedAt: null,
   },
 ];
@@ -83,8 +84,10 @@ try {
   for (const viewport of viewports) {
     const page = await browser.newPage();
     const errors = [];
+    const orderUpdates = [];
     let savedView = 'detailed';
     let preferenceWrites = 0;
+    await page.emulateTimezone('America/Sao_Paulo');
     await page.setViewport({
       width: viewport.width,
       height: viewport.height,
@@ -103,7 +106,12 @@ try {
 
       let data = {};
       if (url.pathname === '/api/auth/me') data = { authenticated: true, user };
-      else if (url.pathname === '/api/orders') data = orders;
+      else if (url.pathname === '/api/orders') {
+        if (request.method() === 'PUT') {
+          orderUpdates.push(JSON.parse(request.postData() || '{}'));
+          data = { success: true };
+        } else data = orders;
+      }
       else if (url.pathname === '/api/orders/view-preference') {
         if (request.method() === 'PATCH') {
           const body = JSON.parse(request.postData() || '{}');
@@ -127,6 +135,31 @@ try {
     await page.goto(`${origin}/pedidos`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await page.waitForSelector('.orders-item-card');
     await page.waitForSelector('.orders-view-switch button:not(:disabled)');
+
+    const deliveryLabels = await page.$$eval('.orders-item-card', cards => Object.fromEntries(
+      cards.map(card => [card.querySelector('select')?.value, card.textContent || '']),
+    ));
+    assert.match(deliveryLabels.Pedido, /20\/09 \(atrasado\)/, 'pedido em aberto com previsão vencida informa o atraso');
+    assert.doesNotMatch(deliveryLabels.Entregue, /atrasado/, 'pedido entregue não tem alerta de atraso');
+
+    if (viewport.width === 390) {
+      await activate(page, 'button[aria-label^="Editar previsão de chegada de Seringa botox"]');
+      const dateInput = 'input[placeholder="Previsão de chegada"]';
+      assert.equal(await page.$eval(dateInput, input => input.value), '20/09/2026');
+      await page.click(dateInput);
+      await page.keyboard.type('31/12/2099');
+      const dateSaved = page.waitForResponse(response => response.url().endsWith('/api/orders') && response.request().method() === 'PUT');
+      await page.$$eval('button', buttons => {
+        const save = buttons.find(button => button.textContent?.includes('Salvar previsão'));
+        if (!save || save.disabled) throw new Error('Controle de salvar previsão indisponível.');
+        save.click();
+      });
+      await dateSaved;
+      assert.equal(orderUpdates[0].id, 'order-responsive-2');
+      assert.equal(orderUpdates[0].estimatedArrival, '2099-12-31');
+      assert.equal('status' in orderUpdates[0], false, 'editar a previsão preserva o status');
+      assert.match(await page.$eval('button[aria-label^="Editar previsão de chegada de Seringa botox"]', button => button.textContent), /31\/12/);
+    }
 
     const layout = await page.evaluate(() => {
       const root = document.documentElement;
@@ -211,6 +244,7 @@ try {
       assert.notEqual(secondaryAfter, 'none', 'detalhes e ações podem ser expandidos na fila');
       await activate(page, '.orders-batch-choice:nth-of-type(2)');
       assert.equal(await page.$$eval('.orders-item-card', elements => elements.length), 1, 'troca de lote mostra seus itens');
+      assert.doesNotMatch(await page.$eval('.orders-item-card', card => card.textContent), /atrasado/, 'pedido entregue na fila compacta não tem alerta de atraso');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.orders-batch-sidebar');
       await page.waitForFunction(() => [...document.querySelectorAll('.orders-view-switch button')].every(button => !button.disabled));

@@ -11,7 +11,7 @@ interface OrdersTableProps {
     viewMode: OrdersViewMode;
     onEdit: (order: OrderData) => void;
     onDelete: (id: string) => void;
-    onStatusChange: (id: string, newStatus: string, estimatedArrival?: string) => void;
+    onStatusChange: (id: string, newStatus?: string, estimatedArrival?: string) => void;
     onCostRecognition?: (order: OrderData) => void;
 }
 
@@ -26,6 +26,13 @@ function formatCostDate(value?: string | null) {
     return `${dateOnly[3]}/${dateOnly[2]}/${dateOnly[1]}`;
 }
 
+const saoPauloDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
 interface BatchGroup {
     batchNumber: number | null;
     orders: OrderData[];
@@ -35,7 +42,7 @@ interface BatchGroup {
 }
 
 export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange, onCostRecognition }: OrdersTableProps) {
-    const [etaModal, setEtaModal] = useState<{id: string, productName: string} | null>(null);
+    const [etaModal, setEtaModal] = useState<{id: string, productName: string, editing?: boolean} | null>(null);
     const [etaDate, setEtaDate] = useState('');
     const [collapsedBatches, setCollapsedBatches] = useState<Set<number | null>>(new Set());
     const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
@@ -140,21 +147,29 @@ export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange
         }
     };
 
-    const confirmEta = () => { if (etaModal) { onStatusChange(etaModal.id, 'Pedido', etaDate || undefined); setEtaModal(null); setEtaDate(''); } };
-    const skipEta = () => { if (etaModal) { onStatusChange(etaModal.id, 'Pedido'); setEtaModal(null); setEtaDate(''); } };
+    const closeEta = () => {
+        setEtaModal(null);
+        setEtaDate('');
+    };
 
-    const formatEta = (eta?: string) => {
-        if (!eta) return null;
-        // Fix: date-only strings like "2026-06-19" are parsed as UTC midnight,
-        // which shifts to previous day in BRT. Append T12:00:00 to avoid this.
-        const safeEta = eta.length === 10 ? `${eta}T12:00:00` : eta;
-        const d = new Date(safeEta);
-        if (isNaN(d.getTime())) return null;
-        const now = new Date();
-        now.setHours(12, 0, 0, 0);
-        const diffMs = d.getTime() - now.getTime();
-        const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-        const dateStr = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const confirmEta = () => {
+        if (!etaModal || (etaModal.editing && !etaDate)) return;
+        onStatusChange(etaModal.id, etaModal.editing ? undefined : 'Pedido', etaDate || undefined);
+        closeEta();
+    };
+
+    const skipEta = () => {
+        if (etaModal && !etaModal.editing) onStatusChange(etaModal.id, 'Pedido');
+        closeEta();
+    };
+
+    const today = Date.parse(saoPauloDay.format(new Date()));
+    const formatEta = (date: string) => {
+        const arrivalDay = Date.parse(date);
+        if (Number.isNaN(arrivalDay)) return null;
+        // The date comes from a calendar input, even when serialized as a UTC timestamp by the API.
+        const diffDays = (arrivalDay - today) / 86_400_000;
+        const dateStr = formatCostDate(date).slice(0, 5);
         if (diffDays < 0) return { text: `${dateStr} (atrasado)`, color: '#ef4444' };
         if (diffDays === 0) return { text: `${dateStr} (hoje!)`, color: '#f59e0b' };
         if (diffDays === 1) return { text: `${dateStr} (amanhã)`, color: '#3b82f6' };
@@ -282,7 +297,9 @@ export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange
                                                 const orderKey = order.id || `${getBatchKey(batch)}-${orderIndex}`;
                                                 const statusCfg = getStatusConfig(order.status);
                                                 const urgencyCfg = getUrgencyConfig(order.urgency);
-                                                const eta = formatEta(order.estimatedArrival);
+                                                const expectedDay = order.estimatedArrival?.slice(0, 10);
+                                                const eta = order.status === 'Pedido' && expectedDay ? formatEta(expectedDay) : null;
+                                                const forecastDate = formatCostDate(expectedDay);
                                                 const uColor = unitColors[order.unit || ''] || '#64748b';
                                                 const isCostRecognized = Boolean(order.costRecognizedAt);
                                                 const hasFinancialValue = Boolean(order.totalPrice && order.totalPrice > 0);
@@ -415,11 +432,21 @@ export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange
                                                                     width: 7, height: 7, borderRadius: '50%', background: statusCfg.dot, pointerEvents: 'none'
                                                                 }}></span>
                                                             </div>
-                                                            {eta && (
-                                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginTop: 5, padding: '1px 6px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 700, background: `${eta.color}15`, color: eta.color, border: `1px solid ${eta.color}25` }}>
-                                                                    <span className="material-symbols-outlined" style={{ fontSize: 11 }}>schedule</span>
+                                                            {eta && order.id ? (
+                                                                <button type="button"
+                                                                    aria-label={`Editar previsão de chegada de ${order.productName} — ${eta.text}`}
+                                                                    onClick={() => {
+                                                                        if (!order.id) return;
+                                                                        setEtaDate(expectedDay || '');
+                                                                        setEtaModal({ id: order.id, productName: order.productName, editing: true });
+                                                                    }}
+                                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44, marginTop: 5, padding: '0 8px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 700, fontFamily: 'inherit', background: `${eta.color}15`, color: eta.color, border: `1px solid ${eta.color}25`, cursor: 'pointer' }}>
+                                                                    <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 13 }}>schedule</span>
                                                                     {eta.text}
-                                                                </div>
+                                                                    <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 13 }}>edit</span>
+                                                                </button>
+                                                            ) : forecastDate && (
+                                                                <small style={{ color: 'var(--text-muted)', marginTop: 5 }}>Previsão de chegada em {forecastDate}</small>
                                                             )}
                                                         </div>
 
@@ -552,14 +579,14 @@ export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange
 
             {/* ETA Modal */}
             {etaModal && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, animation: 'fadeIn 0.15s ease' }} onClick={() => { setEtaModal(null); setEtaDate(''); }}>
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, animation: 'fadeIn 0.15s ease' }} onClick={closeEta}>
                     <div style={{ background: 'var(--card-bg)', width: '100%', maxWidth: 420, borderRadius: 20, padding: 32, boxShadow: '0 24px 64px rgba(0,0,0,0.15)', border: '1px solid var(--border)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
                             <div style={{ width: 48, height: 48, borderRadius: 14, background: 'linear-gradient(135deg,#3b82f6,#60a5fa)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <span className="material-symbols-outlined" style={{ fontSize: 24, color: '#fff' }}>local_shipping</span>
                             </div>
                             <div>
-                                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Pedido Feito!</h3>
+                                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>{etaModal.editing ? 'Editar previsão de chegada' : 'Pedido Feito!'}</h3>
                                 <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>{etaModal.productName}</p>
                             </div>
                         </div>
@@ -569,14 +596,14 @@ export function OrdersTable({ orders, viewMode, onEdit, onDelete, onStatusChange
                                 Previsão de chegada
                             </label>
                             <DatePicker value={etaDate} onChange={setEtaDate} variant="input" placeholder="Previsão de chegada" />
-                            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>Quando o pedido deve chegar? (opcional)</p>
+                            {!etaModal.editing && <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>Quando o pedido deve chegar? (opcional)</p>}
                         </div>
                         <div style={{ display: 'flex', gap: 10 }}>
-                            <button onClick={skipEta} style={{ flex: 1, padding: '12px 0', borderRadius: 12, background: 'var(--bg)', color: 'var(--text-muted)', border: '1px solid var(--border)', fontWeight: 700, fontSize: '0.88rem', cursor: 'pointer', fontFamily: 'inherit' }}>Pular</button>
-                            <button onClick={confirmEta} style={{ flex: 2, padding: '12px 0', borderRadius: 12, background: 'linear-gradient(135deg,#3b82f6,#60a5fa)', color: '#fff', border: 'none', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer', fontFamily: 'inherit', boxShadow: '0 4px 12px rgba(59,130,246,0.25)' }}>
+                            <button type="button" onClick={skipEta} style={{ flex: 1, padding: '12px 0', borderRadius: 12, background: 'var(--bg)', color: 'var(--text-muted)', border: '1px solid var(--border)', fontWeight: 700, fontSize: '0.88rem', cursor: 'pointer', fontFamily: 'inherit' }}>{etaModal.editing ? 'Cancelar' : 'Pular'}</button>
+                            <button type="button" onClick={confirmEta} disabled={etaModal.editing && !etaDate} style={{ flex: 2, padding: '12px 0', borderRadius: 12, background: 'linear-gradient(135deg,#3b82f6,#60a5fa)', color: '#fff', border: 'none', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer', fontFamily: 'inherit', boxShadow: '0 4px 12px rgba(59,130,246,0.25)' }}>
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                     <span className="material-symbols-outlined" style={{ fontSize: 16 }}>check</span>
-                                    {etaDate ? 'Confirmar com Previsão' : 'Confirmar sem Data'}
+                                    {etaModal.editing ? 'Salvar previsão' : etaDate ? 'Confirmar com Previsão' : 'Confirmar sem Data'}
                                 </span>
                             </button>
                         </div>

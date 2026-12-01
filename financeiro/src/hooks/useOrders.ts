@@ -124,10 +124,10 @@ export function useOrders() {
     } catch (err) { console.error('Delete order error:', err); }
   };
 
-  const handleStatusChange = async (id: string, newStatus: string, estimatedArrival?: string) => {
+  const handleStatusChange = async (id: string, newStatus?: string, estimatedArrival?: string) => {
     const { userName, userId } = getUserInfo();
     const prevOrders = [...orders];
-    setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus, estimatedArrival: estimatedArrival || o.estimatedArrival } : o));
+    setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus ?? o.status, estimatedArrival: estimatedArrival || o.estimatedArrival } : o));
     try {
       const res = await fetch('/api/orders', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status: newStatus, estimatedArrival: estimatedArrival || undefined, userName, userId }) });
       const data = await res.json();
