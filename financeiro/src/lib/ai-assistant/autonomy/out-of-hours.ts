@@ -1,6 +1,8 @@
 import { sbcAttendanceHours, SBC_SATURDAY_ATTENDANCE, SBC_WEEKDAY_ATTENDANCE } from "@/lib/ai-assistant/sbc-attendance-hours";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { saoPauloDateKey } from "@/lib/date-filter";
+import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 
 const normalize = (value: string) => value.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
 const clockPattern = /\b(\d{1,2})(?:h(\d{2})?|:(\d{2})|\s+horas?)(?![\p{L}\p{N}])/gu;
@@ -51,6 +53,20 @@ export function sbcOutOfHoursReply(context: AliceAutonomousContext, now = new Da
     const hours = sbcAttendanceHours(day);
     return Boolean(hours && requested >= hours.firstMinute && requested <= hours.lastMinute && requested % 30 === 0);
   };
+  if (weekday === 6 && fits(6)) {
+    const offerText = normalize(team?.body || "");
+    const datedText = text.match(datePattern) ? text : offerText;
+    const nextSaturday = new Date(`${saoPauloDateKey(now)}T12:00:00-03:00`);
+    nextSaturday.setUTCDate(nextSaturday.getUTCDate() + 6 - nextSaturday.getUTCDay());
+    const options = datedText.match(datePattern) ? slotsOnExplicitEvaluationDate(datedText, context.source, now)
+      : sbcEvaluationOptionsOn(saoPauloDateKey(nextSaturday), now);
+    const last = options.at(-1);
+    if (last && last.slice(11) < `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`) {
+      const date = last.slice(0, 10).split("-").reverse().join("/");
+      const time = last.slice(11).replace(":", "h").replace(/h00$/u, "h");
+      return `Para sábado, ${date}, posso te oferecer uma avaliação às ${time}. Esse horário funciona para você?`;
+    }
+  }
   if (weekday === undefined ? fits(1) || fits(6) : fits(weekday)) return null;
   const descriptions = weekday === 6 ? [SBC_SATURDAY_ATTENDANCE, SBC_WEEKDAY_ATTENDANCE]
     : [SBC_WEEKDAY_ATTENDANCE, SBC_SATURDAY_ATTENDANCE];

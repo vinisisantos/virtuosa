@@ -21,7 +21,8 @@ export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
   const hours = sbcAttendanceHours(date.getUTCDay());
   if (!hours) return [];
   const slots: string[] = [];
-  for (let minute = hours.firstMinute; minute <= hours.lastMinute; minute += 30) {
+  const lastMinute = key === "2026-12-05" ? 12 * 60 + 30 : hours.lastMinute;
+  for (let minute = hours.firstMinute; minute <= lastMinute; minute += 30) {
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     if (new Date(`${key}T${time}:00-03:00`).getTime() > now.getTime()) slots.push(`${key}T${time}`);
   }

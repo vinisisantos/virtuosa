@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice } from '../src/lib/ai-assistant/sbc-scheduling-policy.ts';
 import { selectSbcSchedulingExchange, SBC_BOOKING_CHOICE_CLARIFICATION } from '../src/lib/ai-assistant/sbc-scheduling-exchange.ts';
+import { sbcOutOfHoursReply } from '../src/lib/ai-assistant/autonomy/out-of-hours.ts';
 
 const now = new Date('2026-11-09T15:00:00Z');
 const offer = (body) => ({ body, fromMe: true, status: 'delivered' });
@@ -35,6 +36,21 @@ test('não agenda aceite de uma oferta cujo dia da semana contradiz a data', () 
 
 const message = (id, body, fromMe) => ({ id, body, fromMe, status: fromMe ? 'delivered' : 'received', type: 'text',
   ...(fromMe ? { respondedByName: 'Alice', respondedBy: null } : {}) });
+
+test('somente em 05/12 a grade bloqueia 13h e oferece 12h30 quando a cliente pede 13h', () => {
+  const today = new Date('2026-12-01T19:17:00Z');
+  const offer = message('offer', 'Para sábado, 05/12, tenho horários de avaliação às 8h, 9h ou 10h.', true);
+  const source = message('reply', 'Sábado às 13h', false);
+  const context = { messages: [offer, source], source, prompt: { UNIDADE: 'SBC' } };
+  assert.equal(selectSbcSchedulingExchange(context.messages, today, { allowDirectRequest: true })?.slot ?? null, null);
+  const alternative = sbcOutOfHoursReply(context, today);
+  assert.match(alternative, /05\/12\/2026.+12h30/);
+  const alternativeOffer = message('alternative', alternative, true);
+  assert.equal(selectSbcSchedulingExchange([alternativeOffer, message('accept', 'Pode ser', false)], today)?.slot, '2026-12-05T12:30');
+  const nextWeek = new Date('2026-12-08T19:17:00Z');
+  assert.ok(buildSbcEvaluationOptions(nextWeek).includes('2026-12-12T13:00'));
+  assert.equal(sbcOutOfHoursReply({ ...context, messages: [{ ...offer, body: offer.body.replace('05/12', '12/12') }, source] }, nextWeek), null);
+});
 
 test('reserva o dia pedido com ponto fora da lista semanal e preserva a trava de datas ambíguas', () => {
   const clock = new Date('2026-11-30T13:26:30Z');
