@@ -1,3 +1,4 @@
+import { sbcEvaluationPreferenceOffer } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
@@ -50,6 +51,8 @@ function requestedDate(message: Message, now: Date) {
 }
 
 export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date) {
+  const preference = sbcEvaluationPreferenceOffer(messages, now);
+  if (preference) return { ...preference, day: null };
   const latest = messages.at(-1);
   if (!latest || latest.fromMe || latest.type && latest.type !== 'text' || !recent(latest, now)) return null;
   const teamIndex = messages.findLastIndex((message) => message.fromMe);
@@ -94,8 +97,10 @@ export function slotsOnRequestedEvaluationDay(messages: readonly Message[], offe
   if (!offer || !offer.timestamp || !recent(offer, now) || offer.respondedBy
     || !/^alice(?: \(automação\))?$/iu.test(offer.respondedByName || '')
     || !['sent', 'delivered', 'read', 'played'].includes(offer.status)
-    || !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
+    || !offer.body.startsWith('Para sua avaliação, posso oferecer:\n') && !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
   const preceding = messages.slice(0, messages.indexOf(offer));
   const context = sbcRequestedEvaluationOffer(preceding, offer.timestamp);
-  return context?.body === offer.body ? sbcEvaluationOptionsOn(context.day, now) : [];
+  if (context?.body !== offer.body) return [];
+  return context.day ? sbcEvaluationOptionsOn(context.day, now)
+    : context.slots.filter(slot => sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(slot));
 }

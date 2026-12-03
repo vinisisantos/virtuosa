@@ -431,3 +431,40 @@ test('pedido direto da cliente com um único dia e horário da grade agenda sem 
   assert.equal(ask(['09h30'], { allowDirectRequest: true }, offer)?.slot, '2026-11-28T09:30');
   assert.equal(ask(['pode ser 14h?'], { allowDirectRequest: true }, offer)?.slot ?? null, null);
 });
+
+test('mantém dias, semana e horário nas ofertas e valida o aceite fora da grade semanal', async () => {
+  const { sbcRequestedEvaluationOffer } = await import('../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts');
+  const { aliceAutonomySchedulingFailure } = await import('../src/lib/ai-assistant/autonomy/content-policy.ts');
+  const clock = new Date('2026-12-02T12:31:40Z');
+  const at = (id, text, team = false) => ({...message(id, text, team), timestamp: new Date(+clock-60000+1000*Number(id))});
+  const question = at('2','Qual dia da semana que vem fica melhor pra você? E tem preferência de horário, manhã, tarde ou noite?',true);
+  const start = [at('1','Só semana que vem, infelizmente'),question];
+  for (const [parts,expected] of [
+    [['Pode ser umas 10?\nTerca a quinta'], ['08','09','10']],
+    [['Terça ou quinta', '10:00'], ['08','10']],
+    [['Na terça ou na quinta às 10 da manhã'], ['08','10']],
+    [['08/12 ou 10/12 às 10h'], ['08','10']],
+    [['Entre terça e quinta às 10 horas'], ['08','09','10']],
+  ]) {
+    const history=[...start,...parts.map((text,i)=>at(String(i+3),text))];
+    const offer=sbcRequestedEvaluationOffer(history,clock);
+    const slots=expected.map(day=>'2026-12-'+day+'T10:00');
+    assert.deepEqual(offer?.slots, slots);
+    assert.equal(aliceAutonomySchedulingFailure([offer.body],clock,{ UNIDADE:'SBC' },offer.slots),null);
+    const offered=at('6',offer.body,true);
+    assert.equal(selectSbcSchedulingExchange([...history,offered,at('7','Quinta às 10h')],clock,{allowDirectRequest:true})?.slot,slots.at(-1));
+    assert.equal(selectSbcSchedulingExchange([...history,offered,at('7','10h')],clock,{allowDirectRequest:true})?.slot ?? null,null);
+  }
+  const lateWeek = [at('1','Qual dia e horário fica melhor para você?',true),at('2','Terça ou quinta às 10h'),at('3','Só semana que vem')];
+  assert.deepEqual(sbcRequestedEvaluationOffer(lateWeek,clock)?.slots,['2026-12-08T10:00','2026-12-10T10:00']);
+  const range=at('3','Terça a quinta às 10h');
+  const again=[...start,range,at('4','Qual período fica melhor para você fazer sua avaliação nesse dia?',true),at('5','Qual dia?'),at('6','10:00')];
+  assert.deepEqual(sbcRequestedEvaluationOffer(again,clock)?.slots,['2026-12-08T10:00','2026-12-09T10:00','2026-12-10T10:00']);
+  assert.deepEqual(sbcRequestedEvaluationOffer([...start,at('3','Terça a quinta às 23h')],clock)?.slots,[]);
+  for (const text of ['Quero falar com uma pessoa','Não consigo mais','Estou grávida','Quero saber o preço']) {
+    assert.equal(sbcRequestedEvaluationOffer([...start,range,at('4',text)],clock),null);
+  }
+  const first=[at('1','Qual dia e período ficam melhores para você fazer sua avaliação?',true),at('2','Terça e quinta antes das 17h')];
+  const refined=sbcRequestedEvaluationOffer([...first,at('3','Qual período fica melhor para você fazer sua avaliação nesse dia?',true),at('4','Na parte da tarde')],clock);
+  assert.deepEqual(refined?.slots,['2026-12-03T12:00','2026-12-08T12:00']);
+});
