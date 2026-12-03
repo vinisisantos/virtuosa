@@ -98,6 +98,15 @@ export function aliceAutonomyCostMicroUsd(usage: {
 }
 
 export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
-  const text = messages.join(" ").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-  return /\b(?:agendei|agendamos|reservei|reservamos|confirmamos sua (?:avaliacao|presenca)|(?:avaliacao|horario|agendamento|reserva) (?:ja )?(?:esta |foi |ficou |esta tudo )?(?:agendad[oa]|reservad[oa]|confirmad[oa]))\b/u.test(text);
+  const text = messages.join("\n").normalize("NFD").replace(/[\p{Diacritic}\p{Cf}*_~]/gu, "").toLowerCase();
+  if (/\b(?:agendei|agendamos|reservei|reservamos|confirmamos sua (?:avaliacao|presenca)|(?:avaliacao|horario|agendamento|reserva) (?:ja )?(?:esta |foi |ficou |esta tudo )?(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa]))\b/u.test(text)) return true;
+  // “Posso registrar?” oferece o horário. “Vou registrar” assume a reserva sem recibo.
+  return text.split(/(?<=[.!?])\s+|\n+/u).some(clause => {
+    if (/^\s*(?:se |quando |assim que )/u.test(clause)) return false;
+    const commitment = /\b(?:(?<!nao )(?:vou|vamos) (?:te )?(?:registrar|agendar|reservar|marcar)|registrei|registramos|marquei|marcamos|anotei) (?:(?:a sua|o seu|sua|seu|a|o|esse|essa|este|esta) )?(?:avaliacao|horario|agendamento|reserva)\b/u;
+    if (commitment.test(clause) && !(clause.includes('?') && /\bvamos (?:te )?(?:registrar|agendar|reservar|marcar)\b/u.test(clause))) return true;
+    return /\b(?:esta|ficou|foi) (?:ja )?anotad[oa]\b/u.test(clause)
+      && /\b(?:horario|avaliacao|agendamento|\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2})\b/u.test(clause)
+      && !/\bpreferencia\b/u.test(clause);
+  });
 }

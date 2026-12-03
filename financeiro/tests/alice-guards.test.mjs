@@ -174,3 +174,14 @@ test("saída simulada do Sonnet passa pela trava com prova do histórico, sem no
   assert.deepEqual(result.proposal.resposta, ["De nada! Estou por aqui 😊"]);
   assert.equal(result.proposal.seApresentouNestaResposta, false);
 });
+
+test('bloqueia promessa de registro e horário declarado anotado sem bloquear a oferta ou a preferência', () => {
+  for (const text of ['Terça-feira, 08/12/2026, às 15h está anotado. Vou registrar sua avaliação gratuita para esse horário 😊',
+    'Vou registrar sua avaliação.', 'Seu horário ficou anotado.', 'Às 15h está anotado.', 'Vou registrar **sua avaliação** 😊 Tudo bem?', 'Registrei sua avaliação.']) {
+    assert.equal(guardAliceReply(structuredOutput({resposta:[text]}), context()).reason, 'unproven_booking', text);
+  }
+  for (const text of ['Posso registrar sua avaliação nesse horário?', 'Quinta à tarde, anotado! Qual horário você prefere?',
+    'Vou registrar sua preferência de horário.', 'Vamos agendar sua avaliação?', 'Se você confirmar, vou registrar a sua avaliação.', 'Não vou agendar sua avaliação sem você escolher o horário.']) {
+    assert.equal(guardAliceReply(structuredOutput({resposta:[text]}), context()).status, 'ready', text);
+  }
+});

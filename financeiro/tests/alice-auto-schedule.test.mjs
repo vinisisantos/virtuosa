@@ -554,3 +554,14 @@ test('grava e confirma uma única avaliação após o limite autorizado em uma n
   assert.equal((await f.run()).status, 'review');
   assert.equal(f.state.sent, 1);
 });
+
+test('grava e confirma a avaliação com terça dentro do pedido e 15h depois da pergunta de período', async () => {
+  const f = fixture({ now: '2026-12-03T01:38:00Z', autonomy: true,
+    offerBody: 'Quer agendar sua avaliação? Qual dia funciona melhor para você?',
+    afterOffer: [{ body: 'Sim quero marca uma avaliação, pode ser terça feira', fromMe: false },
+      { body: 'Qual período fica melhor para você fazer sua avaliação nesse dia?', fromMe: true }], replyBody: 'As 15:00' });
+  assert.equal((await f.run()).status, 'booked');
+  assert.equal(f.state.appointmentInput.startTime.toISOString(), '2026-12-08T18:00:00.000Z');
+  await f.run();
+  assert.equal(f.state.sent, 1);
+});

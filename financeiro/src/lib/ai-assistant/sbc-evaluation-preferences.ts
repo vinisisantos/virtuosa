@@ -1,3 +1,4 @@
+import { evaluationDayRequestText } from '#lib/ai-assistant/evaluation-reply-segments';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
@@ -93,7 +94,7 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
   if (dayLabel) text = text.replace(dates?.[0] || dayLabel, ' ');
   else {
     if (!prior || !/\b(?:qual|que) (?:periodo|horario)\b/u.test(promptText) || /\d/u.test(promptText)) return null;
-    dayLabel = normalize(prior.body).match(windowDay)?.[1];
+    dayLabel = evaluationDayRequestText(prior.body).match(windowDay)?.[1];
     if (!dayLabel) return null;
     daySource = prior;
     context.unshift(prior);

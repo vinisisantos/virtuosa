@@ -69,6 +69,14 @@ export function normalizeEvaluationDate(text: string) {
     .replace(writtenDate, (_date, day, month, year) => `${day}/${months.indexOf(month.toLowerCase()) + 1}${year ? `/${year}` : ''}`);
 }
 
+/** Extrai a parte de data de um pedido afirmativo. O chamador ainda exige uma data inteira e inequívoca. */
+export function evaluationDayRequestText(body: string) {
+  return normalize(normalizeEvaluationDate(body)).replace(/[,.!?]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+    .replace(/^(?:sim )?(?:eu )?(?:quero|queria|gostaria de|podemos|vamos|pode) (?:marcar?|agendar|fazer) (?:(?:(?:uma|a|minha|a minha) )?avaliacao(?: gratuita)? )?(?:para |pra )?/u, '')
+    .replace(/^(?:para|pra) mim (?:pode ser |fica melhor |seria melhor )/u, '')
+    .replace(/ (?:funciona (?:para|pra) mim|fica melhor (?:para|pra) mim)$/u, '');
+}
+
 /** Preserva o pedido de agendamento quando a cliente explica o deslocamento ou recusa uma opção anterior. */
 export function splitDirectEvaluationReplies(bodies: readonly string[]) {
   const lines = bodies.flatMap((body) => body.split(/\r?\n|(?<=[.!?])[ \t]+/u)).map((line) => line.trim()

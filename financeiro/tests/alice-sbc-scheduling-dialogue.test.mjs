@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice } from '../src/lib/ai-assistant/sbc-scheduling-policy.ts';
-import { selectSbcSchedulingExchange, SBC_BOOKING_CHOICE_CLARIFICATION } from '../src/lib/ai-assistant/sbc-scheduling-exchange.ts';
+import { selectSbcSchedulingExchange, SBC_BOOKING_CHOICE_CLARIFICATION, thanksForQuotedEvaluationAddress } from '../src/lib/ai-assistant/sbc-scheduling-exchange.ts';
 import { sbcOutOfHoursReply } from '../src/lib/ai-assistant/autonomy/out-of-hours.ts';
 
 const now = new Date('2026-11-09T15:00:00Z');
@@ -509,4 +509,37 @@ test('escolhe o primeiro início permitido depois das 18h da segunda autorizada 
   assert.equal(selectSbcSchedulingExchange([offer, saturday, newDayPrompt, {...monday, body:'Segunda-feira'}], now, direct)?.slot, '2026-12-07T18:30');
   const week = item('week', 'Só semana que vem, infelizmente', false, '16');
   assert.equal(selectSbcSchedulingExchange([offer, week, hourPrompt, {...monday, body:'Quinta depois das 18h'}], now, direct)?.slot, '2026-12-10T18:30');
+});
+
+test('agradecimento citado ao endereço encerra aquele assunto mesmo após uma oferta com data e hora', () => {
+  const clock = new Date('2026-12-03T01:41:00Z');
+  const item = (id, body, fromMe) => ({ ...message(id, body, fromMe), timestamp: new Date(+clock - 60000), messageId: id });
+  const offer = item('offer', 'Terça 08/12 às 15h funciona para sua avaliação?', true);
+  const address = item('address', 'A clínica fica na Avenida das Nações Unidas, 30, Jardim do Mar.', true);
+  const thanks = {...item('thanks','Ok obrigada',false), quotedMessageId:'address'};
+  assert.equal(selectSbcSchedulingExchange([offer, address, thanks], clock, {allowDirectRequest:true}), null);
+  assert.equal(selectSbcSchedulingExchange([address, offer, thanks], clock, {allowDirectRequest:true}), null);
+  const mixed = {...thanks, body:'Obrigada. Pode ser terça às 15h?'};
+  assert.equal(thanksForQuotedEvaluationAddress([offer, address, mixed]), false);
+  const promise = {...offer, body:'Dia 08/12 às 15h está anotado. Vou registrar sua avaliação.'};
+  assert.equal(selectSbcSchedulingExchange([promise, item('ok', 'Ok', false)], clock, {allowDirectRequest:true}), null);
+});
+
+test('o dia contido numa frase afirmativa só autoriza um início quando o restante é inequívoco', () => {
+  const clock = new Date('2026-12-03T01:38:00Z');
+  const at = (id, body, fromMe, age) => ({...message(id, body, fromMe), timestamp:new Date(+clock-age*1000)});
+  const prompt = at('prompt','Qual período fica melhor para você fazer sua avaliação nesse dia?',true,30);
+  const choose = (body, time = 'As 15:00', responder = prompt) => selectSbcSchedulingExchange([
+    at('day',body,false,60), responder, at('time',time,false,1)], clock, {allowDirectRequest:true})?.slot ?? null;
+  for (const day of ['Sim quero marca uma avaliação, pode ser terça feira', 'Queria agendar a minha avaliação na terça-feira',
+    'Gostaria de agendar para terça-feira', 'Pra mim pode ser na terça', 'Terça funciona pra mim']) {
+    assert.equal(choose(day), '2026-12-08T15:00', day);
+  }
+  assert.equal(choose('Quero marcar uma avaliação na terça-feira', '15h', {...prompt,body:'Que horário você prefere?'}), '2026-12-08T15:00');
+  assert.equal(choose('Pode agendar uma avaliação amanhã', '15h'), '2026-12-03T15:00');
+  assert.equal(choose('Quero marcar uma avaliação na terça-feira','Depois das 18h'), '2026-12-08T18:30');
+  for (const day of ['Não quero agendar na terça', 'Queria marcar, talvez terça', 'Quero marcar na terça ou na quinta',
+    'Quero marcar terça se conseguir', 'Terça dia 08/13/2026']) assert.equal(choose(day), null, day);
+  assert.equal(choose('Quero marcar terça', '15h', {...prompt,respondedBy:'staff'}), null);
+  assert.equal(choose('Quero marcar na terça', 'Agora prefiro quinta às 15h'), '2026-12-03T15:00');
 });

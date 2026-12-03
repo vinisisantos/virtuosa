@@ -2,7 +2,7 @@ import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOpti
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
 import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
-import { evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
+import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
@@ -22,14 +22,14 @@ export function isSbcBookingChoiceClarification(body?: string) {
     || body === 'Para concluir sua avaliação, me confirme o dia e um único horário das opções que te enviei 😊';
 }
 
-const day = /(?:(?:na|no|de|neste|nesta|nesse|nessa|este|esta|esse|essa) )?(?:(?:segunda|terca|quarta|quinta|sexta)(?: ?feira)?|sabado)/u.source;
+const day = /(?:(?:na|no|de|neste|nesta|nesse|nessa|este|esta|esse|essa) )?(?:(?:segunda|terca|quarta|quinta|sexta)(?:[ -]feira)?|sabado)/u.source;
 const period = /(?:(?:(?:no|nesse|neste) periodo (?:da|de)|durante a|de|da|pela|a) )?(?:manha|tarde|noite)/u.source;
 const preference = /(?:(?:eu )?(?:prefiro|nao (?:posso|consigo|da)|so posso)|pode ser|(?:para|pra) mim e melhor)/u.source;
 const periodPreference = `(?:${preference} )?${period}`;
 const negotiating = new RegExp(`^(?:(?:${preference} )?${day}|${periodPreference}(?: ${day})?|${day} ${periodPreference})$`, 'u');
-const periodOnChosenDay = /^qual (?:periodo|horario) (?:fica|ficaria) melhor (?:para|pra) voce (?:fazer|realizar) sua avaliacao (?:nesse|neste) dia$/u;
+const periodOnChosenDay = /^(?:qual|que) (?:periodo|horario) (?:(?:fica|ficaria) melhor (?:para|pra) voce(?: (?:fazer|realizar) sua avaliacao)?|voce prefere)(?: (?:nesse|neste) dia)?$/u;
 const numericDate = /(?:(?:dia )?\d{1,2}\/\d{1,2}(?:\/\d{4})?|dia \d{1,2})/u.source;
-const onlyChosenDate = new RegExp(`^(?:(?:pode ser|prefiro|quero) )?(?:${day}(?: ${numericDate})?|${numericDate})$`, 'u');
+const onlyChosenDate = new RegExp(`^(?:(?:pode ser|prefiro|quero) )?(?:${day}(?: ${numericDate})?|${numericDate}|hoje|amanha)$`, 'u');
 const dateAndTime = (text: string) => /\b\d{1,2}\/\d{1,2}\b/u.test(text) && /\b\d{1,2}(?:h|:\d{2}|\s+horas?)/iu.test(text);
 const withdrewOffer = (text: string) => /\b(?:nao (?:tenho|temos|ha|existe\w*) mais|nao (?:esta|estao|e|sera).{0,20}disponiv\w*|indisponiv\w*|ja (?:foi preenchid\w*|preencheram)|cancelad\w*|fech(?:ou|ad\w*)|outro dia|outro horario|alterad\w*)\b/u.test(normalize(text));
 
@@ -64,9 +64,22 @@ function correspondingDateReply<T extends Message>(dayReply: T, prompt: T, now: 
   if (!dayReply || !prompt || dayReply.fromMe || (dayReply.type && dayReply.type !== 'text') || dayReply.quotedMessageId
     || authoredByAlice(prompt) !== true || !['sent', 'delivered', 'read', 'played'].includes(prompt.status)
     || !periodOnChosenDay.test(normalize(prompt.body)) || offerExpired(dayReply, prompt, now) || offerExpired(prompt, latest, now)) return null;
-  const body = dayReply.body.normalize('NFKD').replace(/\p{Diacritic}|\p{Cf}/gu, '').toLowerCase()
-    .replace(/[,.!?]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  return onlyChosenDate.test(body) ? dayReply : null;
+  const date = evaluationDayRequestText(dayReply.body);
+  return onlyChosenDate.test(date) ? { message: dayReply, date } : null;
+}
+
+/** Uma cortesia citando a localização responde àquela mensagem, mesmo se houver uma oferta anterior. */
+export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
+  const teamIndex = messages.findLastIndex(message => message.fromMe);
+  const replies = messages.slice(teamIndex + 1);
+  const quotedId = replies.find(message => message.quotedMessageId)?.quotedMessageId;
+  if (!quotedId) return false;
+  const address = messages.findLast(message => message.fromMe && message.messageId === quotedId);
+  if (!address || !['sent', 'delivered', 'read', 'played'].includes(address.status)
+    || address.body.includes('?') || dateAndTime(address.body)
+    || !/\b(?:endereco|localizacao|(?:clinica|unidade) fica|ficamos n[ao])\b/u.test(normalize(address.body))) return false;
+  return replies.every(message => (!message.type || message.type === 'text') && (!message.quotedMessageId || message.quotedMessageId === quotedId)
+    && !message.body.includes('?') && /^(?:(?:ok|certo|entendi|ta bom|tudo bem) )?(?:muito )?(?:obrigad[ao]|obg(?:d[ao]?)?)$|^ok$/u.test(normalize(message.body)));
 }
 
 type ExchangeOptions = { allowHumanOffer?: boolean; allowDirectRequest?: boolean };
@@ -76,6 +89,7 @@ type ExchangeOptions = { allowHumanOffer?: boolean; allowDirectRequest?: boolean
  * aceita o dia e horário pedidos diretamente pela cliente nas últimas mensagens.
  */
 export function selectSbcSchedulingExchange<T extends Message>(messages: readonly T[], now = new Date(), options: ExchangeOptions = {}) {
+  if (thanksForQuotedEvaluationAddress(messages)) return null;
   const teamIndex = messages.findLastIndex(message => message.fromMe);
   const question = messages[teamIndex];
   const answer = messages.at(-1);
@@ -145,8 +159,12 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   if (!slot && !offeredDayKey) {
     const dateReply = correspondingDateReply(recent[lastTeamIndex - 1], lastTeam, now, reply);
     if (dateReply) {
-      slot = chooseRequestedEvaluationSlot([dateReply.body, ...parsed.selections], permitted, today);
-      continuationMessages = [dateReply, lastTeam];
+      const chosenAt = dateReply.message.timestamp || now;
+      const candidate = chooseRequestedEvaluationSlot([dateReply.date, ...parsed.selections],
+        [...buildSbcEvaluationOptions(chosenAt), ...slotsOnExplicitEvaluationDate(dateReply.date, dateReply.message, chosenAt)],
+        saoPauloDateKey(chosenAt));
+      if (candidate && sbcEvaluationOptionsOn(candidate.slice(0, 10), now).includes(candidate)) slot = candidate;
+      continuationMessages = [dateReply.message, lastTeam];
     }
   }
   if (!slot || slot.slice(11) === parsed.rejectedTime) return null;

@@ -1253,3 +1253,21 @@ test('pergunta pelo procedimento mantendo a conversa em modo autônomo e o horá
     assert.equal((await f.readTurn()).appointmentId, null);
   } finally { await f.pg.close(); }
 });
+
+test('agradecimento citando o endereço recebe uma cortesia sem reiniciar a negociação', async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const load = f.deps.loadContext;
+    const source = {id:'source-a', type:'text', fromMe:false, status:'received', body:'Ok obrigada', quotedMessageId:'addr-provider'};
+    const address = {id:'addr', type:'text', fromMe:true, status:'read', messageId:'addr-provider',
+      respondedByName:'Alice', body:'A clínica fica na Avenida das Nações Unidas, 30.'};
+    f.deps.loadContext = async (...args) => ({...await load(...args), source,
+      messages:[{...address, id:'offer', messageId:'offer-provider', body:'Terça-feira, 08/12 às 15h, pode ser?'}, address, source],
+      prompt:{UNIDADE:'SBC', DADOS_AGENDA_ATUAIS:'Avaliação registrada'}});
+    f.deps.schedule = async () => assert.fail('agradecimento ao endereço não negocia a reserva');
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent', (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.deepEqual(f.state.sends, ['Por nada! 😊']);
+    assert.equal((await f.readChat()).aiMode, 'agent');
+  } finally { await f.pg.close(); }
+});

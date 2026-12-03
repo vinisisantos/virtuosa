@@ -11,7 +11,7 @@ import { generateAliceAutonomousReply, type AutonomousGeneration } from "@/lib/a
 import { claimAliceAutonomousTurn, recoverAliceAutonomousTurns } from "@/lib/ai-assistant/autonomy/queue";
 import { validateAliceAutonomousTurn, AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { finishAliceAutonomousTurn, notifyAliceAutonomousHandoff, type AliceHandoffReceipt } from "@/lib/ai-assistant/autonomy/lifecycle";
-import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership, aliceAutonomyResponseClaimsBooking } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceAutonomySchedulingTextValid, aliceAutonomySchedulingFailure } from "@/lib/ai-assistant/autonomy/content-policy";
 import { readAliceTurnPayload, legacyAliceTurnPayload, guardAliceTurn, auditAliceGuardEvents, type AliceTurnPayload } from "@/lib/alice/turn-payload";
 import { getOrCreateMemory, recordAliceSentMessage } from "@/lib/alice/memory";
@@ -22,7 +22,7 @@ import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answe
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
-import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
@@ -202,14 +202,17 @@ export async function processAliceAutonomousTurn(
     };
     if (clinicalReply) {
       if (!await saveOperationalReply(clinicalReply)) return "skipped";
-    } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
-      && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
-      const operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-        : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt)
-          || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
-      if (operationalReply) {
-        if (!await saveOperationalReply(operationalReply)) return "skipped";
+    } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
+      let operationalReply: string | null = null;
+      if (!context.handoffReason && !context.memoryRuntime?.guard.fear?.requiresHuman && context.prompt.UNIDADE === "SBC"
+        && context.source.id === pending.at(-1)?.id && thanksForQuotedEvaluationAddress(context.messages)) {
+        operationalReply = "Por nada! 😊";
+      } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
+        operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
+          : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt)
+            || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
+      if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";
     }
     if (context.handoffReason && !messages.length) return human(context.handoffReason);
     if (!messages.length) {
@@ -307,6 +310,9 @@ export async function processAliceAutonomousTurn(
       }
       payload = guarded.payload;
       messages = payload.proposal.resposta;
+    } else if (aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))) {
+      // Lotes legados podem ter sido gerados por uma versão anterior.
+      return human("model_requested", "unproven_booking");
     }
     let message = messages[responseIndex];
     if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
