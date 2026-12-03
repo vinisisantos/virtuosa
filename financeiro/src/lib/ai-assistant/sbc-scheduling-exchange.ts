@@ -1,4 +1,4 @@
-import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice } from '#lib/ai-assistant/sbc-scheduling-policy';
+import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
@@ -11,6 +11,8 @@ type Message = { id: string; body: string; fromMe: boolean; status: string; type
   messageId?: string; quotedMessageId?: string | null };
 const normalize = (text: string) => text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/gu, ' ').trim();
+
+export const SBC_PROCEDURE_QUESTION = 'Já tenho o dia e o horário que você escolheu. Qual procedimento você gostaria de avaliar?';
 
 export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊';
 
@@ -73,6 +75,28 @@ type ExchangeOptions = { allowHumanOffer?: boolean; allowDirectRequest?: boolean
  * aceita o dia e horário pedidos diretamente pela cliente nas últimas mensagens.
  */
 export function selectSbcSchedulingExchange<T extends Message>(messages: readonly T[], now = new Date(), options: ExchangeOptions = {}) {
+  const teamIndex = messages.findLastIndex(message => message.fromMe);
+  const question = messages[teamIndex];
+  const answer = messages.at(-1);
+  if (options.allowDirectRequest && question?.body === SBC_PROCEDURE_QUESTION) {
+    if (!answer || answer.fromMe || answer.type && answer.type !== 'text' || teamIndex !== messages.length - 2
+      || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
+      || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
+    // “Amanhã” pertence à mensagem do aceite, inclusive quando a resposta chega no dia seguinte.
+    const selection = messages.slice(0, teamIndex);
+    const chosenAt = selection.at(-1)?.timestamp;
+    if (!chosenAt) return null;
+    const prior = resolveSlot(selection, chosenAt, options);
+    if (!prior?.slot || offerExpired(prior.offer, answer, now) || offerExpired(prior.reply, answer, now)
+      || !sbcEvaluationOptionsOn(prior.slot.slice(0, 10), now).includes(prior.slot)) return null;
+    return { ...prior, reply: answer, replies: [...prior.replies, answer],
+      continuationMessages: [...prior.continuationMessages, question], procedureAnswer: answer.body.trim() };
+  }
+  const exchange = resolveSlot(messages, now, options);
+  return exchange && { ...exchange, procedureAnswer: null };
+}
+
+function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
   return selectDirectRequestExchange(messages, now, offered) || offered;

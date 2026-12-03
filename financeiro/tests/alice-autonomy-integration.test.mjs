@@ -1196,3 +1196,24 @@ test('quando o único cadastro não tem nome, a Alice pergunta e encaminha sem c
     assert.equal(turn.providerMessageIds.length, 1);
   } finally { await f.pg.close(); }
 });
+
+test('pergunta pelo procedimento mantendo a conversa em modo autônomo e o horário por registrar', async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const slot = (await import('../src/lib/ai-assistant/sbc-scheduling-policy.ts')).buildSbcEvaluationOptions(f.state.clock)[0];
+    const [date, time] = slot.split('T');
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await load(...args), messages: [
+      { id: 'offer', fromMe: true, status: 'read', type: 'text', respondedByName: 'Alice',
+        body: `Podemos agendar em ${date.split('-').reverse().join('/')} às ${time}?` },
+      { id: 'source-a', fromMe: false, status: 'received', type: 'text', body: 'Pode sim' },
+    ] });
+    const { SBC_PROCEDURE_QUESTION } = await import('../src/lib/ai-assistant/sbc-scheduling-exchange.ts');
+    f.deps.schedule = async () => ({ status: 'review', procedureQuestion: SBC_PROCEDURE_QUESTION, reason: 'Falta o procedimento' });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.deepEqual(f.state.sends, [SBC_PROCEDURE_QUESTION]);
+    assert.equal(f.state.handoffs.length, 0);
+    assert.equal((await f.readChat()).aiMode, 'agent');
+    assert.equal((await f.readTurn()).appointmentId, null);
+  } finally { await f.pg.close(); }
+});

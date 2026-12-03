@@ -227,9 +227,10 @@ export async function processAliceAutonomousTurn(
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
               entityId: turn.id, unit: "SBC", details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
-          if (!booking.missingClientName) return human("model_requested", "booking_requires_review");
-          if (!await saveOperationalReply("Qual é o seu nome? A equipe precisa dele para registrar a avaliação.")) return "skipped";
-          bookingNameReply = true;
+          const question = booking.missingClientName ? "Qual é o seu nome? A equipe precisa dele para registrar a avaliação." : booking.procedureQuestion;
+          if (!question) return human("model_requested", "booking_requires_review");
+          if (!await saveOperationalReply(question)) return "skipped";
+          bookingNameReply = booking.missingClientName === true;
         }
         if (booking.status === "choice_required") {
           // Repetir o mesmo pedido não ajuda a cliente; a segunda dúvida seguida vai para a equipe.

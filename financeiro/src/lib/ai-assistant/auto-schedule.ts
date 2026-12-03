@@ -15,7 +15,7 @@ import { pausesCommercialCallbacks } from "@/lib/pipeline/commercial-status";
 import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stage-events";
 import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-schedule-confirmation";
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
-import { selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
 import { AI_ASSISTANT_CONFIG_KEY, parseAiAssistantConfig } from "@/lib/ai-assistant/policy";
@@ -26,7 +26,7 @@ type RecentMessage = { id: string; body: string; status: string; fromMe: boolean
 export type AliceAutoScheduleResult =
   | { status: "not_applicable" }
   | { status: "choice_required"; reason: string }
-  | { status: "review"; reason: string; missingClientName?: true }
+  | { status: "review"; reason: string; missingClientName?: true; procedureQuestion?: string }
   | { status: "booked"; confirmation: "submitted" | "uncertain"; startTime: string;
     pendingQuestions?: string[]; confirmationMessage?: { messageId: string; messageRowId: string; sentAt: Date } };
 
@@ -38,6 +38,16 @@ function explicitCampaignOpening(text: string, campaign: string) {
   const opening = text.match(/^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? (.+?)(?: (?:posso ter mais informacoes sobre isso|gostaria de saber mais sobre isso))?$/u);
   // O valor na abertura não muda o procedimento; não retirar sufixos de variantes como "Lipo Laser 2".
   return opening?.[1].replace(/ (?:r \d+(?: \d+)*|\d+ \d{2})$/u, "") === campaign;
+}
+
+// Uma abertura antiga só comprova continuidade quando as falas seguintes da cliente
+// seguem a negociação da avaliação. Qualquer assunto desconhecido exige confirmação.
+const schedulingReference = /\b(?:semana|segunda|terca|quarta|quinta|sexta|sabado|manha|tarde|noite|horarios?|agendar|avaliacao|\d{1,4}(?:h\d{0,2})?)\b/u;
+
+function continuesEvaluation(text: string) {
+  if (/^(?:oi|ola|bom dia|boa tarde|boa noite|oi bom dia|obrigad[oa]|sim|ok|tudo bem|eu ja fiz uma vez)$/u.test(text)) return true;
+  return schedulingReference.test(text)
+    && text.split(" ").every(word => /^(?:\d{1,4}(?:h\d{0,2})?|[aeo]s?|de|do|da|das|dos|dia|na|no|em|pela|parte|feira|semana|durante|entre|antes|depois|ate|que|vem|proxima|segunda|terca|quarta|quinta|sexta|sabado|manha|tarde|noite|horas?|horarios?|pode|ser|preferia|prefiro|para|pra|mim|quero|posso|consigo|agendar|avaliacao)$/u.test(word));
 }
 
 function procedureFromConfirmedCampaign(campaignName: string | null, messages: RecentMessage[], offerId: string,
@@ -55,7 +65,18 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
     const origin = campaignFromPrefilledMetaLeadMessage(message.body, "SBC");
     if (origin || /^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? /u.test(text)) {
       const sameEpisode = messages[index].timestamp.getTime() - message.timestamp.getTime() < 24 * 60 * 60_000;
-      if (!sameEpisode) return null;
+      if (!sameEpisode) {
+        const later = messages.slice(messages.indexOf(message) + 1, index);
+        const continuedBooking = later.some(part => !part.fromMe && schedulingReference.test(normalize(part.body)));
+        if (!allowConfirmedReentry || !origin || normalize(origin.campaignName) !== campaign || !continuedBooking) return null;
+        const consistent = later.every(part => {
+          if (part.quotedMessageId || (part.type && part.type !== "text")) return false;
+          if (!part.fromMe) return continuesEvaluation(normalize(part.body));
+          return !part.respondedBy && /^Alice(?: \(automação\))?$/iu.test(part.respondedByName || "")
+            && !/\b(?:outro procedimento|outra campanha|em vez de|mudar de procedimento)\b/u.test(normalize(part.body));
+        });
+        if (!consistent) return null;
+      }
       const reentry = allowConfirmedReentry && (!message.type || message.type === "text")
         ? pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC") : null;
       const reentryProcedure = reentry && evaluationProcedureDraft({ campaignName: reentry.name });
@@ -139,19 +160,43 @@ export async function tryAliceAutoSchedule(params: {
   });
   if (gabrielas.length !== 1) return review("Não foi possível identificar Gabriela Anselmo como responsável ativa em SBC.");
   const procedureNames = (await getPipelineProcedureSelections(prisma, [deal.id])).get(deal.id) || [];
-  const campaignProcedure = procedureNames.length ? null
+  let answeredProcedure: string | null = null;
+  if (exchange.procedureAnswer !== null) {
+    // Só registrar o nome de um procedimento reconhecido, nunca uma resposta livre ou negativa.
+    const answer = exchange.procedureAnswer.replace(/^(?:[ée] (?:para |pra )?|(?:para|pra) )/iu, "").replace(/[.!]+$/u, "").trim();
+    const known = [evaluationProcedureDraft({ campaignName: client.campaignName }), ...procedureNames].filter(Boolean);
+    answeredProcedure = known.find(name => name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) || null;
+    if (!answeredProcedure && answer.length > 1 && answer.length <= 80) {
+      const service = await prisma.serviceCatalog.findFirst({ where: { active: true, unit: { in: ["SBC", "Todas"] },
+        name: { equals: answer, mode: "insensitive" } }, select: { name: true } });
+      if (service?.name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) answeredProcedure = service.name;
+    }
+    if (!answeredProcedure) return review("Confira a resposta sobre o procedimento e o horário já escolhido.");
+  }
+  const campaignProcedure = procedureNames.length || answeredProcedure ? null
     : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy));
-  const procedure = formatProcedureNames(procedureNames) || campaignProcedure?.procedure;
-  if (!procedure) return review("Informe o procedimento de interesse antes de agendar.");
+  const procedure = answeredProcedure || formatProcedureNames(procedureNames) || campaignProcedure?.procedure;
+  if (!procedure) {
+    return { status: "review", reason: "Informe o procedimento de interesse antes de agendar.", procedureQuestion: SBC_PROCEDURE_QUESTION };
+  }
   const stages = { select: { id: true, name: true }, orderBy: { position: "asc" as const } };
-  // Só recupera vínculos legados quando há um único funil da própria unidade.
-  const legacyPipelines = autonomy && !deal.pipelineId && !deal.stageId
-    ? await prisma.pipeline.findMany({ where: { unit: "SBC" }, select: { id: true, stages }, take: 2 })
-    : [];
-  const pipeline = deal.pipelineId ? await prisma.pipeline.findUnique({
-    where: { id: deal.pipelineId, unit: "SBC" }, select: { id: true, stages },
-  }) : legacyPipelines.length === 1 ? legacyPipelines[0] : null;
-  const stage = pipeline?.stages.find((item) => pipelineStageKeyFromName(item.name) === "agendado");
+  const stageSelection = { id: true, stages };
+  // A instalação usa o Funil de Vendas de Barueri como funil compartilhado.
+  // Somente a oportunidade SBC verificada acima pode passar por essa exceção.
+  const shared = { unit: "Barueri", name: "Funil de Vendas" };
+  let pipeline;
+  if (deal.pipelineId) {
+    pipeline = await prisma.pipeline.findUnique({
+      where: { id: deal.pipelineId, ...(autonomy ? { OR: [{ unit: "SBC" }, shared] } : { unit: "SBC" }) },
+      select: stageSelection,
+    });
+  } else if (autonomy && !deal.stageId) {
+    let candidates = await prisma.pipeline.findMany({ where: { unit: "SBC" }, select: stageSelection, take: 2 });
+    if (!candidates.length) candidates = await prisma.pipeline.findMany({ where: shared, select: stageSelection, take: 2 });
+    if (candidates.length === 1) pipeline = candidates[0];
+  }
+  const scheduledStages = pipeline?.stages.filter(item => pipelineStageKeyFromName(item.name) === "agendado");
+  const stage = scheduledStages?.length === 1 ? scheduledStages[0] : null;
   if (!pipeline || !stage) return review("Não foi encontrada a etapa Agendado no funil da cliente.");
 
   const booked = await prisma.$transaction(async (tx) => {
@@ -238,7 +283,7 @@ export async function tryAliceAutoSchedule(params: {
     });
     if (existing) return null;
     const changed = await tx.salesPipeline.updateMany({
-      where: { id: deal.id, unit: "SBC", updatedAt: deal.updatedAt, closedAt: null, lostReason: null },
+      where: { id: deal.id, clientId: client.id, unit: "SBC", pipelineId: deal.pipelineId, stageId: deal.stageId, updatedAt: deal.updatedAt, closedAt: null, lostReason: null },
       data: { stage: "agendado", stageId: stage.id, clientName, ...(deal.pipelineId ? {} : { pipelineId: pipeline.id }) },
     });
     if (!changed.count) return null;

@@ -6,7 +6,7 @@ import ts from "typescript";
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
 import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-policy";
-import { selectSbcSchedulingExchange } from "#lib/ai-assistant/sbc-scheduling-exchange";
+import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
 import { pinkFridaySbcOfferFromPrefilledMessage } from "../src/lib/pink-friday-sbc.ts";
@@ -24,7 +24,7 @@ function fixture(options = {}) {
   const extraReplies = (options.beforeReply || []).map((body, index) => ({ ...reply, id: `part-${index}`, body, timestamp: new Date(now - 20_000 + index) }));
   const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, ...message, id: `continuation-${index}`,
     timestamp: new Date(now - 25_000 + index), ...(message.fromMe ? { respondedByName: 'Alice' } : {}) }));
-  const sourceMessage = { ...reply, id: "source", body: options.sourceBody || "Olá, vim pelo Botox Terço Superior", timestamp: new Date(now - 40_000) };
+  const sourceMessage = { ...reply, id: "source", body: options.sourceBody || "Olá, vim pelo Botox Terço Superior", timestamp: new Date(now - (options.adAgeMs ?? 40_000)) };
   const prior = [sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
   const state = { ledger: null, appointment: null, sent: 0, updates: 0, locks: [], after: [], groupNotices: [], appointmentInput: null, confirmationInput: null,
     turnPatch: null, confirmationSawIntent: false };
@@ -69,12 +69,19 @@ function fixture(options = {}) {
   };
   let transactionTail = Promise.resolve();
   const prisma = {
+    serviceCatalog: { findFirst: async ({where}) => where.name.equals === "Botox" ? { name: "Botox" } : null },
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
     client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
     pipeline: {
-      findUnique: async () => ({ id: "pipeline", unit: "SBC", stages: [{ id: "stage", name: "Agendado" }] }),
+      findUnique: async ({ where }) => {
+        const unit = options.pipelineUnit || "SBC";
+        const name = options.pipelineName || "Funil de Vendas";
+        const allowed = (where.OR || [where]).some(rule => rule.unit === unit && (!rule.name || rule.name === name));
+        return allowed ? { id: "pipeline", unit, stages: [{ id: "stage", name: "Agendado" }] } : null;
+      },
       findMany: async ({ where, take }) => {
+        if (where.unit === "Barueri") return Array.from({ length: options.sharedCount || 0 }, () => ({ id: "shared", stages: [{ id: "shared-stage", name: "Agendado" }] }));
         assert.equal(where.unit, "SBC");
         assert.equal(take, 2);
         return Array.from({ length: options.pipelineCount ?? 1 }, (_, index) => ({
@@ -124,7 +131,7 @@ function fixture(options = {}) {
       state.confirmationSawIntent = state.turnPatch?.messagesJson?.kind === 'booking_followup';
       return { status: options.sendFails ? "failed" : "sent", receipt: { messageId: 'confirmation-provider', messageRowId: 'confirmation-row', sentAt: new Date(now) } }; } },
     "@/lib/whatsapp/evaluation-group-notice": { dispatchEvaluationGroupNotice: async (id) => { state.groupNotices.push(id); } },
-    "@/lib/ai-assistant/sbc-scheduling-exchange": { selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
+    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
   };
   const source = readFileSync(new URL("../src/lib/ai-assistant/auto-schedule.ts", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
@@ -470,4 +477,68 @@ test('pedido direto da cliente agenda no modo autônomo e não nas sugestões', 
   const suggestions = fixture(options);
   assert.equal((await suggestions.run()).status, 'not_applicable');
   assert.equal(suggestions.state.sent, 0);
+});
+
+test('oportunidade SBC pode usar o Funil de Vendas legado sem abrir outros funis', async () => {
+  for (const [options, status] of [
+    [{ pipelineUnit: 'Barueri' }, 'booked'],
+    [{ pipelineUnit: 'Barueri', pipelineName: 'Outro' }, 'review'],
+    [{ pipelineUnit: 'Osasco' }, 'review'],
+    [{ legacyDeal: true, pipelineCount: 0, sharedCount: 1 }, 'booked'],
+    [{ legacyDeal: true, pipelineCount: 0, sharedCount: 2 }, 'review'],
+  ]) {
+    const f = fixture({ autonomy: true, ...options });
+    assert.equal((await f.run()).status, status);
+    assert.equal(f.state.sent, Number(status === 'booked'));
+  }
+});
+
+test('recupera anúncio de Botox após 42 horas apenas em negociação contínua e concordante', async () => {
+  const base = { autonomy: true, noProcedure: true, campaignName: 'BOTOX PINK FRIDAY', adAgeMs: 42 * 3600000,
+    sourceBody: 'Olá! Vim pelo BOTOX PINK FRIDAY, posso ter mais informações sobre isso?' };
+  const prior = ['Eu já fiz uma vez', 'Durante a semana', 'Oi bom dia', 'Terça e quinta antes das 17h', 'Na parte da tarde', 'Quinta feira na parte da tarde'];
+  const f = fixture({ ...base, beforeOffer: prior });
+  assert.equal((await f.run()).status, 'booked');
+  assert.equal(f.state.appointmentInput.evaluationProcedure, base.campaignName);
+  for (const changed of [{ campaignName: 'ENDOLASER PINK FRIDAY' }, { beforeOffer: ['Agora quero ver Endolaser'] }, { beforeOffer: ['Não quero mais'] }, { beforeOffer: [] }]) {
+    const f = fixture({ ...base, ...changed });
+    assert.equal((await f.run()).procedureQuestion, SBC_PROCEDURE_QUESTION);
+    assert.equal(f.state.sent, 0);
+  }
+});
+
+test('pergunta só o procedimento e recupera o aceite das 15h na resposta seguinte', async () => {
+  const base = { autonomy: true, noProcedure: true, now: '2026-12-02T13:56:40Z',
+    offerBody: 'Na quinta, 03/12, tenho 14h, 15h ou 16h. Qual horário fica melhor?',
+    replyBody: 'Pode ser às 15h' };
+  const missing = fixture(base);
+  assert.equal((await missing.run()).procedureQuestion, SBC_PROCEDURE_QUESTION);
+  const f = fixture({ ...base, afterOffer: [{body:base.replyBody, fromMe:false}, {body:SBC_PROCEDURE_QUESTION, fromMe:true}], replyBody:'Botox' });
+  assert.equal((await f.run()).status, 'booked');
+  assert.equal(f.state.appointmentInput.evaluationProcedure,'Botox');
+  assert.equal(f.state.appointmentInput.startTime.toISOString(),'2026-12-03T18:00:00.000Z');
+  assert.equal((await f.run()).status,'review');
+  assert.equal(f.state.sent,1);
+});
+
+test('amanhã e 18h em mensagens sucessivas registram a avaliação SBC através do funil compartilhado', async () => {
+  const f = fixture({ now: '2026-12-02T13:52:30Z', autonomy: true, pipelineUnit: 'Barueri',
+    offerBody: 'Você prefere vir durante a semana ou no sábado?',
+    beforeReply: ['Qual horário você teria amanhã'], replyBody: '18h para mim seria bom' });
+  assert.equal((await f.run()).status, 'booked');
+  assert.equal(f.state.appointmentInput.startTime.toISOString(), '2026-12-03T21:00:00.000Z');
+  assert.equal(f.state.sent, 1);
+});
+
+test('a resposta sobre procedimento após meia-noite mantém o amanhã do aceite original', () => {
+  const at = (id, body, fromMe, timestamp) => ({ id, body, fromMe, status: fromMe ? 'delivered' : 'read',
+    respondedByName: fromMe ? 'Alice' : null, timestamp: new Date(timestamp) });
+  const context = [
+    at('1', 'Qual dia e horário fica melhor para você?', true, '2026-12-03T02:45:00Z'),
+    at('2', 'Amanhã às 18h', false, '2026-12-03T02:55:00Z'),
+    at('3', SBC_PROCEDURE_QUESTION, true, '2026-12-03T02:56:00Z'),
+    at('4', 'Botox', false, '2026-12-03T03:10:00Z'),
+  ];
+  assert.equal(selectSbcSchedulingExchange(context, new Date('2026-12-03T03:12:00Z'), {allowDirectRequest:true})?.slot, '2026-12-03T18:00');
+  assert.equal(selectSbcSchedulingExchange(context, new Date('2026-12-03T21:10:00Z'), {allowDirectRequest:true}), null);
 });
