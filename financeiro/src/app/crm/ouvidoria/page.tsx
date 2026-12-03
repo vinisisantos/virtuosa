@@ -763,7 +763,18 @@ export default function AvaliacoesAgendaPage() {
   const [selectedEvaluationId, setSelectedEvaluationId] = useState<string | null>(null);
   const selectedEvaluationIdRef = useRef(selectedEvaluationId);
   selectedEvaluationIdRef.current = selectedEvaluationId;
+  const returnDayKey = useRef<string | null>(null);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedEvaluationId) returnDayKey.current = null;
+  }, [selectedEvaluationId]);
+
+  function returnToEvaluationList() {
+    if (returnDayKey.current) setSelectedDayKey(returnDayKey.current);
+    else if (calendarView === "month") setCalendarView("list");
+    setSelectedEvaluationId(null);
+  }
+
   const [updatingStatus, setUpdatingStatus] = useState<EvaluationStatus | null>(null);
   const [confirmationProcedure, setConfirmationProcedure] = useState("");
   const [confirmationProcedureError, setConfirmationProcedureError] = useState("");
@@ -2028,6 +2039,7 @@ export default function AvaliacoesAgendaPage() {
                     key={evaluation.id}
                     evaluation={evaluation}
                     onClick={() => {
+                      returnDayKey.current = selectedDayKey;
                       setSelectedDayKey(null);
                       setSelectedEvaluationId(evaluation.id);
                     }}
@@ -2103,7 +2115,11 @@ export default function AvaliacoesAgendaPage() {
           {selectedEvaluation && (
             <>
               <DialogHeader className="pr-8">
-                <DialogTitle>Avaliação: {selectedEvaluation.clientName}</DialogTitle>
+                <Button type="button" variant="ghost" className="min-h-11 w-fit gap-1 px-2" onClick={returnToEvaluationList}>
+                  <ChevronLeft aria-hidden="true" className="size-4" />
+                  Voltar para avaliações
+                </Button>
+                <DialogTitle className="break-words">Avaliação: {selectedEvaluation.clientName}</DialogTitle>
               </DialogHeader>
 
               <div className="space-y-4">
