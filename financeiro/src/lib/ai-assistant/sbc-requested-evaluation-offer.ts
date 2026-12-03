@@ -1,4 +1,4 @@
-import { sbcEvaluationPreferenceOffer } from '#lib/ai-assistant/sbc-evaluation-preferences';
+import { SBC_NO_TIME_IN_WINDOW, sbcEvaluationPreferenceOffer, sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
@@ -51,6 +51,14 @@ function requestedDate(message: Message, now: Date) {
 }
 
 export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date) {
+  const window = sbcEvaluationTimeWindow(messages, now);
+  if (window) {
+    if (!window.slot) return { day: window.day, slots: [], body: SBC_NO_TIME_IN_WINDOW };
+    if (!window.asks) return null;
+    const time = window.slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h');
+    const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(window.day + 'T12:00:00Z'));
+    return { day: window.day, slots: [window.slot], body: `Para ${weekday}, ${window.day.split('-').reverse().join('/')}, posso agendar sua avaliação às ${time}. Pode ser?` };
+  }
   const preference = sbcEvaluationPreferenceOffer(messages, now);
   if (preference) return { ...preference, day: null };
   const latest = messages.at(-1);

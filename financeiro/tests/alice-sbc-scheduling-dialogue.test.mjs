@@ -468,3 +468,45 @@ test('mantém dias, semana e horário nas ofertas e valida o aceite fora da grad
   const refined=sbcRequestedEvaluationOffer([...first,at('3','Qual período fica melhor para você fazer sua avaliação nesse dia?',true),at('4','Na parte da tarde')],clock);
   assert.deepEqual(refined?.slots,['2026-12-03T12:00','2026-12-08T12:00']);
 });
+
+test('escolhe o primeiro início permitido depois das 18h da segunda autorizada pela cliente', async () => {
+  const now = new Date('2026-12-03T01:19:40Z');
+  const item = (id, body, fromMe, minute) => ({ ...message(id, body, fromMe), timestamp: new Date('2026-12-03T01:'+minute+':00Z') });
+  const offer = item('offer', 'De segunda a sexta atendemos das 10h às 20h. Que tal um desses horários para sua avaliação gratuita?\n03/12 (quinta) às 14h ou às 17h\n04/12 (sexta) às 11h ou às 16h\nQual funciona melhor para você?', true, '07');
+  const friday = item('friday', 'Sexta não teria pra depois das 18hs.', false, '16');
+  const clarify = item('clarify', SBC_BOOKING_CHOICE_CLARIFICATION, true, '17');
+  const monday = item('monday', 'Pode ser segunda depois das 18 hs.', false, '19');
+  const direct = { allowDirectRequest: true };
+  assert.equal(selectSbcSchedulingExchange([offer, friday, clarify, monday], now, direct)?.slot, '2026-12-07T18:30');
+  assert.equal(selectSbcSchedulingExchange([clarify, monday], now, direct)?.slot, '2026-12-07T18:30');
+  const { sbcRequestedEvaluationOffer } = await import('../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts');
+  const fridayInquiry = sbcRequestedEvaluationOffer([offer, friday], now);
+  assert.deepEqual(fridayInquiry?.slots, ['2026-12-04T18:30']);
+  assert.equal(selectSbcSchedulingExchange([offer, friday], now, direct)?.slot ?? null, null);
+  const concrete = item('suggestion', fridayInquiry.body, true, '17');
+  assert.equal(selectSbcSchedulingExchange([offer, friday, concrete, item('yes', 'Pode ser', false, '19')], now, direct)?.slot, '2026-12-04T18:30');
+  assert.equal(sbcRequestedEvaluationOffer([offer, friday, clarify, monday], now), null);
+  assert.equal(selectSbcSchedulingExchange([clarify, monday], now)?.slot ?? null, null);
+  const pick = (text, team = clarify) => selectSbcSchedulingExchange([team, {...monday, body:text}], now, direct)?.slot ?? null;
+  assert.equal(pick('Pode agendar na segunda a partir das 18h'), '2026-12-07T18:00');
+  assert.equal(pick('Segunda-feira após as 18:30'), '2026-12-07T19:00');
+  assert.equal(pick('Eu prefiro segunda, depois das 18 hrs'), '2026-12-07T18:30');
+  assert.equal(pick('Segunda eu estou disponível depois das 18:30h'), '2026-12-07T19:00');
+  assert.equal(pick('Depois das 18h15 na segunda'), '2026-12-07T18:30');
+  assert.equal(pick('Pode ser amanhã depois das 18h'), '2026-12-03T18:30');
+  assert.equal(pick('Pode ser após as 18h no dia 07/12'), '2026-12-07T18:30');
+  const priorDay = item('day', 'Segunda-feira', false, '16');
+  const hourPrompt = item('time', 'Qual horário fica melhor para sua avaliação?', true, '17');
+  assert.equal(selectSbcSchedulingExchange([offer, priorDay, hourPrompt, {...monday, body:'Depois das 18h'}], now, direct)?.slot, '2026-12-07T18:30');
+  assert.equal(pick('Pode ser segunda depois das 18h', {...clarify, respondedBy:'human'}), null);
+  for (const text of ['Não posso segunda depois das 18h', 'Se eu conseguir, segunda depois das 18h',
+    'Segunda depois das 18h, estou grávida', 'Segunda depois das 18h ou terça às 10h',
+    'Segunda depois das 18h?', 'Segunda depois das 24h', 'Segunda depois das 20h']) assert.equal(pick(text), null, text);
+  const noTimes = sbcRequestedEvaluationOffer([clarify,{...monday,body:'Pode ser segunda depois das 20h'}],now);
+  assert.deepEqual(noTimes?.slots, []);
+  const saturday = item('sat', 'Sábado depois das 18h', false, '16');
+  const newDayPrompt = item('new-day', sbcRequestedEvaluationOffer([offer, saturday], now).body, true, '17');
+  assert.equal(selectSbcSchedulingExchange([offer, saturday, newDayPrompt, {...monday, body:'Segunda-feira'}], now, direct)?.slot, '2026-12-07T18:30');
+  const week = item('week', 'Só semana que vem, infelizmente', false, '16');
+  assert.equal(selectSbcSchedulingExchange([offer, week, hourPrompt, {...monday, body:'Quinta depois das 18h'}], now, direct)?.slot, '2026-12-10T18:30');
+});

@@ -1,5 +1,6 @@
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
+import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
@@ -97,6 +98,12 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {
+  const window = options.allowDirectRequest && sbcEvaluationTimeWindow(messages, now);
+  if (window) {
+    if (!window.slot || window.asks) return null;
+    return { offer: window.pending[0], reply: window.pending[window.pending.length - 1], replies: window.pending,
+      slot: window.slot, continuationMessages: window.context, pendingQuestions: [], asksEvaluationCost: false };
+  }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
   return selectDirectRequestExchange(messages, now, offered) || offered;

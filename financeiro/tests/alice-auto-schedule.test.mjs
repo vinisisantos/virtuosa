@@ -542,3 +542,15 @@ test('a resposta sobre procedimento após meia-noite mantém o amanhã do aceite
   assert.equal(selectSbcSchedulingExchange(context, new Date('2026-12-03T03:12:00Z'), {allowDirectRequest:true})?.slot, '2026-12-03T18:00');
   assert.equal(selectSbcSchedulingExchange(context, new Date('2026-12-03T21:10:00Z'), {allowDirectRequest:true}), null);
 });
+
+test('grava e confirma uma única avaliação após o limite autorizado em uma nova escolha de dia', async () => {
+  const f = fixture({ now: '2026-12-03T01:19:40Z', autonomy: true,
+    offerBody: 'Para sua avaliação: 03/12 (quinta) às 14h ou 17h e 04/12 (sexta) às 11h ou 16h. Qual funciona?',
+    afterOffer: [{body:'Sexta não teria pra depois das 18hs.',fromMe:false},
+      {body:'Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊',fromMe:true}],
+    replyBody:'Pode ser segunda depois das 18 hs.' });
+  assert.equal((await f.run()).status, 'booked');
+  assert.equal(f.state.appointmentInput.startTime.toISOString(), '2026-12-07T21:30:00.000Z');
+  assert.equal((await f.run()).status, 'review');
+  assert.equal(f.state.sent, 1);
+});

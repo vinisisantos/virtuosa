@@ -62,6 +62,42 @@ test("diz o primeiro horário do dia pedido fora da semana sem gerar resposta pe
   } finally { await f.pg.close(); }
 });
 
+for (const asks of [true, false]) test(asks
+  ? "autonomia oferece um início depois do limite quando a cliente consulta a sexta"
+  : "autonomia conclui a reserva após a cliente autorizar a segunda sem indicar minuto exato", async t => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T01:20:00Z") });
+    f.deps.now = () => new Date();
+    f.deps.validate = async () => true;
+    const item = (id, body, fromMe, minute) => ({ id, body, fromMe, type: "text", status: fromMe ? "delivered" : "received",
+      timestamp: new Date(`2026-12-03T01:${minute}:00Z`), respondedByName: fromMe ? "Alice" : null });
+    const messages = [
+      item("offer", "Para sua avaliação, tenho 03/12 (quinta) às 14h ou 04/12 (sexta) às 16h. Qual funciona?", true, "07"),
+      item(asks ? "source-a" : "inquiry", "Sexta não teria pra depois das 18hs.", false, "16"),
+    ];
+    if (!asks) messages.push(
+      item("prompt", "Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊", true, "17"),
+      item("source-a", "Pode ser segunda depois das 18 hs.", false, "19"),
+    );
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await load(...args), messages, source: messages.at(-1), prompt: { UNIDADE: "SBC" } });
+    let bookings = 0;
+    f.deps.schedule = async () => {
+      assert.equal(asks, false);
+      bookings++;
+      await f.pg.query(`INSERT INTO "AliceAutoSchedule"(id,"conversationId","replyMessageId","appointmentId",state)
+        VALUES ('booking','conversation-a','source-a','appointment','submitted')`);
+      return { status: "booked", confirmation: "submitted", startTime: "2026-12-07T21:30:00Z" };
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(bookings, asks ? 0 : 1);
+    assert.deepEqual(f.state.sends, asks ? ["Para sexta-feira, 04/12/2026, posso agendar sua avaliação às 18h30. Pode ser?"] : []);
+    assert.equal((await f.readChat()).aiMode, "agent");
+  } finally { await f.pg.close(); }
+});
+
 test("retorno pelo anúncio de Endolaser recebe informação mesmo quando o modelo pediria revisão", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {

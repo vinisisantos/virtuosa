@@ -3,7 +3,7 @@ import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assista
 import { sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
 
 type Message = { body: string; fromMe: boolean; type?: string; status: string; timestamp?: Date;
-  respondedByName?: string | null; respondedBy?: string | null; quotedMessageId?: string | null };
+  messageId?: string; respondedByName?: string | null; respondedBy?: string | null; quotedMessageId?: string | null };
 const days = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
 const day = '(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?|\\d{1,2}/\\d{1,2}(?:/\\d{4})?';
 const daySet = new RegExp(`\\b(?:(entre) (?:a |o )?)?(${day})(?:\\s+(a|ate|ou|e)\\s+(?:(?:na|no|a|o) )?(${day}))?(?![\\d/])\\b`, 'u');
@@ -42,6 +42,94 @@ function resolveDay(value: string, anchor: Date, week: Date | null) {
   return null;
 }
 
+const lowerBound = /\b(depois (?:das?|de)|apos(?: as?)?|a partir (?:das?|de))\s+(\d{1,2})(?:(?:h|:)(\d{2})h?|\s*(?:horas?|hrs?|hs?))?\b/u;
+const windowDay = new RegExp(`^(?:(?:pode ser|prefiro) )?(?:(?:na|no|dia) )?(${day}|hoje|amanha)[.!]*$`, 'u');
+const inquiry = /\b(?:(?:voce |voces )?(?:nao )?(?:teriam?|tem(?: como)?|temos|ha|existe)|sera que|qual horario|tudo bem)\b/u;
+
+export const SBC_NO_TIME_IN_WINDOW = 'Nesse dia não há horário de avaliação dentro do período que você pediu. Qual outro dia funciona para você nesse mesmo período?';
+
+const standaloneWeek = /^(?:so |apenas )?(?:na |a )?(?:semana que vem|proxima semana|semana seguinte)(?:,? infelizmente)?[.!]*$/u;
+const dateAtNoon = (timestamp: Date) => new Date(saoPauloDateKey(timestamp) + 'T12:00:00Z');
+
+function nextMonday(reference: Date) {
+  const anchor = dateAtNoon(reference);
+  return new Date(+anchor + (7 - (anchor.getUTCDay() + 6) % 7) * dayMs);
+}
+
+/** A cliente pode delegar um início dentro da janela. Uma pergunta sobre a grade gera somente uma oferta. */
+export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[], now: Date) {
+  const teamIndex = messages.findLastIndex(message => message.fromMe);
+  const prompt = messages[teamIndex];
+  const pending = messages.slice(teamIndex + 1);
+  const promptText = normalize(prompt?.body || '');
+  if (!prompt?.timestamp || prompt.respondedBy || !/^alice(?: \(automação\))?$/iu.test(prompt.respondedByName || '')
+    || !['sent', 'delivered', 'read', 'played'].includes(prompt.status)
+    || !/\b(?:avaliacao|agendar|agendamento|horarios?)\b/u.test(promptText)
+    || (!promptText.includes('?') && !/\bme confirme o dia\b/u.test(promptText))
+    || !pending.length || pending.length > 3 || +now - +prompt.timestamp >= dayMs
+    || pending.some(message => !message.timestamp || +message.timestamp < +prompt.timestamp! || +message.timestamp > +now
+      || (message.type && message.type !== 'text') || !message.body.trim()
+      || (message.quotedMessageId && message.quotedMessageId !== prompt.messageId))) return null;
+
+  const original = normalize(pending.map(message => message.body).join(' '));
+  const asks = original.includes('?') || inquiry.test(original);
+  let text = original.replace(inquiry, ' ').replace(nextWeek, ' ');
+  const context = [prompt];
+  const previous = messages[teamIndex - 1];
+  const prior = previous && !previous.fromMe && !previous.quotedMessageId && (!previous.type || previous.type === 'text')
+    && previous.timestamp && +previous.timestamp <= +prompt.timestamp && +now - +previous.timestamp < dayMs ? previous : null;
+  let bound = text.match(lowerBound);
+  // A Alice já confirmou que manteria o período se a cliente indicasse outro dia.
+  if (!bound && prior && prompt.body === SBC_NO_TIME_IN_WINDOW && windowDay.test(text)) {
+    bound = normalize(prior.body).match(lowerBound);
+    context.unshift(prior);
+  }
+  if (!bound) return null;
+  const dates = text.match(daySet);
+  if (dates?.[4]) return null;
+  const relativeDay = text.match(/\b(?:hoje|amanha)\b/u)?.[0];
+  let dayLabel = dates?.[2] || relativeDay;
+  let daySource = pending.find(message => dayLabel && normalize(message.body).includes(dayLabel)) || pending[0];
+  if (dayLabel) text = text.replace(dates?.[0] || dayLabel, ' ');
+  else {
+    if (!prior || !/\b(?:qual|que) (?:periodo|horario)\b/u.test(promptText) || /\d/u.test(promptText)) return null;
+    dayLabel = normalize(prior.body).match(windowDay)?.[1];
+    if (!dayLabel) return null;
+    daySource = prior;
+    context.unshift(prior);
+  }
+  text = text.replace(bound[0], ' ').replace(/[,.!?]/gu, ' ').trim();
+  // Qualquer ressalva, segunda opção ou assunto extra deve ser interpretado antes de reservar.
+  if (text && !text.split(/\s+/u).every(word => /^(?:a|o|as|na|no|de|da|do|dia|semana|pode|ser|me|agendar|marcar|quero|prefiro|poderia|posso|consigo|ir|pra|para|mim|eu|so|qualquer|horarios?|tenho|disponibilidade|estou|disponivel|livre|fica|seria|bom|melhor|sim|por|favor)$/u.test(word))) return null;
+  const hour = Number(bound[2]);
+  const minutes = Number(bound[3] || 0);
+  if (hour > 23 || minutes > 59) return null;
+  const firstMinute = hour * 60 + minutes + (bound[1].startsWith('a partir') ? 0 : 1);
+  const anchor = dateAtNoon(daySource.timestamp!);
+  const weekSource = pending.find(message => nextWeek.test(normalize(message.body)))
+    || (nextWeek.test(promptText) && !/\bou\b/u.test(promptText) ? prompt : null)
+    || (prior && standaloneWeek.test(normalize(prior.body)) && !/\d/u.test(promptText) ? prior : null);
+  const week = weekSource?.timestamp ? nextMonday(weekSource.timestamp) : null;
+  if (prior && weekSource === prior && !context.includes(prior)) context.unshift(prior);
+  if (week && /^(hoje|amanha)$/u.test(dayLabel)) return null;
+  let date = dayLabel === 'hoje' ? anchor : dayLabel === 'amanha' ? new Date(+anchor + dayMs) : resolveDay(dayLabel, anchor, week);
+  const weekday = days.indexOf(dayLabel.replace(/[ -]feira$/u, ''));
+  if (weekday >= 0 && !week) {
+    // Se a oferta identificou a segunda de outra semana, o dia por extenso retoma aquela data.
+    const offeredDates = [...new Set(prompt.body.match(/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/gu))];
+    const candidates = offeredDates.map(value => resolveDay(value, anchor, null)).filter(candidate => candidate?.getUTCDay() === weekday);
+    if (candidates.length > 1) return null;
+    if (candidates.length === 1) date = candidates[0];
+  }
+  if (!date) return null;
+  const key = saoPauloDateKey(date);
+  const slot = sbcEvaluationOptionsOn(key, now).find(option => {
+    const [h, m] = option.slice(11).split(':').map(Number);
+    return h * 60 + m >= firstMinute;
+  });
+  return { day: key, slot, asks, context, pending };
+}
+
 export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: Date) {
   const tail = messages.slice(-30);
   const latest = tail.at(-1);
@@ -72,7 +160,7 @@ export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: 
     const anchor = new Date(saoPauloDateKey(msg.timestamp!) + 'T12:00:00Z');
     const weekText = normalize(msg.body).split(/[?!.]/u).find(part => nextWeek.test(part));
     if (weekText && (!msg.fromMe || !/\bou\b/u.test(weekText))) {
-      week = new Date(+anchor + (7 - (anchor.getUTCDay() + 6) % 7) * dayMs);
+      week = nextMonday(msg.timestamp!);
     }
     if (msg.fromMe) continue;
     const pref = parsePreference(msg.body)!;
