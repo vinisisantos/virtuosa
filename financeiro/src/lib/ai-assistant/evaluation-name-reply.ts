@@ -1,0 +1,36 @@
+import { extractLeadName, isInsideLeadNameReplyWindow } from '#lib/whatsapp/lead-name';
+import { normalizeAppointmentClientName } from '#lib/appointment-client-name';
+
+export const SBC_EVALUATION_NAME_QUESTION = 'Para registrar sua avaliação no seu nome, como você se chama?';
+
+type NameMessage = {
+  body: string; fromMe: boolean; status: string; type?: string; timestamp?: Date;
+  messageId?: string; quotedMessageId?: string | null;
+};
+
+const asksName = /(?:como (?:você|voce) (?:se chama|prefere que eu te chame)|qual (?:é |e )?(?:o )?seu nome(?: completo)?)\s*\?/iu;
+const selfIdentification = /^(?:meu nome [ée]|(?:eu )?me chamo|pode me chamar de|(?:eu )?sou [ao]|nome\s*:)\s+/iu;
+const namePart = /^(?:\p{Lu}[\p{L}\p{M}’'\-]*|d[ao]s?|de|e)$/u;
+const otherIntent = /\b(?:sim|nao|pode|posso|prefiro|dia|segunda|terca|quarta|quinta|sexta|sabado|domingo|hoje|amanha|semana|tarde|noite|manha|depois|antes|quero|vou|fica|seria|ser|isso|esse|qual|foto|volume|medio|maior|menor|obrigad[ao]|combinado|desmarcar|desmarca|adiar|desisti|desisto|imprevisto|cancelar|cancel[ae]|confirmo|mudei|consigo|preciso|acho|talvez|outro|espera|tudo|certo|beleza|ainda|aguardo|entendi|perfeito|urgente|consegui|obg|agora|remarcar|remarca|remarque|remarcacao|cancelamento|agendar|mudou|mudanca|pare|para|parar|adiamento|deixa|esperar|pensar|indisponivel|preenchimento|marcar|confirmado|presente|amei|adorei|favor)\b/u;
+
+// Usa a resposta inteira à pergunta de identificação. Uma ressalva, nova escolha
+// ou recusa na mesma mensagem não pode virar nome nem autorizar a vaga anterior.
+export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date) {
+  const questionIndex = messages.findLastIndex(m => m.fromMe && asksName.test(m.body));
+  const question = messages[questionIndex], answer = messages[questionIndex + 1];
+  if (!question || !answer || answer.fromMe || (answer.type && answer.type !== 'text')
+    || !['sent', 'delivered', 'read', 'played'].includes(question.status)
+    || ['deleted', 'error'].includes(answer.status) || !question.timestamp || !answer.timestamp
+    || !isInsideLeadNameReplyWindow({ waitingSince: question.timestamp, replyAt: answer.timestamp })
+    || !isInsideLeadNameReplyWindow({ waitingSince: answer.timestamp, replyAt: now })
+    || (answer.quotedMessageId && answer.quotedMessageId !== question.messageId)) return null;
+  const text = answer.body.trim().replace(/[.!]+$/u, '').trim();
+  const plain = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  if (/[?,;!\n.]/u.test(text) || otherIntent.test(plain.replace(/^pode me chamar de /u, ''))) return null;
+  const explicit = selfIdentification.test(text);
+  const candidate = explicit ? text.replace(selfIdentification, '') : text;
+  // Uma frase livre em resposta ao pedido de nome também pode ser uma mudança de planos.
+  const parts = candidate.split(/\s+/u);
+  if (!explicit && parts.length > 1 && !parts.every(part => namePart.test(part))) return null;
+  return normalizeAppointmentClientName(extractLeadName(candidate, { allowBareName: true }));
+}

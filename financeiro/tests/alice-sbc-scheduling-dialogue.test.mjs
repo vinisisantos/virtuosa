@@ -543,3 +543,25 @@ test('o dia contido numa frase afirmativa só autoriza um início quando o resta
   assert.equal(choose('Quero marcar terça', '15h', {...prompt,respondedBy:'staff'}), null);
   assert.equal(choose('Quero marcar na terça', 'Agora prefiro quinta às 15h'), '2026-12-03T15:00');
 });
+
+test('resposta ao pedido de nome mantém a escolha e rejeita mudança de planos, citação divergente ou pedido de outra pessoa', async () => {
+  const { nameGivenForEvaluation, SBC_EVALUATION_NAME_QUESTION } = await import('#lib/ai-assistant/evaluation-name-reply');
+  const clock = new Date('2026-12-02T14:00:00Z');
+  const out = (id, body, time) => ({ id, messageId:id, body, type:'text', fromMe:true, status:'delivered', respondedByName:'Alice', timestamp:new Date(time) });
+  const incoming = (id, body, time) => ({id, body, type:'text', fromMe:false, status:'delivered', timestamp:new Date(time)});
+  const offer = out('offer','Na quinta, 03/12, temos 15h. Pode ser?', '2026-12-02T13:55:00Z');
+  const choice = incoming('choice','Pode sim','2026-12-02T13:56:00Z');
+  const ask = out('question',SBC_EVALUATION_NAME_QUESTION,'2026-12-02T13:57:00Z');
+  const answer = incoming('answer','Karina','2026-12-02T13:58:00Z');
+  const pick = (last, question=ask) => selectSbcSchedulingExchange([offer,choice,question,last], clock, {allowDirectRequest:true,allowNameReply:true});
+  assert.equal(pick(answer)?.slot, '2026-12-03T15:00');
+  assert.equal(pick({...answer, body:'karina'}).nameAnswer, 'Karina');
+  assert.equal(pick({...answer, body:'Sou a Karina'}).nameAnswer, 'Karina');
+  assert.equal(pick({...answer, body:'meu nome é karina'}).nameAnswer, 'Karina');
+  for (const body of ['Pode ser','Karina, mas não consigo','Tenho um imprevisto','desisti','Sábado','Prefiro sexta','5511999999999','Qual o valor?']) {
+    assert.equal(pick({...answer,body})?.slot ?? null,null,body);
+  }
+  assert.equal(pick({...answer,quotedMessageId:'another'}),null);
+  assert.equal(pick(answer,{...ask,respondedByName:'Atendente'}),null);
+  assert.equal(nameGivenForEvaluation([ask,{...answer, type:'image'}],clock),null);
+});

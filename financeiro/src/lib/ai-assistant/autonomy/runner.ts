@@ -1,3 +1,4 @@
+import { SBC_EVALUATION_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
 import { prepareSbcAttendanceReply } from "@/lib/ai-assistant/autonomy/attendance-reply";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import type { NextRequest } from "next/server";
@@ -251,7 +252,7 @@ export async function processAliceAutonomousTurn(
       // Com avaliação já marcada, um novo dia e horário é remarcação e segue para a conversa normal.
       const allowDirectRequest = !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS;
       if (allowDirectRequest && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
-        && looksLikeSchedulingExchange(context.messages, { allowDirectRequest })) {
+        && looksLikeSchedulingExchange(context.messages, { allowDirectRequest, allowNameReply: turn.unit === "SBC" })) {
         if (!deps.schedule) return human("model_requested", "trusted_booking_unavailable");
         // O serviço de agenda pode enviar a confirmação antes de devolver seu resultado.
         externalSendStarted = true;
@@ -262,10 +263,11 @@ export async function processAliceAutonomousTurn(
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
               entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
-          const question = booking.missingClientName ? "Qual é o seu nome? A equipe precisa dele para registrar a avaliação." : booking.procedureQuestion;
+          const nameQuestion = turn.unit === "SBC" ? SBC_EVALUATION_NAME_QUESTION : "Qual é o seu nome? A equipe precisa dele para registrar a avaliação.";
+          const question = booking.missingClientName ? nameQuestion : booking.procedureQuestion;
           if (!question) return human("model_requested", "booking_requires_review");
           if (!await saveOperationalReply(question)) return "skipped";
-          bookingNameReply = booking.missingClientName === true;
+          bookingNameReply = booking.missingClientName === true && turn.unit !== "SBC";
         }
         if (booking.status === "choice_required") {
           // Repetir o mesmo pedido não ajuda a cliente; a segunda dúvida seguida vai para a equipe.

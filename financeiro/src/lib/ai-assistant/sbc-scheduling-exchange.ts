@@ -1,3 +1,4 @@
+import { nameGivenForEvaluation, SBC_EVALUATION_NAME_QUESTION } from '#lib/ai-assistant/evaluation-name-reply';
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
 import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
@@ -82,7 +83,7 @@ export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
     && !message.body.includes('?') && /^(?:(?:ok|certo|entendi|ta bom|tudo bem) )?(?:muito )?(?:obrigad[ao]|obg(?:d[ao]?)?)$|^ok$/u.test(normalize(message.body)));
 }
 
-type ExchangeOptions = { availableSlots?: readonly string[]; allowHumanOffer?: boolean; allowDirectRequest?: boolean };
+type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly string[]; allowHumanOffer?: boolean; allowDirectRequest?: boolean };
 
 /**
  * Escolha de uma oferta da Alice; sem escolha válida e com `allowDirectRequest`,
@@ -90,25 +91,42 @@ type ExchangeOptions = { availableSlots?: readonly string[]; allowHumanOffer?: b
  */
 export function selectSbcSchedulingExchange<T extends Message>(messages: readonly T[], now = new Date(), options: ExchangeOptions = {}) {
   if (thanksForQuotedEvaluationAddress(messages)) return null;
-  const teamIndex = messages.findLastIndex(message => message.fromMe);
-  const question = messages[teamIndex];
-  const answer = messages.at(-1);
-  if (options.allowDirectRequest && question?.body === SBC_PROCEDURE_QUESTION) {
-    if (!answer || answer.fromMe || answer.type && answer.type !== 'text' || teamIndex !== messages.length - 2
+  const history = messages.slice(-30);
+  const followups: T[] = [];
+  const answers: T[] = [];
+  let procedureAnswer: string | null = null;
+  let nameAnswer: string | null = null;
+  let choiceTime = now;
+  while (options.allowDirectRequest) {
+    const question = history.at(-2), answer = history.at(-1);
+    if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION
+      || options.allowNameReply && question.body === SBC_EVALUATION_NAME_QUESTION)) break;
+    if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
       || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
-    // “Amanhã” pertence à mensagem do aceite, inclusive quando a resposta chega no dia seguinte.
-    const selection = messages.slice(0, teamIndex);
-    const chosenAt = selection.at(-1)?.timestamp;
-    if (!chosenAt) return null;
-    const prior = resolveSlot(selection, chosenAt, options);
-    if (!prior?.slot || offerExpired(prior.offer, answer, now) || offerExpired(prior.reply, answer, now)
-      || !sbcEvaluationOptionsOn(prior.slot.slice(0, 10), now).includes(prior.slot)) return null;
-    return { ...prior, reply: answer, replies: [...prior.replies, answer],
-      continuationMessages: [...prior.continuationMessages, question], procedureAnswer: answer.body.trim() };
+    if (question.body === SBC_PROCEDURE_QUESTION) {
+      if (procedureAnswer !== null) return null;
+      procedureAnswer = answer.body.trim();
+    } else {
+      if (nameAnswer !== null) return null;
+      nameAnswer = nameGivenForEvaluation([question, answer], now);
+      if (!nameAnswer) return null;
+    }
+    followups.unshift(question);
+    answers.unshift(answer);
+    history.splice(-2);
+    const selectedAt = history.at(-1)?.timestamp;
+    if (!selectedAt) return null;
+    choiceTime = selectedAt;
   }
-  const exchange = resolveSlot(messages, now, options);
-  return exchange && { ...exchange, procedureAnswer: null };
+  const exchange = resolveSlot(history, choiceTime, options);
+  if (!exchange) return null;
+  const last = answers.at(-1);
+  if (!last) return { ...exchange, procedureAnswer, nameAnswer };
+  if (!exchange.slot || offerExpired(exchange.offer, last, now) || offerExpired(exchange.reply, last, now)
+    || !sbcEvaluationOptionsOn(exchange.slot.slice(0, 10), now).includes(exchange.slot)) return null;
+  return { ...exchange, reply: last, replies: [...exchange.replies, ...answers],
+    continuationMessages: [...exchange.continuationMessages, ...followups], procedureAnswer, nameAnswer };
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {

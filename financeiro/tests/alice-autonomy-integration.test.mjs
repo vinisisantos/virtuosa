@@ -1207,7 +1207,7 @@ test('recusa de agenda registra motivo operacional sem texto do lead e mantém a
   } finally { await f.pg.close(); }
 });
 
-test('quando o único cadastro não tem nome, a Alice pergunta e encaminha sem confirmar a avaliação', async () => {
+test('quando o único cadastro não tem nome, a Alice pergunta e aguarda em modo autônomo sem confirmar a avaliação', async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {
     const slot = (await import('../src/lib/ai-assistant/sbc-scheduling-policy.ts')).buildSbcEvaluationOptions(f.state.clock)[0];
@@ -1221,14 +1221,14 @@ test('quando o único cadastro não tem nome, a Alice pergunta e encaminha sem c
     f.deps.schedule = async () => ({
       status: 'review', reason: 'Informe o nome da cliente antes de agendar.', missingClientName: true,
     });
-    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'needs_human');
-    assert.deepEqual(f.state.sends, ['Qual é o seu nome? A equipe precisa dele para registrar a avaliação.']);
-    assert.equal(f.state.handoffs.length, 1);
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.deepEqual(f.state.sends, ['Para registrar sua avaliação no seu nome, como você se chama?']);
+    assert.equal(f.state.handoffs.length, 0);
     assert.equal(f.state.generations, 0);
-    assert.equal((await f.readChat()).aiMode, 'manual');
+    assert.equal((await f.readChat()).aiMode, 'agent');
     const turn = await f.readTurn();
     assert.equal(turn.appointmentId, null);
-    assert.equal(turn.error, 'booking_requires_review');
+    assert.equal(turn.error, null);
     assert.equal(turn.providerMessageIds.length, 1);
   } finally { await f.pg.close(); }
 });

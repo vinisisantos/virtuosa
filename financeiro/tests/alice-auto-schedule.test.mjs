@@ -13,6 +13,9 @@ import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
 import { pinkFridaySbcOfferFromPrefilledMessage } from "../src/lib/pink-friday-sbc.ts";
 
+import * as nameReply from "#lib/ai-assistant/evaluation-name-reply";
+import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
+
 function fixture(options = {}) {
   const now = options.now ? Date.parse(options.now) : Date.now();
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
@@ -46,7 +49,7 @@ function fixture(options = {}) {
       }
       if (query.includes('"WhatsAppInstance"')) return [{ unit }];
       if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit }];
-      if (query.includes('"Client"')) return [{ name: "Cliente Teste", phone: "5511999999999", unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
+      if (query.includes('"Client"')) return [{ name: options.clientName ?? "Cliente Teste", phone: "5511999999999", unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
       if (query.includes('"AppSetting"') && query.includes('"key", "value"')) return [
         { key: configKey, value: JSON.stringify({ enabled: !options.pausedAutonomy, instanceId, activatedAt: new Date(now - 60_000).toISOString() }) },
         { key: assistantPolicy.AI_ASSISTANT_CONFIG_KEY, value: JSON.stringify({ enabled: !options.pausedAssistant }) },
@@ -71,14 +74,15 @@ function fixture(options = {}) {
       return options.existingAppointment || state.appointment;
     } },
     salesPipeline: { updateMany: async ({ data }) => { state.updates++; state.dealUpdate = data; return { count: 1 }; } },
-    client: { updateMany: async () => ({ count: 1 }) },
+    client: { updateMany: async ({data}) => { state.clientPatch = data; return { count: 1 }; } },
+    whatsAppContact: { updateMany: async ({data}) => { state.contactPatch = data; return {count:1}; } },
   };
   let transactionTail = Promise.resolve();
   const prisma = {
     whatsAppInstance: { findUnique: async () => ({ defaultAssigneeId: "osasco-owner" }) },
     serviceCatalog: { findFirst: async ({where}) => where.name.equals === "Botox" ? { name: "Botox" } : null },
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
-    client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
+    client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: options.clientName ?? "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
     pipeline: {
       findUnique: async ({ where }) => {
@@ -107,6 +111,7 @@ function fixture(options = {}) {
   };
   class NextResponse {}
   const modules = {
+    "#lib/ai-assistant/evaluation-name-reply": nameReply,
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
     "@/lib/pink-friday-sbc": { pinkFridaySbcOfferFromPrefilledMessage },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
@@ -119,7 +124,7 @@ function fixture(options = {}) {
     "@/lib/db": { prisma },
     "@/lib/unit-guard": { requireUnitGuard: () => ({ userName: "Operadora", enforceUnit: () => {} }) },
     "@/lib/phone": { phoneLookupKey: (phone) => phone?.replace(/\D/g, "").slice(-11) || null },
-    "@/lib/appointment-client-name": { normalizeAppointmentClientName: (name) => name || null },
+    "@/lib/appointment-client-name": { normalizeAppointmentClientName },
     "@/lib/evaluation-scheduling": {
       getEvaluationAssigneeUsers: async () => [{ id: "gabriela", name: "Gabriela Anselmo", unit: "SBC" }, { id: "osasco-owner", unit: "Osasco", name: "Responsável Osasco" }],
       pipelineEvaluationMarker: (id) => `[pipelineDealId:${id}]`,
@@ -593,4 +598,19 @@ test("Osasco conclui uma única avaliação na agenda e na caixa locais durante 
     assert.equal((await fixture(opts).run(changes)).status, "not_applicable");
   }
   assert.equal((await fixture({ ...opts, now: "2026-12-07T03:00:00Z" }).run()).status, "not_applicable");
+});
+
+test("SBC pergunta o nome quando o cadastro contém o telefone e aproveita o aceite ao receber o nome", async () => {
+  const options = { autonomy: true, clientName: "5511999999999", now: "2026-12-02T15:00:00Z",
+    slot: "2026-12-03T15:00", offerBody: "Na quinta, 03/12, temos 15h. Pode ser?", replyBody: "Pode sim" };
+  const first = fixture(options);
+  assert.equal((await first.run()).missingClientName, true);
+  assert.equal(first.state.appointment, null);
+  const f = fixture({...options, afterOffer: [{fromMe:false, body:"Pode sim"},
+    {fromMe:true, body:nameReply.SBC_EVALUATION_NAME_QUESTION}], replyBody:"Meu nome é Ana Lúcia"});
+  assert.equal((await f.run()).status, "booked");
+  assert.equal(f.state.clientPatch.name, "Ana Lúcia");
+  assert.equal(f.state.contactPatch.name, "Ana Lúcia");
+  assert.equal(f.state.appointmentInput.deal.clientName, "Ana Lúcia");
+  assert.equal(f.state.sent, 1);
 });

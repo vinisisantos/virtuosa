@@ -5,6 +5,7 @@ import { saoPauloDateKey } from "#lib/date-filter";
 import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { phoneLookupKey } from "@/lib/phone";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { sanitizeAiAssistantText, resolveAiAssistantContactName } from "@/lib/ai-assistant/privacy";
@@ -52,7 +53,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const phoneKey = phoneLookupKey(conversation.contact.phone);
   const clients = phoneKey && !continuation ? await database.client.findMany({
     where: { unit, isActive: true, phone: { contains: phoneKey.slice(-8) } },
-    select: { phone: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
+    select: { name: true, phone: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
   }) : [];
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
   const originCampaignName = matches.length === 1
@@ -62,7 +63,9 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const campaignName = currentOffer?.name || originCampaignName;
   const arrivedByAdToday = Boolean(currentOffer)
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
-  const names = [conversation.contact.name || "", ...messages.map((message) => message.respondedByName || "")];
+  const crmName = unit === "SBC" && matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
+  const contactName = resolveAiAssistantContactName(crmName) || resolveAiAssistantContactName(conversation.contact.name);
+  const names = [conversation.contact.name || "", crmName || "", ...messages.map((message) => message.respondedByName || "")];
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
   const lastTeam = textMessages.findLastIndex((message) => message.fromMe);
   const pending = textMessages.slice(lastTeam + 1).filter((message) => !message.fromMe);
@@ -84,13 +87,13 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   }
   return {
     conversation, messages, source, mediaTextContext, originCampaignName,
-    contactName: resolveAiAssistantContactName(conversation.contact.name),
+    contactName,
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
-      ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(resolveAiAssistantContactName(conversation.contact.name)) },
+      ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
