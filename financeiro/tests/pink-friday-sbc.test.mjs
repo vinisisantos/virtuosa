@@ -81,14 +81,23 @@ test("cada oferta recebe somente seus preços e sua ficha, preservando voz e seg
   }
 });
 
-test("campanhas antigas e Osasco não recebem fichas nem preços Pink Friday", () => {
-  for (const [unit, campaignName] of [["SBC", "Botox"], ["SBC", "Glúteos Perfeitos"], ["Osasco", offers[0][0]]]) {
+test("campanhas antigas de SBC não recebem fichas nem preços Pink Friday", () => {
+  for (const [unit, campaignName] of [["SBC", "Botox"], ["SBC", "Glúteos Perfeitos"]]) {
     const selected = selectAliceKnowledgeDocuments({ documents, unit, campaignName, messageText: "Pink Friday Botox" });
     assert.ok(selected);
     assert.ok(!selected.some((document) => document.source.includes("pink-friday")));
     const prices = selected.find((document) => document.source === "knowledge/prices.md").content;
     assert.match(prices, /3900/);
     assert.doesNotMatch(prices, /399|499|999,90/);
+  }
+});
+
+test("Osasco consulta os valores de SBC mesmo com campanha local e preserva o atendimento da unidade", () => {
+  for (const campaignName of ["Não identificada", "Botox", "Combo Premium", "Indolaser", "Glúteo Perfeito"]) {
+    const selected = selectAliceKnowledgeDocuments({ documents, unit: "Osasco", campaignName, messageText: "Qual o valor?" });
+    const prices = selected.find(doc => doc.source === "knowledge/prices.md").content;
+    for (const [name,,,price] of offers) assert.ok(prices.includes(name) && prices.includes(`R$ ${price}`));
+    assert.ok(!selected.some(doc => doc.source === "knowledge/manual-atendimento-sbc.md"));
   }
 });
 

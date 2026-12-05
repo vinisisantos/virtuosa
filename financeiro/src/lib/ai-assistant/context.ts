@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getInstancesForRequest } from "@/lib/whatsapp/instance-resolver";
 import { resolveInboxConversationUnit } from "@/lib/whatsapp/conversation-unit";
 import { loadAiAssistantConfig } from "@/lib/ai-assistant/config";
-import { buildAliceKnowledgeContext } from "@/lib/ai-assistant/alice-knowledge";
+import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
@@ -152,7 +152,7 @@ export async function loadAliceSuggestionContext(params: {
   const now = new Date();
   const arrivedByAdToday = unit === "SBC" && arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp);
   const sourceFingerprint = aiAssistantDigest({
-    promptRevision: "sbc-validade-promocional-v6",
+    promptRevision: unit === "Osasco" ? "osasco-precos-sbc-v1" : "sbc-validade-promocional-v6",
     arrivedByAdToday,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
     targetMessage: targetMessage ? [targetMessage.id, targetMessage.body, targetMessage.timestamp.toISOString()] : null,
@@ -161,7 +161,7 @@ export async function loadAliceSuggestionContext(params: {
   let aliceKnowledge = null;
   if (!handoffReason) {
     requireAliceLiveRuntime();
-    aliceKnowledge = buildAliceKnowledgeContext({
+    aliceKnowledge = await buildAliceConversationKnowledge({
       unit,
       campaignName,
       now,
@@ -172,7 +172,7 @@ export async function loadAliceSuggestionContext(params: {
         ...(!pendingMessages.length && !sanitizedTargetMessage && sanitizedLatestCustomerMessage
           ? [sanitizedLatestCustomerMessage] : []),
       ].map((message) => message.text).join(" "),
-    });
+    }, dialogue.map(message => message.text).join("\n"));
     if (!aliceKnowledge) throw new AiAssistantError("A base privada da Alice não está disponível neste momento", 503);
   }
 

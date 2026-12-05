@@ -6,7 +6,7 @@ import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { phoneLookupKey } from "@/lib/phone";
-import { buildAliceKnowledgeContext } from "@/lib/ai-assistant/alice-knowledge";
+import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { sanitizeAiAssistantText, resolveAiAssistantContactName } from "@/lib/ai-assistant/privacy";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
@@ -70,9 +70,9 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const mediaTextContext = aliceMediaTextContext(messages, source.id);
   const handoffReason = continuation ? null : !isAliceTextInput(source) && !mediaTextContext ? "model_requested" as const
     : classifyAliceHandoff({ unit, campaignName, incomingMessages: safeIncoming });
-  const knowledge = handoffReason || continuation ? null : buildAliceKnowledgeContext({
+  const knowledge = handoffReason || continuation ? null : await buildAliceConversationKnowledge({
     unit, campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
-  });
+  }, textMessages.map(message => message.body).join("\n"));
   let localSlots: string[] = [];
   if (unit === "Osasco" && !handoffReason) {
     localSlots = await osascoEvaluationSlots(database, now);

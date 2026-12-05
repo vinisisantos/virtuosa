@@ -25,6 +25,17 @@ function regularPrices(content: string) {
   return content.split(PINK_FRIDAY_SBC_PRICES_HEADING)[0].trim();
 }
 
+// Em Osasco a mesma oferta tem o preço de SBC mesmo com outro nome de campanha.
+function osascoPrices(content: string) {
+  const [regular, promotions] = content.split(PINK_FRIDAY_SBC_PRICES_HEADING);
+  const current = regular.includes("## Exceções oficiais de SBC")
+    ? regular.replace(/^\| (?:Glúteos Perfeitos (?:60|120) ml|Reticulado corporal 100 ml \(glúteos\)) \|.*$/gmu, "")
+    : regular;
+  const offersStart = promotions?.search(/^### /mu) ?? -1;
+  return [current.trim(), offersStart >= 0
+    ? "## Ofertas equivalentes em Osasco\n\n" + promotions.slice(offersStart).trim() : ""].filter(Boolean).join("\n\n");
+}
+
 function promotionPrices(content: string, offer: PinkFridaySbcOffer) {
   const section = content.split(PINK_FRIDAY_SBC_PRICES_HEADING)[1];
   const entry = section?.split(/^### /m).find((part) => part.startsWith(`${offer.name}\n`));
@@ -94,13 +105,13 @@ export function selectAliceKnowledgeDocuments(params: {
     for (const [path, doc] of byPath) {
       let content = doc.content;
       if (path === "RULES.md") content = content.split(/^## Regras específicas de SBC/m)[0];
-      if (path === "knowledge/prices.md") content = content.split(/^## Exceções oficiais de SBC/m)[0];
+      if (path === "knowledge/prices.md") content = osascoPrices(content);
       if (path === "knowledge/clinic.md") content = content.replace(/^## São Bernardo do Campo[\s\S]*?(?=\n## )/m, "");
       if (content !== doc.content) byPath.set(path, { ...doc, content });
     }
   }
   const prices = byPath.get("knowledge/prices.md");
-  if (prices) byPath.set(prices.path, { ...prices, content: regularPrices(prices.content) });
+  if (prices && params.unit !== "Osasco") byPath.set(prices.path, { ...prices, content: regularPrices(prices.content) });
   const unitDocuments = params.unit === "SBC" ? [SBC_MANUAL]
     : params.unit === "Osasco" && byPath.has("orientacao/acolhimento.md") ? ["orientacao/acolhimento.md"] : [];
   if (!unitDocuments.every((path) => byPath.has(path))) return null;

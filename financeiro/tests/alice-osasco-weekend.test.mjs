@@ -36,7 +36,7 @@ test("grade de Osasco evita domingo, fechamento e avaliações sobrepostas", asy
   assert.ok(slots.includes("2026-12-07T19:00"));
 });
 
-test("conhecimento de Osasco inclui acolhimento e protocolos gerais sem preço nem endereço exclusivo de SBC", () => {
+test("conhecimento de Osasco inclui acolhimento e os preços de SBC e o endereço de Osasco", () => {
   const documents = ["AGENTS.md","IDENTITY.md","RULES.md","SAFETY.md","SALES.md","MEMORY.md"].map(path => ({path,content:"regras comuns"}));
   documents.push({path:"knowledge/clinic.md",content:"## São Bernardo do Campo\nendereço SBC\n## Osasco\nendereço Osasco"},
     {path:"knowledge/prices.md",content:"valor geral\n## Exceções oficiais de SBC\nvalor exclusivo"},
@@ -44,8 +44,8 @@ test("conhecimento de Osasco inclui acolhimento e protocolos gerais sem preço n
     {path:"knowledge/gordura-localizada.md",content:"protocolo compartilhado"});
   const selected = selectAliceKnowledgeDocuments({documents,unit:"Osasco",campaignName:"gordura localizada",messageText:"qual o valor?"});
   const all = selected.map(d => d.content).join(" ");
-  for (const term of ["boas-vindas","endereço Osasco","valor geral","protocolo compartilhado"]) assert.ok(all.includes(term));
-  assert.doesNotMatch(all,/valor exclusivo|condição exclusiva|endereço SBC/u);
+  for (const term of ["boas-vindas","endereço Osasco","valor geral","valor exclusivo","protocolo compartilhado"]) assert.ok(all.includes(term));
+  assert.doesNotMatch(all,/condição exclusiva|endereço SBC/u);
 });
 
 test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimento na segunda", async () => {
@@ -75,4 +75,15 @@ test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimen
     assert.deepEqual((await pg.query('SELECT unit,status FROM "AliceAutonomousTurn"')).rows,[{unit:"Osasco",status:"skipped"}]);
     assert.equal((await pg.query('SELECT "aiMode" FROM "WhatsAppConversation" WHERE id=\'conversation-a\'')).rows[0].aiMode,"manual");
   } finally { await pg.close(); }
+});
+
+test("preço avulso reconhece a pergunta e o serviço sem enviar alternativas incompatíveis", async () => {
+  const { asksAboutPrice, osascoCatalogMatches } = await import("../src/lib/ai-assistant/osasco-pricing.ts");
+  const catalog = [{ name: "Massagem", price: 40 }, { name: "Massagem Modeladora", price: 80 }, { name: "Botox Axilas", price: 2400 }];
+  assert.equal(asksAboutPrice("quanto está?"), true);
+  assert.equal(asksAboutPrice("Pode marcar segunda?"), false);
+  assert.deepEqual(osascoCatalogMatches(catalog, "E o valor?", "Queria massagem modeladora", "Botox"), [catalog[1]]);
+  assert.deepEqual(osascoCatalogMatches(catalog, "qual o preço de massagem modeladora?", "Botox Axilas"), [catalog[1]]);
+  assert.deepEqual(osascoCatalogMatches([...catalog, { name: "Massagem Modeladora", price: 95 }], "Massagem modeladora"), []);
+  assert.deepEqual(osascoCatalogMatches(catalog, "massagens modeladoras para casa"), []);
 });
