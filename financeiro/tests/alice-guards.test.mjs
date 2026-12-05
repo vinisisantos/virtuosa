@@ -59,6 +59,7 @@ test("avaliação registrada encaminha preço à equipe, mas memória inferida n
     const result = guardAliceReply(proposal, context({ appointment: { ...appointment, state } }));
     assert.equal(result.status, "handoff");
     assert.equal(result.reason, "price_after_booking");
+    assert.equal(guardAliceReply(proposal, context({ appointment: { ...appointment, state }, priceRequested: true })).status, "ready");
     assert.equal(result.proposal, null);
   }
   assert.equal(guardAliceReply(proposal, context()).status, "ready");

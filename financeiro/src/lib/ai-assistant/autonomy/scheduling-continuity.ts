@@ -3,7 +3,7 @@ import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
-const asksAboutPriceOrPayment = /\b(?:precos?|valor(?:es)?|orcamento|quanto (?:custa|fica|sai|e|que e)|parcel\w*|cartao|pagamento|pix|boleto|juros|desconto|(?:quantas|qtas) vezes|passar o calor)\b/u;
+export const asksAboutPriceOrPayment = /\b(?:precos?|valor(?:es)?|orcamento|quanto (?:custa|fica|sai|e|que e)|parcel\w*|cartao|pagamento|pix|boleto|juros|desconto|(?:quantas|qtas) vezes|passar o calor)\b/u;
 
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */
 export function sbcSchedulingContinuityReply(context: AliceAutonomousContext) {

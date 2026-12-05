@@ -33,7 +33,7 @@ export function aliceAutonomyRequiresHumanOwnership(status: "skipped" | "needs_h
 
 export function aliceCanContinueAfterSoftHandoff(error: string) {
   // A avaliação já existe: manter a Alice ativa não autoriza repetir a reserva/confirmação.
-  return error === "booking_followup_requires_review" || SOFT_HANDOFF_ERRORS.has(error);
+  return error === "booking_followup_requires_review" || error === "price_after_booking" || SOFT_HANDOFF_ERRORS.has(error);
 }
 
 export function aliceRetryableTurnError(error: string | null | undefined) {

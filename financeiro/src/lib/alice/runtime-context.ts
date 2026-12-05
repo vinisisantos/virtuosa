@@ -1,3 +1,4 @@
+import { asksAboutPriceOrPayment } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { buildAliceContext, type AliceContextMessage } from "@/lib/alice/build-context";
@@ -66,5 +67,5 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
     : clinical === "clinical_safety" && fear?.generalInformationOnly && !remainingClinical ? null : clinical;
   return { ...context, messages: history.filter((message) => isAliceTextInput(message) && message.body.trim()), prompt,
     handoffReason: handoffReason || ((!isAliceTextInput(context.source) && !context.mediaTextContext) || !knowledge ? "model_requested" : null),
-    memoryRuntime: { scope, guard: { scope, presentationAt: memory.apresentacaoFeitaEm, appointment, contactName: context.contactName, fear } } };
+    memoryRuntime: { scope, guard: { scope, presentationAt: memory.apresentacaoFeitaEm, appointment, priceRequested: current.some(message => asksAboutPriceOrPayment.test(message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase())), contactName: context.contactName, fear } } };
 }

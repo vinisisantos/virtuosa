@@ -8,7 +8,7 @@ import { ALICE_MESSAGE_MAX_WORDS } from "@/lib/alice/message-parts";
 
 export type AliceGuardContext = {
   scope: AliceMemoryScope; presentationAt: Date | null;
-  appointment: AliceRegisteredAppointment | null; contactName: string | null; fear?: AliceFearPolicy | null;
+  appointment: AliceRegisteredAppointment | null; priceRequested?: boolean; contactName: string | null; fear?: AliceFearPolicy | null;
 };
 export type AliceGuardFailure = "invalid_context" | "invalid_proposal" | "presentation_not_separable" | "internal_content" | "word_limit" | "price_after_booking" | "human_review" | "unproven_booking" | AliceFearViolation | AliceHumanReviewReason;
 export type AliceGuardEvent = { code: AliceGuardFailure | "presentation_removed" | "markdown_normalized" | "presentation_flag_corrected"; messageIndex?: number };
@@ -45,7 +45,7 @@ export function guardAliceReply(proposal: unknown, context: AliceGuardContext): 
     if (/voce pode responder assim|vale responder|parece que nao entendeu|your trial has ended|upgrade to|\[\s*nota|[{}]/u.test(checked)) {
       return { status: "handoff", reason: "internal_content", proposal: null, events: [{ code: "internal_content", messageIndex }] };
     }
-    if (context.appointment && /r\s*\$/u.test(checked)) return { status: "handoff", reason: "price_after_booking", proposal: null,
+    if (context.appointment && !context.priceRequested && /r\s*\$/u.test(checked)) return { status: "handoff", reason: "price_after_booking", proposal: null,
       events: [{ code: "price_after_booking", messageIndex }] };
   }
   for (const [messageIndex, message] of parsed.data.resposta.entries()) {
