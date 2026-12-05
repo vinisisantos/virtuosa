@@ -1,3 +1,4 @@
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { prisma } from "@/lib/db";
 import { phoneLookupKey } from "@/lib/phone";
 import { getInstancesForRequest } from "@/lib/whatsapp/instance-resolver";
@@ -75,11 +76,11 @@ export async function sendEvaluationScheduleConfirmation(params: {
     }
 
     const proof = params.autonomyClaim;
-    if (proof && (params.unit !== "SBC" || !params.instanceId || !await validateAliceBookingClaim({
+    if (proof && (!params.instanceId || autonomousUnit(params.instanceId) !== params.unit || !await validateAliceBookingClaim({
       claim: proof, conversationId: params.conversationId, instanceId: params.instanceId,
     }))) return { status: "failed" };
     const instance = proof
-      ? await prisma.whatsAppInstance.findFirst({ where: { id: params.instanceId!, unit: "SBC", status: "connected" },
+      ? await prisma.whatsAppInstance.findFirst({ where: { id: params.instanceId!, unit: params.unit, status: "connected" },
         select: { id: true, name: true, unit: true, provider: true, status: true } })
       : (await getInstancesForRequest(params.request)).instances.find((candidate) => candidate.id === params.instanceId);
     if (!instance || (!proof && (!("canReply" in instance) || instance.canReply !== true)) || instance.status !== "connected") {

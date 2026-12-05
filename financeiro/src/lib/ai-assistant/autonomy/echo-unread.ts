@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_UNIT } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 
 export async function unreadCountForNewWhatsAppMessage(params: {
   isSendablePhone: boolean; isFromMe: boolean;
@@ -9,7 +9,7 @@ export async function unreadCountForNewWhatsAppMessage(params: {
   if (!params.isSendablePhone) return 0;
   if (!params.isFromMe) return { increment: 1 };
   const { dbInstance, conversation } = params;
-  if (dbInstance.id !== ALICE_AUTONOMY_INSTANCE_ID || dbInstance.unit !== ALICE_AUTONOMY_UNIT || conversation.aiMode !== "agent") return 0;
+  if (!aliceMayAttend(dbInstance.id) || dbInstance.unit !== autonomousUnit(dbInstance.id) || conversation.aiMode !== "agent") return 0;
 
   // Antes de o provedor devolver o ID, um eco da Alice e uma saída pelo aparelho
   // não têm autoria distinguível. Nessa janela, só a conclusão do turno dá baixa.

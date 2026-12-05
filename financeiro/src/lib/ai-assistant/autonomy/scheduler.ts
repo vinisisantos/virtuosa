@@ -1,3 +1,4 @@
+import { LEADS_OSASCO_INSTANCE_ID, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 
@@ -16,15 +17,30 @@ export function aliceAutonomyDispatchCommand(secret: string) {
     url := 'https://clinicasgestao.com.br/api/crm/ai-assistant/autonomy/worker',
     headers := jsonb_build_object('Content-Type','application/json','Authorization',${literal(`Bearer ${secret}`)}),
     body := '{}'::jsonb, timeout_milliseconds := 10000)
-  WHERE EXISTS (SELECT 1 FROM public."AppSetting" WHERE key=${literal(ALICE_AUTONOMY_CONFIG_KEY)}
-    AND value::jsonb->>'enabled'='true' AND value::jsonb->>'instanceId'=${literal(ALICE_AUTONOMY_INSTANCE_ID)})
-  AND EXISTS (SELECT 1 FROM public."AppSetting" WHERE key='ai_assistant_alice_v1' AND value::jsonb->>'enabled'='true')
+  WHERE EXISTS (SELECT 1 FROM public."AppSetting" WHERE key='ai_assistant_alice_v1' AND value::jsonb->>'enabled'='true')
   AND NOT EXISTS (SELECT 1 FROM public."AppSetting" WHERE key=${literal(ALICE_AUTONOMY_WORKER_STATE_KEY)}
     AND NULLIF(value::jsonb->>'blockedUntil','')::timestamptz>now())
-  AND (EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)}
-      AND status='queued' AND "availableAt"<=now())
-    OR EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)}
-      AND status IN ('processing','sending') AND "claimedAt"<now()-interval '2 minutes'))
-  AND NOT EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)}
+  AND EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" t
+      JOIN public."AppSetting" cfg ON cfg.key = CASE t."instanceId"
+        WHEN ${literal(ALICE_AUTONOMY_INSTANCE_ID)} THEN ${literal(ALICE_AUTONOMY_CONFIG_KEY)} WHEN ${literal(LEADS_OSASCO_INSTANCE_ID)} THEN ${literal(OSASCO_WEEKEND_CONFIG_KEY)} END
+      WHERE cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
+        AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
+        AND ((t.status='queued' AND t."availableAt"<=now())
+          OR (t.status IN ('processing','sending') AND t."claimedAt"<now()-interval '2 minutes')))
+  AND NOT EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId" IN (${literal(ALICE_AUTONOMY_INSTANCE_ID)},${literal(LEADS_OSASCO_INSTANCE_ID)})
     AND status IN ('processing','sending') AND "claimedAt">=now()-interval '2 minutes');`;
+}
+
+// pg_cron segue UTC. O corte de envio também é verificado no próprio worker.
+export const OSASCO_WEEKEND_CLOSE_JOB = "alice-osasco-fim-do-atendimento";
+export function osascoWeekendCloseCommand() {
+  return `WITH closed AS (
+    UPDATE public."WhatsAppConversation" SET "aiMode"='manual', "aiModeUpdatedBy"='alice-weekend-ended',
+      "aiModeUpdatedAt"=now(), "updatedAt"=now()
+    WHERE "instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND "aiMode"='agent'
+      AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') BETWEEN 1 AND 5
+    RETURNING id
+  ) UPDATE public."AliceAutonomousTurn" SET status='skipped',error='weekend_ended',"completedAt"=now(),"updatedAt"=now()
+    WHERE "instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND status='queued'
+      AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') BETWEEN 1 AND 5;`;
 }

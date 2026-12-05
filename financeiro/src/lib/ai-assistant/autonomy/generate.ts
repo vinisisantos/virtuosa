@@ -44,11 +44,15 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
     + "A agenda só é registrada pelo fluxo do CRM após escolha inequívoca; nunca diga que reservou por conta própria. "
     + "Apresente-se como Alice, assistente virtual da Virtuosa, quando ainda não houver apresentação. Não imite a identidade de uma atendente humana. "
     + "Se não tiver base factual, se houver ambiguidade ou orientação clínica, marque needsHuman=true. Escreva somente a próxima etapa pertinente.";
-  if (context.schedulingRetry) request.system += `\n${SBC_SCHEDULING_RETRY_INSTRUCTIONS}`;
+  if (context.prompt.UNIDADE === "Osasco") {
+    request.system += "\nA unidade desta caixa é Osasco. Use os procedimentos e as condições gerais aprovadas para esta unidade. Consulte somente HORARIOS_OSASCO para oferecer até três horários futuros compatíveis, com data DD/MM/AAAA e hora. Considere todas as mensagens recentes e respeite o dia, período ou faixa já escolhidos. Endereço, condições comerciais e equipe exclusivos de SBC não se aplicam. A avaliação dura de 30 a 40 minutos. Nunca prometa atendimento em feriado sem confirmação da equipe.";
+  }
+  if (context.schedulingRetry && context.prompt.UNIDADE === "Osasco") request.system += "\nCorrija a oferta consultando apenas a grade atual de Osasco. Se não houver opção compatível, pergunte se outro dia funciona.";
+  else if (context.schedulingRetry) request.system += `\n${SBC_SCHEDULING_RETRY_INSTRUCTIONS}`;
   if (context.bookingFollowup) {
     request.system += "\nDUVIDAS_APOS_AGENDAMENTO: o CRM já registrou a avaliação e submeteu a confirmação com endereço. Responda somente às dúvidas pendentes em exatamente uma mensagem, usando a base aprovada e o acolhimento necessário. Não repita confirmação ou endereço, não ofereça horários nem outro agendamento. A submissão não comprova entrega ou leitura. Se faltar base ou houver orientação clínica individual, marque needsHuman=true.";
     const questions = context.prompt.MENSAGENS_RECENTES_SEM_RESPOSTA;
-    const fear = aliceFearInstructions({ UNIDADE: "SBC", CONVERSA: [{ role: "cliente", text: Array.isArray(questions)
+    const fear = aliceFearInstructions({ UNIDADE: context.prompt.UNIDADE, CONVERSA: [{ role: "cliente", text: Array.isArray(questions)
       ? questions.map((question) => question && typeof question === "object" && "text" in question ? question.text : "").join("\n") : "" }] });
     if (fear) request.system += `\n${fear}`;
   }
@@ -73,7 +77,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
   try {
     const text = Array.isArray(result.content) ? result.content.filter((item: { type?: string }) => item.type === "text").map((item: { text?: string }) => item.text || "").join("") : "";
     const parsed = parseGeneration(JSON.parse(text));
-    const normalized = normalizeAiAssistantMessageLayout(parsed, isSbcOpeningSequenceContext("SBC", context.prompt), context.prompt);
+    const normalized = normalizeAiAssistantMessageLayout(parsed, isSbcOpeningSequenceContext(String(context.prompt.UNIDADE), context.prompt), context.prompt);
     const messages = normalized.messages.map((message) => personalizeAiAssistantResponse(message, context.contactName));
     if (messages.some((message) => !message || message.length > 1_200) || messages.length > 2) return { ...metrics, messages: [], needsHuman: true };
     return { ...metrics, messages, needsHuman: normalized.needsHuman || normalized.confidence === "low" || aliceAutonomyResponseClaimsBooking(messages) };

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import { registerHooks } from "node:module";
+import { LEADS_OSASCO_INSTANCE_ID } from "../src/lib/ai-assistant/autonomy/unit-window.ts";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "../src/lib/ai-assistant/autonomy/policy.ts";
 
 const nextServer = import.meta.resolve("next/server.js");
 const modules = {
+  "@/lib/alice/audio/independent": "export const enqueueSentAliceAudio = async () => {};",
   "next/server": `export {NextResponse} from ${JSON.stringify(nextServer)}; export function after(){throw new Error('Nenhum after esperado')}`,
   "@/lib/whatsapp/instance-resolver": "export async function getInstancesForRequest(){return {instances:globalThis.aliceEventInstances,isProxy:false}}",
   "@/lib/ai-assistant/delegated-access": "export async function loadAssignedAliceHandoff(){return globalThis.aliceDelegatedConversation}",
@@ -22,13 +24,14 @@ const db = {
     findFirst: async ({ where }) => where.id === conversation.id && where.instanceId.in.includes(conversation.instanceId) ? conversation : null,
     updateMany: async ({ where, data }) => {
       if (data.aiMode === "manual") {
-        assert.equal(where.instanceId, ALICE_AUTONOMY_INSTANCE_ID);
+        assert.equal(where.instanceId, conversation.instanceId);
         events.push("pause"); conversation.aiMode = "manual";
       }
       return { count: 1 };
     },
   },
   aliceAutonomousTurn: { updateMany: async () => { events.push("cancel-pending"); return { count: 1 }; } },
+  client: { findFirst: async () => null },
   activityLog: { create: async () => ({}) }, webhookLog: { create: async () => ({}) },
   $transaction: async (fn) => fn(db),
 };
@@ -81,4 +84,12 @@ test("outras caixas não consultam nem pausam o piloto de SBC", async () => {
   conversation.instanceId = "osasco-instance";
   assert.equal((await send()).status, 503);
   assert.deepEqual(events, ["external-request"]);
+});
+
+test("a resposta humana na caixa canônica de Osasco pausa a Alice antes do envio", async () => {
+  globalThis.aliceEventInstances[0].id = LEADS_OSASCO_INSTANCE_ID;
+  globalThis.aliceEventInstances[0].unit = "Osasco";
+  conversation.instanceId = LEADS_OSASCO_INSTANCE_ID;
+  assert.equal((await send()).status, 503);
+  assert.deepEqual(events, ["pause", "cancel-pending", "external-request"]);
 });

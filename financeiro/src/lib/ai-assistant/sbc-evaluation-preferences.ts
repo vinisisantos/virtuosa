@@ -58,7 +58,7 @@ function nextMonday(reference: Date) {
 }
 
 /** A cliente pode delegar um início dentro da janela. Uma pergunta sobre a grade gera somente uma oferta. */
-export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[], now: Date) {
+export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[], now: Date, availableSlots?: readonly string[]) {
   const teamIndex = messages.findLastIndex(message => message.fromMe);
   const prompt = messages[teamIndex];
   const pending = messages.slice(teamIndex + 1);
@@ -124,7 +124,8 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
   }
   if (!date) return null;
   const key = saoPauloDateKey(date);
-  const slot = sbcEvaluationOptionsOn(key, now).find(option => {
+  const slot = (availableSlots || sbcEvaluationOptionsOn(key, now)).find(option => {
+    if (!option.startsWith(key + "T")) return false;
     const [h, m] = option.slice(11).split(':').map(Number);
     return h * 60 + m >= firstMinute;
   });

@@ -82,7 +82,7 @@ export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
     && !message.body.includes('?') && /^(?:(?:ok|certo|entendi|ta bom|tudo bem) )?(?:muito )?(?:obrigad[ao]|obg(?:d[ao]?)?)$|^ok$/u.test(normalize(message.body)));
 }
 
-type ExchangeOptions = { allowHumanOffer?: boolean; allowDirectRequest?: boolean };
+type ExchangeOptions = { availableSlots?: readonly string[]; allowHumanOffer?: boolean; allowDirectRequest?: boolean };
 
 /**
  * Escolha de uma oferta da Alice; sem escolha válida e com `allowDirectRequest`,
@@ -112,7 +112,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {
-  const window = options.allowDirectRequest && sbcEvaluationTimeWindow(messages, now);
+  const window = options.allowDirectRequest && sbcEvaluationTimeWindow(messages, now, options.availableSlots);
   if (window) {
     if (!window.slot || window.asks) return null;
     return { offer: window.pending[0], reply: window.pending[window.pending.length - 1], replies: window.pending,

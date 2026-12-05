@@ -1,5 +1,5 @@
 import { enqueueAliceAutonomousTurn, isAliceAutonomyActive } from "@/lib/ai-assistant/autonomy/queue";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
 
 type InboundReception = {
   conversationId: string; instanceId: string; sourceMessageId: string;
@@ -8,7 +8,7 @@ type InboundReception = {
 };
 
 export function isFreshAliceInboundEvent(input: InboundReception, now = new Date()) {
-  if (input.instanceId !== ALICE_AUTONOMY_INSTANCE_ID || input.fromMe || !input.sendable || !input.sourceMessageId) return false;
+  if (!aliceMayAttend(input.instanceId, now, input.timestamp) || input.fromMe || !input.sendable || !input.sourceMessageId) return false;
   const payload = input.payload as { event?: unknown; type?: unknown; data?: { type?: unknown } } | null;
   const event = [payload?.event, payload?.type, payload?.data?.type].join(" ");
   if (/history|append|import|messages[._]set|messages[._]update|ack|reaction/i.test(event)) return false;
@@ -23,7 +23,7 @@ export function isFreshAliceInboundEvent(input: InboundReception, now = new Date
 export async function handleAliceInboundReception(input: InboundReception, deps = {
   enqueue: enqueueAliceAutonomousTurn, isActive: isAliceAutonomyActive,
 }, now = new Date()) {
-  if (input.instanceId !== ALICE_AUTONOMY_INSTANCE_ID || input.fromMe || !input.sendable) return false;
+  if (!aliceMayAttend(input.instanceId, now, input.timestamp) || input.fromMe || !input.sendable) return false;
   if (isFreshAliceInboundEvent(input, now)) await deps.enqueue({
     conversationId: input.conversationId, instanceId: input.instanceId,
     sourceMessageId: input.sourceMessageId, timestamp: input.timestamp, origin: "inbound",

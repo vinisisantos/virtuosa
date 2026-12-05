@@ -1,3 +1,4 @@
+import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
 import { after, NextResponse } from "next/server";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -2532,7 +2533,7 @@ async function processMessage(
     }
   }
 
-  const aliceSource = !isFromMe && isSendablePhone && dbInstance.id === ALICE_AUTONOMY_INSTANCE_ID
+  const aliceSource = !isFromMe && isSendablePhone && aliceMayAttend(dbInstance.id, receivedAt, timestamp)
     ? await prisma.whatsAppMessage.findUnique({
         where: { conversationId_messageId: { conversationId: conversation.id, messageId } },
         select: { id: true },

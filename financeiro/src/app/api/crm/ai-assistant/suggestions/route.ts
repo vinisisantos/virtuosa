@@ -11,7 +11,7 @@ import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { aliceSequenceCanContinue, readAliceMessageSequence } from "@/lib/ai-assistant/message-sequence";
 import { isSchedulingSuggestionExpired } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-assistant/autonomy/config";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { pauseAliceForHuman } from "@/lib/ai-assistant/autonomy/queue";
 import { activateAliceConversation } from "@/lib/ai-assistant/autonomy/activate";
 
@@ -126,10 +126,10 @@ export async function PATCH(req: NextRequest) {
       const mode = normalizeAiAssistantMode(input.mode);
       if (mode === "suggestions") requireAliceLiveRuntime();
       if (mode === "agent") {
-        if (unit !== "SBC" || accessibleConversation.instanceId !== ALICE_AUTONOMY_INSTANCE_ID) {
-          throw new AiAssistantError("O atendimento autônomo está disponível somente na caixa de leads de SBC.", 403);
+        if (unit !== autonomousUnit(accessibleConversation.instanceId) || !aliceMayAttend(accessibleConversation.instanceId)) {
+          throw new AiAssistantError("O atendimento autônomo está disponível na caixa de leads de SBC e, aos sábados e domingos, na de Osasco.", 403);
         }
-        const config = await loadAliceAutonomyConfig();
+        const config = await loadAliceAutonomyConfig(prisma, accessibleConversation.instanceId);
         if (!config.enabled || !config.activatedAt || !aliceAutonomyRuntimeStatus().ready) {
           throw new AiAssistantError("O atendimento autônomo precisa estar ativo e disponível no painel da Alice.", 409);
         }
@@ -137,7 +137,7 @@ export async function PATCH(req: NextRequest) {
           targetMessageIdFrom(input.expectedSourceMessageId));
         return NextResponse.json({ mode });
       } else if (accessibleConversation.aiMode === "agent") {
-        await pauseAliceForHuman(conversationId);
+        await pauseAliceForHuman(conversationId, prisma, accessibleConversation.instanceId);
       }
       const conversation = await prisma.whatsAppConversation.update({
         where: { id: conversationId },

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as weekend from "../src/lib/ai-assistant/autonomy/unit-window.ts";
+import { LEADS_SBC_INSTANCE_ID } from "../src/lib/whatsapp/evaluation-schedule-confirmation-message.ts";
 import * as attendant from "../src/lib/whatsapp/inbox-attendant.ts";
 
 function fixture({ instanceUnit = "SBC", contactUnit = "SBC", contactPhone = "5511999999999", autonomy = false, invalidClaim = false, expiresAtSend = false } = {}) {
@@ -16,6 +18,7 @@ function fixture({ instanceUnit = "SBC", contactUnit = "SBC", contactPhone = "55
   };
   const config = { unit: "SBC", scheduledTemplate: "mensagem" };
   const modules = {
+    "@/lib/ai-assistant/autonomy/unit-window": weekend,
     "@/lib/whatsapp/inbox-attendant": attendant,
     "@/lib/ai-assistant/autonomy/booking-authorization": { validateAliceBookingClaim: async () => { state.validations++; return !invalidClaim && (!expiresAtSend || state.validations === 1); } },
     "@/lib/db": { prisma },
@@ -34,7 +37,7 @@ function fixture({ instanceUnit = "SBC", contactUnit = "SBC", contactPhone = "55
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports, console, require: (id) => { assert.ok(modules[id], `dependência não simulada: ${id}`); return modules[id]; } });
-  const params = { request: {}, unit: "SBC", instanceId: "other-sbc", conversationId: "conversation", clientName: "Cliente Teste", clientPhone: "5511999999999", startTime: new Date("2026-11-09T13:00:00Z"),
+  const params = { request: {}, unit: "SBC", instanceId: autonomy ? LEADS_SBC_INSTANCE_ID : "other-sbc", conversationId: "conversation", clientName: "Cliente Teste", clientPhone: "5511999999999", startTime: new Date("2026-11-09T13:00:00Z"),
     ...(autonomy ? { autonomyClaim: { turnId: "turn", claimToken: "claim", sourceMessageId: "reply" } } : {}) };
   return { run: (changes = {}) => exports.sendEvaluationScheduleConfirmation({ ...params, ...changes }), calls, state };
 }

@@ -1,3 +1,4 @@
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { LEADS_SBC_INSTANCE_ID } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
 export const ALICE_AUTONOMY_CONFIG_KEY = "alice_autonomous_sbc_v1";
@@ -58,7 +59,7 @@ export type AliceAutonomyConfig = {
   monthlyLimitMicroUsd: null;
 };
 
-export function parseAliceAutonomyConfig(value: string | null | undefined): AliceAutonomyConfig {
+export function parseAliceAutonomyConfig(value: string | null | undefined, instanceId = ALICE_AUTONOMY_INSTANCE_ID as string): AliceAutonomyConfig {
   let raw: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(value || "{}");
@@ -67,9 +68,9 @@ export function parseAliceAutonomyConfig(value: string | null | undefined): Alic
   const activatedAt = typeof raw.activatedAt === "string" && Number.isFinite(Date.parse(raw.activatedAt))
     ? new Date(raw.activatedAt).toISOString() : null;
   return {
-    enabled: raw.enabled === true && raw.instanceId === ALICE_AUTONOMY_INSTANCE_ID && Boolean(activatedAt),
+    enabled: raw.enabled === true && Boolean(autonomousUnit(instanceId)) && raw.instanceId === instanceId && Boolean(activatedAt),
     activatedAt,
-    instanceId: ALICE_AUTONOMY_INSTANCE_ID,
+    instanceId,
     backlogAnchorConversationId: typeof raw.backlogAnchorConversationId === "string" ? raw.backlogAnchorConversationId : null,
     initialDelayMs: ALICE_AUTONOMY_DELAY_MS,
     complementDelayMs: ALICE_AUTONOMY_COMPLEMENT_MS,
@@ -85,8 +86,8 @@ export function aliceAutonomyAvailableAt(receivedAt: Date, now = new Date(), bac
 export function aliceAutonomyConversationEligible(conversation: {
   instanceId: string; status: string; blockedAt: Date | null; archivedAt: Date | null;
   commercialPaused: boolean; aiMode: string;
-}, instanceId = ALICE_AUTONOMY_INSTANCE_ID) {
-  return instanceId === ALICE_AUTONOMY_INSTANCE_ID && conversation.instanceId === instanceId
+}, instanceId = conversation.instanceId) {
+  return Boolean(autonomousUnit(instanceId)) && conversation.instanceId === instanceId
     && conversation.aiMode === "agent" && !conversation.blockedAt && !conversation.archivedAt
     && !conversation.commercialPaused && !["closed", "resolved", "lost"].includes(conversation.status);
 }

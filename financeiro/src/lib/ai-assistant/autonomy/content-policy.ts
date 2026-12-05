@@ -19,11 +19,15 @@ function schedulingClocks(text: string): Clock[] {
 }
 
 export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots: readonly string[] = []) {
-  const slots = buildSbcEvaluationOptions(now);
-  const proposedGrid = prompt && typeof prompt === "object" ? (prompt as Record<string, unknown>).HORARIOS_SBC : undefined;
+  const fields = prompt && typeof prompt === "object" ? prompt as Record<string, unknown> : {};
+  const osasco = fields.UNIDADE === "Osasco";
+  const proposedGrid = osasco ? fields.HORARIOS_OSASCO : fields.HORARIOS_SBC;
+  const slots = osasco
+    ? (Array.isArray(proposedGrid) ? proposedGrid.filter((s): s is string => typeof s === "string" && +new Date(s + ":00-03:00") > +now) : [])
+    : buildSbcEvaluationOptions(now);
   const requestedSlots = Array.isArray(proposedGrid) ? new Set(proposedGrid.filter((slot): slot is string => typeof slot === "string")) : null;
   const permitted = new Set([...slots.filter((slot) => !requestedSlots || requestedSlots.has(slot)),
-    ...requestedDaySlots.filter((slot) => sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(slot))]);
+    ...(osasco ? [] : requestedDaySlots).filter((slot) => sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(slot))]);
   const dateKeys = [...new Set([...permitted].map((slot) => slot.slice(0, 10)))];
   const periods = aliceEvaluationAllowedPeriods(prompt, now);
   const offered = new Set<string>();

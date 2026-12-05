@@ -1,3 +1,8 @@
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
+import { addDaysToDateKey } from "#lib/evaluation-availability";
+import { saoPauloDateKey } from "#lib/date-filter";
+import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { phoneLookupKey } from "@/lib/phone";
@@ -14,6 +19,8 @@ import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { arrivedFromIdentifiedAdToday, latestPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = prisma, now = new Date()) {
+  const unit = autonomousUnit(turn.instanceId);
+  if (!unit) return null;
   const conversation = await database.whatsAppConversation.findFirst({
     where: { id: turn.conversationId, instanceId: turn.instanceId },
     select: {
@@ -23,7 +30,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       commercialHolds: { select: { dealId: true }, take: 1 },
     },
   });
-  if (!conversation || !aliceAutonomyConversationEligible(conversation) || conversation.instance.unit !== "SBC"
+  if (!conversation || !aliceAutonomyConversationEligible(conversation) || conversation.instance.unit !== unit
     || conversation.instance.status !== "connected" || conversation.commercialHolds.length) return null;
   const rows = (await database.whatsAppMessage.findMany({
     where: { conversationId: turn.conversationId, status: { not: "deleted" } },
@@ -44,14 +51,14 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const continuation = turn.nextMessageIndex > 0 && turn.messagesJson !== null && !bookingFollowup;
   const phoneKey = phoneLookupKey(conversation.contact.phone);
   const clients = phoneKey && !continuation ? await database.client.findMany({
-    where: { unit: "SBC", isActive: true, phone: { contains: phoneKey.slice(-8) } },
+    where: { unit, isActive: true, phone: { contains: phoneKey.slice(-8) } },
     select: { phone: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
   }) : [];
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
   const originCampaignName = matches.length === 1
-    ? pinkFridaySbcOffer("SBC", matches[0].campaignName, matches[0].campaignId)?.name || matches[0].campaignName || "Não identificada"
+    ? pinkFridaySbcOffer(unit, matches[0].campaignName, matches[0].campaignId)?.name || matches[0].campaignName || "Não identificada"
     : "Não identificada";
-  const currentOffer = latestPinkFridayOpeningToday(rows, now, source.timestamp);
+  const currentOffer = unit === "SBC" ? latestPinkFridayOpeningToday(rows, now, source.timestamp) : null;
   const campaignName = currentOffer?.name || originCampaignName;
   const arrivedByAdToday = Boolean(currentOffer)
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
@@ -62,19 +69,28 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const safeIncoming = messages.filter((message) => !message.fromMe).map((message) => message.body);
   const mediaTextContext = aliceMediaTextContext(messages, source.id);
   const handoffReason = continuation ? null : !isAliceTextInput(source) && !mediaTextContext ? "model_requested" as const
-    : classifyAliceHandoff({ unit: "SBC", campaignName, incomingMessages: safeIncoming });
+    : classifyAliceHandoff({ unit, campaignName, incomingMessages: safeIncoming });
   const knowledge = handoffReason || continuation ? null : buildAliceKnowledgeContext({
-    unit: "SBC", campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
+    unit, campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
   });
+  let localSlots: string[] = [];
+  if (unit === "Osasco" && !handoffReason) {
+    localSlots = await osascoEvaluationSlots(database, now);
+    const datedRequest = messages.findLast(m => !m.fromMe && /\b\d{1,2}\/\d{1,2}\b/u.test(m.body));
+    const candidate = datedRequest && slotsOnExplicitEvaluationDate(datedRequest.body, datedRequest, now)[0]?.slice(0, 10);
+    if (candidate && candidate > addDaysToDateKey(saoPauloDateKey(now), 6)) {
+      localSlots.push(...await osascoEvaluationSlots(database, now, candidate));
+    }
+  }
   return {
     conversation, messages, source, mediaTextContext, originCampaignName,
     contactName: resolveAiAssistantContactName(conversation.contact.name),
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
-      BASE_ALICE: knowledge, UNIDADE: "SBC", CAMPANHA: sanitizeAiAssistantText(campaignName, names),
+      BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
-      HORARIOS_SBC: buildSbcEvaluationOptions(now), CONTATO: { nomeSalvoDisponivel: Boolean(resolveAiAssistantContactName(conversation.contact.name)) },
+      ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(resolveAiAssistantContactName(conversation.contact.name)) },
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
@@ -92,6 +108,6 @@ export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRunt
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,
   now = new Date()): Promise<AliceAutonomousContext | null> {
   const context = await loadLegacyAliceContext(turn, database, now);
-  if (!context || !aliceMemoryEnabled()) return context;
+  if (!context || context.conversation.instance.unit !== "SBC" || !aliceMemoryEnabled()) return context;
   return loadAliceMemoryContext(context, turn, database, now);
 }

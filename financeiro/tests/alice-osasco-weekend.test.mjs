@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID as osasco, OSASCO_WEEKEND_CONFIG_KEY as configKey } from "../src/lib/ai-assistant/autonomy/unit-window.ts";
+import { ALICE_AUTONOMY_INSTANCE_ID as sbc } from "../src/lib/ai-assistant/autonomy/policy.ts";
+import { aliceAutonomyDispatchCommand, osascoWeekendCloseCommand } from "../src/lib/ai-assistant/autonomy/scheduler.ts";
+import { enqueueAliceAutonomousTurn } from "../src/lib/ai-assistant/autonomy/queue.ts";
+import { osascoEvaluationSlots } from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
+import { selectAliceKnowledgeDocuments } from "../src/lib/ai-assistant/alice-knowledge-selection.ts";
+import { database, activateFixture, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
+
+test("janela de São Paulo exclui sexta, segunda, histórico e outras instâncias", () => {
+  const fri = new Date("2026-12-05T02:59:59.999Z"), sat = new Date(+fri + 1);
+  const sun = new Date("2026-12-07T02:59:59.999Z"), mon = new Date(+sun + 1);
+  for (const [clock, allowed] of [[fri,false],[sat,true],[sun,true],[mon,false]]) {
+    assert.equal(aliceMayAttend(osasco, clock), allowed);
+    assert.equal(aliceMayAttend(sbc, clock), true);
+    assert.equal(aliceMayAttend("outra-caixa", clock), false);
+  }
+  assert.equal(aliceMayAttend(osasco, sat, fri), false);
+  assert.equal(aliceMayAttend(osasco, sun, sat), true);
+  assert.equal(aliceMayAttend(osasco, new Date(+sat + 7 * 86400000), sun), false);
+});
+
+test("grade de Osasco evita domingo, fechamento e avaliações sobrepostas", async () => {
+  const now = new Date("2026-12-05T08:00:00Z");
+  const db = { agendamento: { findMany: async ({where}) => {
+    assert.equal(where.unit, "Osasco");
+    return [{startTime: new Date("2026-12-05T11:40:00Z"), endTime: new Date("2026-12-05T12:20:00Z")}];
+  }}};
+  const slots = await osascoEvaluationSlots(db, now);
+  assert.ok(slots.includes("2026-12-05T08:00"));
+  assert.ok(!slots.includes("2026-12-05T08:30"));
+  assert.ok(!slots.includes("2026-12-05T12:30"));
+  assert.ok(!slots.some(s => s.startsWith("2026-12-06")));
+  assert.ok(slots.includes("2026-12-07T19:00"));
+});
+
+test("conhecimento de Osasco inclui acolhimento e protocolos gerais sem preço nem endereço exclusivo de SBC", () => {
+  const documents = ["AGENTS.md","IDENTITY.md","RULES.md","SAFETY.md","SALES.md","MEMORY.md"].map(path => ({path,content:"regras comuns"}));
+  documents.push({path:"knowledge/clinic.md",content:"## São Bernardo do Campo\nendereço SBC\n## Osasco\nendereço Osasco"},
+    {path:"knowledge/prices.md",content:"valor geral\n## Exceções oficiais de SBC\nvalor exclusivo"},
+    {path:"knowledge/manual-atendimento-sbc.md",content:"## Voz e acolhimento\nboas-vindas\n## Informações comerciais\ncondição exclusiva"},
+    {path:"knowledge/gordura-localizada.md",content:"protocolo compartilhado"});
+  const selected = selectAliceKnowledgeDocuments({documents,unit:"Osasco",campaignName:"gordura localizada",messageText:"qual o valor?"});
+  const all = selected.map(d => d.content).join(" ");
+  for (const term of ["boas-vindas","endereço Osasco","valor geral","protocolo compartilhado"]) assert.ok(all.includes(term));
+  assert.doesNotMatch(all,/valor exclusivo|condição exclusiva|endereço SBC/u);
+});
+
+test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimento na segunda", async () => {
+  const { pg, adapter } = await database();
+  try {
+    const sat = new Date("2026-12-05T14:00:00Z");
+    const mon = new Date("2026-12-07T03:00:00Z");
+    const migration = await readFile(new URL("../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql", import.meta.url),"utf8");
+    await pg.exec(migration);
+    await pg.exec(migration);
+    await activateFixture(pg, osasco, sat);
+    await pg.query('UPDATE "WhatsAppInstance" SET unit=\'Osasco\' WHERE id=$1',[osasco]);
+    await pg.query('UPDATE "AppSetting" SET value=$1 WHERE key=$2',[JSON.stringify({enabled:true,instanceId:osasco,activatedAt:"2026-12-05T03:00:00Z"}),configKey]);
+    const input = {instanceId:osasco,conversationId:"conversation-a",sourceMessageId:"source-a",timestamp:new Date(+sat-10000),origin:"inbound"};
+    assert.equal((await enqueueAliceAutonomousTurn(input,adapter,mon)).queued,false);
+    assert.equal((await enqueueAliceAutonomousTurn({...input,origin:"backlog"},adapter,sat)).queued,false);
+    for (let i=0;i<2;i++) assert.equal((await enqueueAliceAutonomousTurn(input,adapter,sat)).queued,true);
+    await assert.rejects(insertTurn(pg,{id:"wrong",unit:"Osasco",instanceId:sbc,sourceMessageId:"wrong"}),/check constraint/i);
+    const clock = (sql, now) => sql.replaceAll("now()", "TIMESTAMPTZ '" + now.toISOString() + "'");
+    const predicate = aliceAutonomyDispatchCommand("synthetic").split("  WHERE EXISTS")[1];
+    const shouldDispatch = async now => (await pg.query(clock("SELECT true WHERE EXISTS"+predicate,now))).rows.length > 0;
+    await pg.exec('UPDATE "AliceAutonomousTurn" SET "availableAt"=\'2026-12-05T10:00:00\'');
+    assert.equal(await shouldDispatch(sat),true);
+    assert.equal(await shouldDispatch(mon),false);
+    await pg.exec(clock(osascoWeekendCloseCommand(),mon));
+    assert.deepEqual((await pg.query('SELECT unit,status FROM "AliceAutonomousTurn"')).rows,[{unit:"Osasco",status:"skipped"}]);
+    assert.equal((await pg.query('SELECT "aiMode" FROM "WhatsAppConversation" WHERE id=\'conversation-a\'')).rows[0].aiMode,"manual");
+  } finally { await pg.close(); }
+});

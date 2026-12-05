@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { isManualOnlyPhone } from "@/lib/manual-only-contact";
-import { ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_UNIT } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import {
   extractWahaMessageId,
@@ -21,11 +21,11 @@ export async function sendAutomationText(params: {
   requireProviderMessageId?: boolean;
   aliceAutonomous?: boolean;
 }) {
-  if (params.aliceAutonomous && (params.dbInstance.id !== ALICE_AUTONOMY_INSTANCE_ID || params.dbInstance.unit !== ALICE_AUTONOMY_UNIT)) {
+  if (params.aliceAutonomous && (!params.dbInstance.id || !aliceMayAttend(params.dbInstance.id) || params.dbInstance.unit !== autonomousUnit(params.dbInstance.id))) {
     throw new Error("Instância fora do piloto de envio autônomo.");
   }
   const conversation = await prisma.whatsAppConversation.findUnique({
-    where: { id: params.conversationId, ...(params.aliceAutonomous ? { instanceId: ALICE_AUTONOMY_INSTANCE_ID } : {}) },
+    where: { id: params.conversationId, ...(params.aliceAutonomous ? { instanceId: params.dbInstance.id } : {}) },
     select: { blockedAt: true },
   });
   if (params.aliceAutonomous && !conversation) throw new Error("Conversa fora da instância do piloto.");

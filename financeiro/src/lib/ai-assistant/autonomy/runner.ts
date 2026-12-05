@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { sendAutomationText } from "@/lib/whatsapp/automation-sender";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import { routeAliceHandoff } from "@/lib/ai-assistant/handoff";
+import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
 import { looksLikeSchedulingExchange, type AliceAutoScheduleResult } from "@/lib/ai-assistant/auto-schedule";
 import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-assistant/autonomy/config";
 import { loadAliceAutonomousContext, type AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
@@ -50,7 +51,7 @@ function readBookingFollowup(value: unknown): BookingFollowup | null {
 
 function bookingFollowupContext(context: AliceAutonomousContext, followup: BookingFollowup): AliceAutonomousContext {
   const questions = followup.questions.map((text) => ({ text: sanitizeAiAssistantText(text, [context.contactName || ""]) }));
-  const fear = aliceFearPolicy({ UNIDADE: "SBC", CONVERSA: [{ role: "cliente", text: questions.map((question) => question.text).join("\n") }],
+  const fear = aliceFearPolicy({ UNIDADE: context.prompt.UNIDADE, CONVERSA: [{ role: "cliente", text: questions.map((question) => question.text).join("\n") }],
     MENSAGENS_RECENTES_SEM_RESPOSTA: questions });
   const memoryRuntime = context.memoryRuntime ? { ...context.memoryRuntime, guard: { ...context.memoryRuntime.guard,
     fear: context.memoryRuntime.guard.fear?.requiresHuman ? context.memoryRuntime.guard.fear : fear || context.memoryRuntime.guard.fear } } : undefined;
@@ -107,6 +108,7 @@ export async function processAliceAutonomousTurn(
   });
   const human = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested", error: string = reason,
     handoffReceipt?: AliceHandoffReceipt) => {
+    if (turn.instanceId === LEADS_OSASCO_INSTANCE_ID && error === "generation_requires_review") error = "osasco_team_review";
     if (bookingFollowup && reason !== "clinical_safety") error = "booking_followup_requires_review";
     if (memoryRuntime && reason === "clinical_safety") await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId,
       { escalarHumano: true, motivoEscalonamento: reason }, database);
@@ -119,7 +121,7 @@ export async function processAliceAutonomousTurn(
   const auditSchedulingFailure = async (stage: "initial" | "retry_budget" | "retry_error" | "retry_invalid", reason: string | null, continuation = false) => {
     try {
       await database.auditLog.create({ data: { userName: "Alice", action: "alice_scheduling_rejected", entity: "AliceAutonomousTurn",
-        entityId: turn.id, unit: "SBC", details: JSON.stringify({ version: 1, stage, reason, continuation }) } });
+        entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, stage, reason, continuation }) } });
     } catch { console.error("[AliceAutonomy] scheduling audit unavailable"); }
   };
   const scheduleFailure = async (stage: "retry_budget" | "retry_error" | "retry_invalid", reason: string | null = null) => {
@@ -194,6 +196,8 @@ export async function processAliceAutonomousTurn(
       });
       return !saved ? "skipped" : followup ? "queued" : "sent";
     }
+    const needsWrittenAudio = context.prompt.UNIDADE === "Osasco" && context.handoffReason === "model_requested"
+      && ["audio", "ptt"].includes(context.source.type);
     const canClarifyAdImage = context.handoffReason === "model_requested"
       && context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
       && context.source.type === "image" && !context.source.body.trim();
@@ -206,7 +210,7 @@ export async function processAliceAutonomousTurn(
         clinicalReply = aliceLocalHandoffReply("clinical_safety");
       } else if (pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
     }
-    if (context.handoffReason && !canClarifyAdImage && !clinicalReply) return human(context.handoffReason);
+    if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio) return human(context.handoffReason);
     let payload: AliceTurnPayload | null = bookingFollowup?.payload || readAliceTurnPayload(turn.messagesJson);
     let messages = payload?.proposal.resposta || bookingFollowup?.messages || (Array.isArray(turn.messagesJson) ? turn.messagesJson.filter((value): value is string => typeof value === "string") : []);
     if (turn.messagesJson !== null && !messages.length && !bookingFollowup) return human("model_requested", "invalid_persisted_sequence");
@@ -235,7 +239,8 @@ export async function processAliceAutonomousTurn(
         && context.source.id === pending.at(-1)?.id && thanksForQuotedEvaluationAddress(context.messages)) {
         operationalReply = "Por nada! 😊";
       } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
-        operationalReply = canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
+        operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
+          : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
           : requestedOffer?.body || sbcOutOfHoursReply(context, now()) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
@@ -255,7 +260,7 @@ export async function processAliceAutonomousTurn(
         if (booking.status === "review") {
           try {
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
-              entityId: turn.id, unit: "SBC", details: JSON.stringify({ version: 1, reason: booking.reason }) } });
+              entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
           const question = booking.missingClientName ? "Qual é o seu nome? A equipe precisa dele para registrar a avaliação." : booking.procedureQuestion;
           if (!question) return human("model_requested", "booking_requires_review");
@@ -379,7 +384,7 @@ export async function processAliceAutonomousTurn(
         }
         const retryContext = { ...context, schedulingRetry: true,
           // A segunda tentativa precisa responder sem sugerir um horário que já falhou na validação.
-          prompt: { ...context.prompt, HORARIOS_SBC: [] } };
+          prompt: { ...context.prompt, ...(context.prompt.UNIDADE === "Osasco" ? { HORARIOS_OSASCO: [] } : { HORARIOS_SBC: [] }) } };
         let retried: AutonomousGeneration;
         try {
           retried = await deps.generate(retryContext, undefined, AbortSignal.timeout(retryBudgetMs));
@@ -497,7 +502,8 @@ export async function processAliceAutonomousTurn(
 export async function runAliceAutonomousBatch(req: NextRequest, overrides: Partial<AliceAutonomyDependencies> = {}) {
   const deps = { ...defaults, ...overrides };
   const config = await deps.loadConfig(deps.database);
-  if (!config.enabled) return { enabled: false, processed: 0, outcomes: [] as string[] };
+  if (!config.enabled && !(aliceMayAttend(LEADS_OSASCO_INSTANCE_ID, deps.now())
+    && (await deps.loadConfig(deps.database, LEADS_OSASCO_INSTANCE_ID)).enabled)) return { enabled: false, processed: 0, outcomes: [] as string[] };
   const runtime = deps.runtimeStatus();
   if (!runtime.ready) return { enabled: true, processed: 0, outcomes: [], blockers: runtime.blockers };
   const recovered = await recoverAliceAutonomousTurns(deps.database, deps.now());

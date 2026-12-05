@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { AiAssistantError } from "@/lib/ai-assistant/policy";
 import { clearAliceEscalationOnResume } from "@/lib/alice/runtime-memory";
 import { aliceCanResumeGeneralFear, aliceHealthHistoryRequiresHuman } from "@/lib/alice/fear-policy";
-import { ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_RECOVERY_WINDOW_MS } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { ALICE_AUTONOMY_RECOVERY_WINDOW_MS } from "@/lib/ai-assistant/autonomy/policy";
 import { enqueueAliceTurnInTransaction, lockAliceQueue } from "@/lib/ai-assistant/autonomy/queue";
 import { recoverAlicePeriodNegotiation } from "@/lib/ai-assistant/autonomy/period-negotiation-recovery";
 import { isSbcBookingChoiceClarification } from "@/lib/ai-assistant/sbc-scheduling-exchange";
@@ -11,14 +12,15 @@ type ModeSnapshot = { aiMode: string; aiModeUpdatedBy: string | null; aiModeUpda
 
 export function activateAliceConversation(conversationId: string, prior: ModeSnapshot, operator: string, activatedAt: Date,
   expectedSourceMessageId?: string | null, database = prisma, now = new Date()) {
-  if (prior.instanceId !== ALICE_AUTONOMY_INSTANCE_ID || !operator) throw new AiAssistantError("Conversa fora do escopo da Alice.", 403);
+  const unit = autonomousUnit(prior.instanceId);
+  if (!unit || !aliceMayAttend(prior.instanceId, now) || !operator) throw new AiAssistantError("Conversa fora do escopo da Alice.", 403);
   return database.$transaction(async (tx) => {
     await lockAliceQueue(conversationId, tx);
     const changed = await tx.whatsAppConversation.updateMany({
       where: { id: conversationId, instanceId: prior.instanceId, aiMode: prior.aiMode, aiModeUpdatedAt: prior.aiModeUpdatedAt,
         aiModeUpdatedBy: prior.aiModeUpdatedBy, blockedAt: null, archivedAt: null, commercialPaused: false,
         status: { notIn: ["closed", "resolved", "lost"] }, commercialHolds: { none: {} },
-        instance: { unit: "SBC", status: "connected" } },
+        instance: { unit, status: "connected" } },
       data: { aiMode: "agent", aiModeUpdatedAt: now, aiModeUpdatedBy: operator },
     });
     if (!changed.count) throw new AiAssistantError("A conversa mudou ou está pausada. Atualize antes de ativar a Alice.", 409);
@@ -30,6 +32,16 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
     });
     if (expectedSourceMessageId && (latest?.id !== expectedSourceMessageId || latest.fromMe)) {
       throw new AiAssistantError("A conversa já mudou; a mensagem selecionada não será retomada.", 409);
+    }
+    if (unit === "Osasco") {
+      if (latest && !latest.fromMe && aliceMayAttend(prior.instanceId, now, latest.timestamp) && latest.timestamp >= activatedAt) {
+        const turn = await enqueueAliceTurnInTransaction({ conversationId, instanceId: prior.instanceId,
+          sourceMessageId: latest.id, timestamp: latest.timestamp, origin: "inbound" }, tx, activatedAt, now);
+        if (!turn.queued && !["processing", "sending", "sent"].includes(turn.reason)) {
+          throw new AiAssistantError("Confira a mensagem pendente e o acompanhamento da conversa antes de retomar.", 409);
+        }
+      }
+      return;
     }
     if (latest && !latest.fromMe) {
       const existing = await tx.aliceAutonomousTurn.findUnique({

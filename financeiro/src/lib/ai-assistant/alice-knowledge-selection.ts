@@ -88,14 +88,26 @@ export function selectAliceKnowledgeDocuments(params: {
   for (const path of byPath.keys()) {
     if (path.startsWith("knowledge/pink-friday-sbc")) byPath.delete(path);
   }
+  if (params.unit === "Osasco") {
+    const voice = byPath.get(SBC_MANUAL)?.content.match(/^## Voz e acolhimento\n[\s\S]*?(?=\n## |(?![\s\S]))/mu);
+    if (voice) byPath.set("orientacao/acolhimento.md", { path: "orientacao/acolhimento.md", content: voice[0] });
+    for (const [path, doc] of byPath) {
+      let content = doc.content;
+      if (path === "RULES.md") content = content.split(/^## Regras específicas de SBC/m)[0];
+      if (path === "knowledge/prices.md") content = content.split(/^## Exceções oficiais de SBC/m)[0];
+      if (path === "knowledge/clinic.md") content = content.replace(/^## São Bernardo do Campo[\s\S]*?(?=\n## )/m, "");
+      if (content !== doc.content) byPath.set(path, { ...doc, content });
+    }
+  }
   const prices = byPath.get("knowledge/prices.md");
   if (prices) byPath.set(prices.path, { ...prices, content: regularPrices(prices.content) });
-  const unitDocuments = params.unit === "SBC" ? [SBC_MANUAL] : [];
+  const unitDocuments = params.unit === "SBC" ? [SBC_MANUAL]
+    : params.unit === "Osasco" && byPath.has("orientacao/acolhimento.md") ? ["orientacao/acolhimento.md"] : [];
   if (!unitDocuments.every((path) => byPath.has(path))) return null;
 
   const campaignPaths = procedurePaths(params.campaignName);
   const messagePaths = procedurePaths(`${params.campaignName} ${params.messageText}`);
-  const unitContext = params.unit === "SBC" ? ["knowledge/clinic.md"] : [];
+  const unitContext = params.unit === "SBC" || params.unit === "Osasco" ? ["knowledge/clinic.md"] : [];
   const essentialPaths = new Set([...CORE_DOCUMENTS, ...unitDocuments, ...unitContext, ...campaignPaths, "knowledge/prices.md"]);
   const text = normalized(`${params.campaignName} ${params.messageText}`);
   const contextualPaths = [

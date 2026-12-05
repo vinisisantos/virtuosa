@@ -1,3 +1,5 @@
+import { aliceMayAttend, autonomousUnit, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
+import { osascoEvaluationSlots, OSASCO_EVALUATION_MINUTES } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { after, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireUnitGuard } from "@/lib/unit-guard";
@@ -17,7 +19,7 @@ import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-sc
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
-import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
 import { AI_ASSISTANT_CONFIG_KEY, parseAiAssistantConfig } from "@/lib/ai-assistant/policy";
 import { projectAliceAudioHistory } from "@/lib/alice/audio/history";
 
@@ -51,7 +53,7 @@ function continuesEvaluation(text: string) {
 }
 
 function procedureFromConfirmedCampaign(campaignName: string | null, messages: RecentMessage[], offerId: string,
-  allowConfirmedReentry: boolean) {
+  allowConfirmedReentry: boolean, unit: string) {
   const candidate = evaluationProcedureDraft({ campaignName });
   const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "")
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -62,7 +64,7 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
   for (const message of incoming) {
     const text = normalize(message.body);
     if (/\b(?:nao quero|nao tenho interesse|desisti|em vez de|ao inves de|mudei de ideia|trocar (?:o|de) procedimento)\b/u.test(text)) return null;
-    const origin = campaignFromPrefilledMetaLeadMessage(message.body, "SBC");
+    const origin = campaignFromPrefilledMetaLeadMessage(message.body, unit);
     if (origin || /^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? /u.test(text)) {
       const sameEpisode = messages[index].timestamp.getTime() - message.timestamp.getTime() < 24 * 60 * 60_000;
       if (!sameEpisode) {
@@ -78,7 +80,7 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
         if (!consistent) return null;
       }
       const reentry = allowConfirmedReentry && (!message.type || message.type === "text")
-        ? pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC") : null;
+        ? pinkFridaySbcOfferFromPrefilledMessage(message.body, unit) : null;
       const reentryProcedure = reentry && evaluationProcedureDraft({ campaignName: reentry.name });
       if (reentryProcedure) return { procedure: reentryProcedure, source: message };
       return campaign.length >= 4 && (origin ? normalize(origin.campaignName) === campaign
@@ -105,16 +107,22 @@ export async function tryAliceAutoSchedule(params: {
   targetMessageId: string | null;
   messages: RecentMessage[];
   safetyHold: boolean;
+  availableSlots?: string[];
   autonomyClaim?: AliceBookingClaim;
 }): Promise<AliceAutoScheduleResult> {
-  if (params.unit !== "SBC" || params.safetyHold || !params.instanceUnit || !["SBC", "Todas"].includes(params.instanceUnit)
-    || (params.instanceUnit === "Todas" && params.contactUnit !== "SBC")) return { status: "not_applicable" };
+  const unit = params.unit;
+  const osasco = unit === "Osasco" && params.instanceUnit === unit && Boolean(params.autonomyClaim)
+    && autonomousUnit(params.instanceId) === unit && aliceMayAttend(params.instanceId, new Date());
+  const sbc = unit === "SBC" && (params.instanceUnit === "SBC" || (params.instanceUnit === "Todas" && params.contactUnit === "SBC"));
+  if (params.safetyHold || (!sbc && !osasco)) return { status: "not_applicable" };
+  const activationKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : "alice_auto_schedule_sbc_v1";
+  const autonomyKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
   // Pedido direto da cliente só vale no modo autônomo; nas sugestões a equipe decide.
-  const exchangeOptions = { allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim) };
+  const exchangeOptions = { ...(osasco && { availableSlots: params.availableSlots }), allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim) };
   const exchange = selectSbcSchedulingExchange(params.messages, new Date(), exchangeOptions);
   if (!exchange || (params.targetMessageId && params.targetMessageId !== exchange.reply.id)) return { status: "not_applicable" };
   const { offer, reply, replies, slot } = exchange;
-  const activation = await prisma.appSetting.findUnique({ where: { key: "alice_auto_schedule_sbc_v1" }, select: { value: true } });
+  const activation = await prisma.appSetting.findUnique({ where: { key: activationKey }, select: { value: true } });
   let activatedAt: Date;
   try {
     const config = JSON.parse(activation?.value || "{}");
@@ -123,6 +131,7 @@ export async function tryAliceAutoSchedule(params: {
       || [offer, ...replies].some((message) => message.timestamp <= activatedAt || message.createdAt <= activatedAt)) return { status: "not_applicable" };
   } catch { return { status: "not_applicable" }; }
   if (!slot) return choiceRequired("Peça à cliente que escolha um horário exato antes de agendar.");
+  if (osasco && !params.availableSlots?.includes(slot)) return { status: "not_applicable" };
   const autonomy = params.autonomyClaim;
   if (autonomy && (autonomy.sourceMessageId !== reply.id || !await validateAliceBookingClaim({
     claim: autonomy, conversationId: params.conversationId, instanceId: params.instanceId,
@@ -134,7 +143,7 @@ export async function tryAliceAutoSchedule(params: {
   if (!phoneKey || !/^\d{10,11}$/.test(phoneKey)) return review("Não foi possível identificar o telefone da cliente.");
 
   const clients = await prisma.client.findMany({
-    where: { unit: "SBC", isActive: true, phone: { contains: phoneKey.slice(-8) } },
+    where: { unit, isActive: true, phone: { contains: phoneKey.slice(-8) } },
     select: { id: true, name: true, phone: true, campaignName: true }, take: 12,
   });
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
@@ -144,21 +153,28 @@ export async function tryAliceAutoSchedule(params: {
   if (!clientName) return { status: "review", reason: "Informe o nome da cliente antes de agendar.", missingClientName: true };
 
   const [deals, assignees, scope] = await Promise.all([
-    prisma.salesPipeline.findMany({ where: { unit: "SBC", clientId: client.id, closedAt: null, lostReason: null }, take: 3 }),
-    getEvaluationAssigneeUsers("SBC"),
+    prisma.salesPipeline.findMany({ where: { unit, clientId: client.id, closedAt: null, lostReason: null }, take: 3 }),
+    getEvaluationAssigneeUsers(unit),
     guard ? resolvePipelineOwnerScope(params.req, guard) : null,
   ]);
-  // A lease autoriza somente o cadastro SBC da conversa exata; não concede
+  // A lease autoriza somente o cadastro da unidade da conversa exata; não concede
   // acesso HTTP a funis de outro dono ou unidade.
   if (deals.length !== 1 || (!autonomy && (!scope || !(await canAccessPipelineDeal(deals[0], scope))))) return review("Não foi possível identificar uma única oportunidade acessível no funil.");
   const deal = deals[0];
   if (["agendado", "fechado"].includes(deal.stage) || isDiscardPipelineStage(deal.stage)) return review("A oportunidade já está agendada ou encerrada. Confira o funil antes de prosseguir.");
   if (pausesCommercialCallbacks(deal.commercialStatus)) return review("O atendimento está pausado no funil.");
+  const defaultOwner = osasco ? await prisma.whatsAppInstance.findUnique({
+    where: { id: params.instanceId }, select: { defaultAssigneeId: true },
+  }) : null;
+  const localAssignees = assignees.filter(user => user.unit === unit);
   const gabrielas = assignees.filter((user) => {
     const name = user.name.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
     return /\bgabriela\b/u.test(name) && /\banselmo\b/u.test(name);
   });
-  if (gabrielas.length !== 1) return review("Não foi possível identificar Gabriela Anselmo como responsável ativa em SBC.");
+  const assignee = osasco
+    ? localAssignees.find(user => user.id === deal.assignedTo) || localAssignees.find(user => user.id === defaultOwner?.defaultAssigneeId)
+    : gabrielas.length === 1 ? gabrielas[0] : null;
+  if (!assignee) return review("Não foi possível identificar a responsável ativa pela avaliação nesta unidade.");
   const procedureNames = (await getPipelineProcedureSelections(prisma, [deal.id])).get(deal.id) || [];
   let answeredProcedure: string | null = null;
   if (exchange.procedureAnswer !== null) {
@@ -167,14 +183,14 @@ export async function tryAliceAutoSchedule(params: {
     const known = [evaluationProcedureDraft({ campaignName: client.campaignName }), ...procedureNames].filter(Boolean);
     answeredProcedure = known.find(name => name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) || null;
     if (!answeredProcedure && answer.length > 1 && answer.length <= 80) {
-      const service = await prisma.serviceCatalog.findFirst({ where: { active: true, unit: { in: ["SBC", "Todas"] },
+      const service = await prisma.serviceCatalog.findFirst({ where: { active: true, unit: { in: [unit, "Todas"] },
         name: { equals: answer, mode: "insensitive" } }, select: { name: true } });
       if (service?.name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) answeredProcedure = service.name;
     }
     if (!answeredProcedure) return review("Confira a resposta sobre o procedimento e o horário já escolhido.");
   }
   const campaignProcedure = procedureNames.length || answeredProcedure ? null
-    : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy));
+    : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy), unit);
   const procedure = answeredProcedure || formatProcedureNames(procedureNames) || campaignProcedure?.procedure;
   if (!procedure) {
     return { status: "review", reason: "Informe o procedimento de interesse antes de agendar.", procedureQuestion: SBC_PROCEDURE_QUESTION };
@@ -182,16 +198,16 @@ export async function tryAliceAutoSchedule(params: {
   const stages = { select: { id: true, name: true }, orderBy: { position: "asc" as const } };
   const stageSelection = { id: true, stages };
   // A instalação usa o Funil de Vendas de Barueri como funil compartilhado.
-  // Somente a oportunidade SBC verificada acima pode passar por essa exceção.
+  // Somente a oportunidade da unidade verificada acima pode passar por essa exceção.
   const shared = { unit: "Barueri", name: "Funil de Vendas" };
   let pipeline;
   if (deal.pipelineId) {
     pipeline = await prisma.pipeline.findUnique({
-      where: { id: deal.pipelineId, ...(autonomy ? { OR: [{ unit: "SBC" }, shared] } : { unit: "SBC" }) },
+      where: { id: deal.pipelineId, ...(autonomy ? { OR: [{ unit }, shared] } : { unit }) },
       select: stageSelection,
     });
   } else if (autonomy && !deal.stageId) {
-    let candidates = await prisma.pipeline.findMany({ where: { unit: "SBC" }, select: stageSelection, take: 2 });
+    let candidates = await prisma.pipeline.findMany({ where: { unit }, select: stageSelection, take: 2 });
     if (!candidates.length) candidates = await prisma.pipeline.findMany({ where: shared, select: stageSelection, take: 2 });
     if (candidates.length === 1) pipeline = candidates[0];
   }
@@ -202,9 +218,9 @@ export async function tryAliceAutoSchedule(params: {
   const booked = await prisma.$transaction(async (tx) => {
     if (autonomy) {
       const settings = await tx.$queryRaw<{ key: string; value: string }[]>`
-        SELECT "key", "value" FROM "AppSetting" WHERE "key" IN (${ALICE_AUTONOMY_CONFIG_KEY},${AI_ASSISTANT_CONFIG_KEY}) ORDER BY "key" FOR SHARE`;
-      if (params.instanceId !== ALICE_AUTONOMY_INSTANCE_ID
-        || !parseAliceAutonomyConfig(settings.find((item) => item.key === ALICE_AUTONOMY_CONFIG_KEY)?.value).enabled
+        SELECT "key", "value" FROM "AppSetting" WHERE "key" IN (${autonomyKey},${AI_ASSISTANT_CONFIG_KEY}) ORDER BY "key" FOR SHARE`;
+      if (autonomousUnit(params.instanceId) !== unit || !aliceMayAttend(params.instanceId, new Date(), reply.timestamp)
+        || !parseAliceAutonomyConfig(settings.find((item) => item.key === autonomyKey)?.value, params.instanceId).enabled
         || !parseAiAssistantConfig(settings.find((item) => item.key === AI_ASSISTANT_CONFIG_KEY)?.value).enabled) return null;
     }
     const lockedConversations = await tx.$queryRaw<{ instanceId: string; contactId: string; aiMode: string; blockedAt: Date | null; archivedAt: Date | null; status: string }[]>`
@@ -227,7 +243,7 @@ export async function tryAliceAutoSchedule(params: {
     const contacts = await tx.$queryRaw<{ phone: string; unit: string | null }[]>`SELECT "phone", "unit" FROM "WhatsAppContact" WHERE "id" = ${locked.contactId} FOR SHARE`;
     if (!contacts[0] || phoneLookupKey(contacts[0].phone) !== phoneKey || (instance.unit === "Todas" && contacts[0].unit !== "SBC")) return null;
     const settings = await tx.$queryRaw<{ value: string }[]>`
-      SELECT "value" FROM "AppSetting" WHERE "key" = 'alice_auto_schedule_sbc_v1' FOR SHARE`;
+      SELECT "value" FROM "AppSetting" WHERE "key" = ${activationKey} FOR SHARE`;
     if (!activation || settings[0]?.value !== activation.value) return null;
     const latestAny = await tx.whatsAppMessage.findFirst({
       where: { conversationId: params.conversationId, status: { not: "deleted" } },
@@ -265,11 +281,11 @@ export async function tryAliceAutoSchedule(params: {
     const currentClients = await tx.$queryRaw<{ name: string; phone: string | null; unit: string; isActive: boolean; campaignName: string | null }[]>`
       SELECT "name", "phone", "unit", "isActive", "campaignName" FROM "Client" WHERE "id" = ${client.id} FOR UPDATE`;
     const currentClient = currentClients[0];
-    if (!currentClient?.isActive || currentClient.unit !== "SBC" || phoneLookupKey(currentClient.phone) !== phoneKey
+    if (!currentClient?.isActive || currentClient.unit !== unit || phoneLookupKey(currentClient.phone) !== phoneKey
       || normalizeAppointmentClientName(currentClient.name) !== clientName
       || (!procedureNames.length && currentClient.campaignName !== client.campaignName)) return null;
     if (campaignProcedure) {
-      const verified = procedureFromConfirmedCampaign(currentClient.campaignName, currentMessages, currentExchange.offer.id, Boolean(autonomy));
+      const verified = procedureFromConfirmedCampaign(currentClient.campaignName, currentMessages, currentExchange.offer.id, Boolean(autonomy), unit);
       if (verified?.source.id !== campaignProcedure.source.id || verified.procedure !== campaignProcedure.procedure) return null;
       const source = await tx.whatsAppMessage.findFirst({
         where: { id: campaignProcedure.source.id, conversationId: params.conversationId, fromMe: false, type: "text", status: { not: "deleted" }, body: campaignProcedure.source.body },
@@ -278,23 +294,28 @@ export async function tryAliceAutoSchedule(params: {
       if (!source) return null;
     }
     const existing = await tx.agendamento.findFirst({
-      where: { unit: "SBC", procedimento: { contains: "avalia", mode: "insensitive" }, notes: { contains: pipelineEvaluationMarker(deal.id) } },
+      where: { unit, procedimento: { contains: "avalia", mode: "insensitive" }, notes: { contains: pipelineEvaluationMarker(deal.id) } },
       select: { id: true },
     });
     if (existing) return null;
+    if (osasco) {
+      const day = slot.slice(0, 10);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:Osasco:" + day}))`;
+      if (!(await osascoEvaluationSlots(tx, new Date(), day)).includes(slot) || !aliceMayAttend(params.instanceId, new Date())) return null;
+    }
     const changed = await tx.salesPipeline.updateMany({
-      where: { id: deal.id, clientId: client.id, unit: "SBC", pipelineId: deal.pipelineId, stageId: deal.stageId, updatedAt: deal.updatedAt, closedAt: null, lostReason: null },
+      where: { id: deal.id, clientId: client.id, unit, pipelineId: deal.pipelineId, stageId: deal.stageId, updatedAt: deal.updatedAt, closedAt: null, lostReason: null },
       data: { stage: "agendado", stageId: stage.id, clientName, ...(deal.pipelineId ? {} : { pipelineId: pipeline.id }) },
     });
     if (!changed.count) return null;
     const appointment = await upsertPipelineEvaluationAppointment({
-      deal: { id: deal.id, clientName, unit: "SBC", notes: deal.notes },
+      deal: { id: deal.id, clientName, unit, notes: deal.notes },
       clientPhone: params.phone, startTime: new Date(`${slot}:00-03:00`),
-      assigneeUserId: gabrielas[0].id, evaluationProcedure: procedure, sourceInstanceId: params.instanceId,
+      assigneeUserId: assignee.id, ...(osasco ? { durationMinutes: OSASCO_EVALUATION_MINUTES } : {}), evaluationProcedure: procedure, sourceInstanceId: params.instanceId,
       rejectExistingAppointment: true,
     }, tx);
-    await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit: "SBC", userName: guard?.userName || "Alice" });
-    await tx.client.updateMany({ where: { id: client.id, unit: "SBC" }, data: { stage: "em_andamento" } });
+    await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit, userName: guard?.userName || "Alice" });
+    await tx.client.updateMany({ where: { id: client.id, unit }, data: { stage: "em_andamento" } });
     await tx.aliceAutoSchedule.create({ data: {
       conversationId: params.conversationId, offerMessageId: offer.id, replyMessageId: reply.id,
       appointmentId: appointment.id, state: "sending",
@@ -321,8 +342,8 @@ export async function tryAliceAutoSchedule(params: {
     catch (error) { console.error("[Alice] Aviso de grupo permaneceu na fila:", error); }
   }
   const confirmation = await sendEvaluationScheduleConfirmation({
-    request: params.req, unit: "SBC", instanceId: params.instanceId, conversationId: params.conversationId,
-    appointmentId: booked.appointment.id, clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: true,
+    request: params.req, unit, instanceId: params.instanceId, conversationId: params.conversationId,
+    appointmentId: booked.appointment.id, clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: unit === "SBC",
     requireProviderMessageId: true,
     autonomyClaim: autonomy,
     evaluationCostQuestion: exchange.asksEvaluationCost,

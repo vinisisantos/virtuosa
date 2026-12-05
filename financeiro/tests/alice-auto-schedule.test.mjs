@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as weekend from "../src/lib/ai-assistant/autonomy/unit-window.ts";
+import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
 import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-policy";
@@ -14,7 +16,10 @@ import { pinkFridaySbcOfferFromPrefilledMessage } from "../src/lib/pink-friday-s
 function fixture(options = {}) {
   const now = options.now ? Date.parse(options.now) : Date.now();
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
-  const slot = buildSbcEvaluationOptions(new Date(now))[0];
+  const unit = options.unit || "SBC";
+  const instanceId = unit === "Osasco" ? weekend.LEADS_OSASCO_INSTANCE_ID : autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID;
+  const configKey = unit === "Osasco" ? weekend.OSASCO_WEEKEND_CONFIG_KEY : autonomyPolicy.ALICE_AUTONOMY_CONFIG_KEY;
+  const slot = options.slot || buildSbcEvaluationOptions(new Date(now))[0];
   const [date, time] = slot.split("T");
   const [year, month, day] = date.split("-");
   const [hour, minute] = time.split(":");
@@ -28,22 +33,22 @@ function fixture(options = {}) {
   const prior = [sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
   const state = { ledger: null, appointment: null, sent: 0, updates: 0, locks: [], after: [], groupNotices: [], appointmentInput: null, confirmationInput: null,
     turnPatch: null, confirmationSawIntent: false };
-  const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit: "SBC", stage: options.stage || "novo_lead", commercialStatus: null,
+  const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit, stage: options.stage || "novo_lead", commercialStatus: null,
     pipelineId: options.legacyDeal ? null : "pipeline", stageId: options.legacyDeal ? null : "old-stage",
     updatedAt: new Date(now - 100_000), notes: null };
   const tx = {
     $queryRaw: async (strings) => {
       const query = strings.join("?"); state.locks.push(query);
-      if (query.includes('"WhatsAppConversation"')) return [{ instanceId: options.autonomy ? autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID : "sbc-instance", contactId: "contact", aiMode: options.humanTakeover ? "manual" : options.autonomy ? "agent" : "suggestions", blockedAt: null, archivedAt: null, status: "open" }];
+      if (query.includes('"WhatsAppConversation"')) return [{ instanceId: options.autonomy ? instanceId : "sbc-instance", contactId: "contact", aiMode: options.humanTakeover ? "manual" : options.autonomy ? "agent" : "suggestions", blockedAt: null, archivedAt: null, status: "open" }];
       if (query.includes('"AliceAutonomousTurn"')) {
         assert.match(query, /"claimedAt">=NOW\(\)/);
         return options.expiredLease ? [] : [{ id: "turn" }];
       }
-      if (query.includes('"WhatsAppInstance"')) return [{ unit: "SBC" }];
-      if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit: "SBC" }];
-      if (query.includes('"Client"')) return [{ name: "Cliente Teste", phone: "5511999999999", unit: "SBC", isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
+      if (query.includes('"WhatsAppInstance"')) return [{ unit }];
+      if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit }];
+      if (query.includes('"Client"')) return [{ name: "Cliente Teste", phone: "5511999999999", unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
       if (query.includes('"AppSetting"') && query.includes('"key", "value"')) return [
-        { key: autonomyPolicy.ALICE_AUTONOMY_CONFIG_KEY, value: JSON.stringify({ enabled: !options.pausedAutonomy, instanceId: autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID, activatedAt: new Date(now - 60_000).toISOString() }) },
+        { key: configKey, value: JSON.stringify({ enabled: !options.pausedAutonomy, instanceId, activatedAt: new Date(now - 60_000).toISOString() }) },
         { key: assistantPolicy.AI_ASSISTANT_CONFIG_KEY, value: JSON.stringify({ enabled: !options.pausedAssistant }) },
       ];
       if (query.includes('"AppSetting"')) return [{ value: options.changedActivation ? "{}" : activation }];
@@ -60,7 +65,8 @@ function fixture(options = {}) {
       create: async ({ data }) => { state.ledger = data; return data; },
     },
     aliceAutonomousTurn: { updateMany: async ({ data }) => { state.turnPatch = data; return { count: options.changedClaimAtBooking ? 0 : 1 }; } },
-    agendamento: { findFirst: async ({ where }) => {
+    $executeRaw: async () => {},
+    agendamento: { findMany: async ({where}) => { assert.equal(where.unit, "Osasco"); return options.occupied || []; }, findFirst: async ({ where }) => {
       assert.equal(where.notes.contains, '[pipelineDealId:deal]', 'consulta não bloqueia o horário ocupado por outra cliente');
       return options.existingAppointment || state.appointment;
     } },
@@ -69,20 +75,21 @@ function fixture(options = {}) {
   };
   let transactionTail = Promise.resolve();
   const prisma = {
+    whatsAppInstance: { findUnique: async () => ({ defaultAssigneeId: "osasco-owner" }) },
     serviceCatalog: { findFirst: async ({where}) => where.name.equals === "Botox" ? { name: "Botox" } : null },
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
     client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
     pipeline: {
       findUnique: async ({ where }) => {
-        const unit = options.pipelineUnit || "SBC";
+        const unit = options.pipelineUnit || deal.unit;
         const name = options.pipelineName || "Funil de Vendas";
         const allowed = (where.OR || [where]).some(rule => rule.unit === unit && (!rule.name || rule.name === name));
         return allowed ? { id: "pipeline", unit, stages: [{ id: "stage", name: "Agendado" }] } : null;
       },
       findMany: async ({ where, take }) => {
         if (where.unit === "Barueri") return Array.from({ length: options.sharedCount || 0 }, () => ({ id: "shared", stages: [{ id: "shared-stage", name: "Agendado" }] }));
-        assert.equal(where.unit, "SBC");
+        assert.equal(where.unit, unit);
         assert.equal(take, 2);
         return Array.from({ length: options.pipelineCount ?? 1 }, (_, index) => ({
           id: `pipeline-${index}`, stages: [{ id: `stage-${index}`, name: "Agendado" }],
@@ -103,6 +110,8 @@ function fixture(options = {}) {
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
     "@/lib/pink-friday-sbc": { pinkFridaySbcOfferFromPrefilledMessage },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
+    "@/lib/ai-assistant/autonomy/unit-window": weekend,
+    "@/lib/ai-assistant/autonomy/osasco-agenda": localAgenda,
     "@/lib/ai-assistant/autonomy/policy": autonomyPolicy,
     "@/lib/ai-assistant/policy": assistantPolicy,
     "@/lib/ai-assistant/autonomy/booking-authorization": { validateAliceBookingClaim: async () => options.claimValid !== false },
@@ -112,7 +121,7 @@ function fixture(options = {}) {
     "@/lib/phone": { phoneLookupKey: (phone) => phone?.replace(/\D/g, "").slice(-11) || null },
     "@/lib/appointment-client-name": { normalizeAppointmentClientName: (name) => name || null },
     "@/lib/evaluation-scheduling": {
-      getEvaluationAssigneeUsers: async () => [{ id: "gabriela", name: "Gabriela Anselmo" }],
+      getEvaluationAssigneeUsers: async () => [{ id: "gabriela", name: "Gabriela Anselmo", unit: "SBC" }, { id: "osasco-owner", unit: "Osasco", name: "Responsável Osasco" }],
       pipelineEvaluationMarker: (id) => `[pipelineDealId:${id}]`,
       upsertPipelineEvaluationAppointment: async (input) => {
         state.appointmentInput = input;
@@ -137,7 +146,7 @@ function fixture(options = {}) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports, Date: Clock, console, require: (id) => { assert.ok(modules[id], `dependência não simulada: ${id}`); return modules[id]; } });
-  const params = { req: {}, unit: "SBC", instanceId: options.autonomy ? autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID : "sbc-instance", instanceUnit: "SBC", contactUnit: "SBC", conversationId: "conversation", phone: "5511999999999", targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
+  const params = { req: {}, unit, availableSlots: [slot], instanceId: options.autonomy ? instanceId : "sbc-instance", instanceUnit: unit, contactUnit: unit, conversationId: "conversation", phone: "5511999999999", targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
     ...(options.autonomy ? { autonomyClaim: { turnId: "turn", claimToken: "claim", sourceMessageId: reply.id } } : {}) };
   return { run: (changes = {}) => exports.tryAliceAutoSchedule({ ...params, ...changes }), state, offer, reply };
 }
@@ -564,4 +573,24 @@ test('grava e confirma a avaliação com terça dentro do pedido e 15h depois da
   assert.equal(f.state.appointmentInput.startTime.toISOString(), '2026-12-08T18:00:00.000Z');
   await f.run();
   assert.equal(f.state.sent, 1);
+});
+
+test("Osasco conclui uma única avaliação na agenda e na caixa locais durante o fim de semana", async () => {
+  const opts = { unit: "Osasco", autonomy: true, now: "2026-12-06T14:00:00Z", slot: "2026-12-07T14:00", groupNoticeId: "grupo-local" };
+  const f = fixture(opts);
+  const results = await Promise.all([f.run(), f.run()]);
+  assert.equal(results.filter(r => r.status === "booked").length, 1);
+  assert.equal(f.state.sent, 1);
+  assert.equal(f.state.appointmentInput.deal.unit, "Osasco");
+  assert.equal(f.state.appointmentInput.assigneeUserId, "osasco-owner");
+  assert.equal(f.state.confirmationInput.instanceId, weekend.LEADS_OSASCO_INSTANCE_ID);
+  assert.equal(f.state.confirmationInput.unit, "Osasco");
+  assert.equal(f.state.confirmationInput.startTime.toISOString(), "2026-12-07T17:00:00.000Z");
+  const busy = fixture({ ...opts, occupied: [{ startTime: new Date("2026-12-07T16:45:00Z"), endTime: new Date("2026-12-07T17:15:00Z") }] });
+  assert.equal((await busy.run()).status, "review");
+  assert.equal(busy.state.sent, 0);
+  for (const changes of [{ instanceUnit: "SBC" }, { instanceId: autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID }, { autonomyClaim: undefined }]) {
+    assert.equal((await fixture(opts).run(changes)).status, "not_applicable");
+  }
+  assert.equal((await fixture({ ...opts, now: "2026-12-07T03:00:00Z" }).run()).status, "not_applicable");
 });

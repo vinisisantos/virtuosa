@@ -35,7 +35,7 @@ import { buildEvolutionAudioPayload } from "@/lib/whatsapp/audio-send";
 import { whatsAppConversationPreview } from "@/lib/whatsapp/message-content";
 import { pauseAliceForHuman } from "@/lib/ai-assistant/autonomy/queue";
 import { rememberHumanPresentation } from "@/lib/alice/runtime-memory";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { firstWhatsAppLink, loadWhatsAppLinkPreview } from "@/lib/whatsapp/link-preview";
 import { evolutionMessageLidCandidates } from "@/lib/whatsapp/chat-action-identifiers";
 import { getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
@@ -462,7 +462,7 @@ export async function POST(req: Request) {
 
     // A autenticação, o escopo da caixa e a autorização para responder já foram
     // verificados. Pausar antes de qualquer HTTP também vale para sugestão revisada.
-    if (dbInstance.id === ALICE_AUTONOMY_INSTANCE_ID) await pauseAliceForHuman(conversation.id);
+    if (autonomousUnit(dbInstance.id)) await pauseAliceForHuman(conversation.id, prisma, dbInstance.id);
 
     const resolvedContact = contact!;
     const unitConfig = getEvaluationScheduleUnitConfigByUnit(dbInstance.unit || resolvedContact.unit);
