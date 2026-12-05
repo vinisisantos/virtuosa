@@ -215,7 +215,7 @@ try {
     await page.waitForSelector('[data-conversation-id="conversation-test"]');
     await page.click('[data-conversation-id="conversation-test"]');
     await page.waitForSelector('button[aria-label="Sugestões da Alice"]');
-    assert.equal(await page.$('button[aria-label="Atendimento autônomo da Alice"]'), null, "Osasco não oferece modo autônomo");
+    assert.equal(await page.$('button[aria-label="Atendimento autônomo da Alice"]'), null, "a caixa auxiliar de Osasco não oferece modo autônomo");
     assert.equal(errors.length, 0, errors.join("\n"));
     report.push({ width, result: "passed", contrast, screenshotDirectory: output });
     await page.close();

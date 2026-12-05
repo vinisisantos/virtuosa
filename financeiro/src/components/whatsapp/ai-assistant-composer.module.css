@@ -18,6 +18,7 @@
 
 .modeSwitch {
   display: inline-flex;
+  flex-wrap: wrap;
   max-width: 100%;
   flex: 0 1 auto;
   gap: 2px;

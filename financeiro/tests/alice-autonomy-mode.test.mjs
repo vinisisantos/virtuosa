@@ -43,7 +43,7 @@ const mode = (value, pin) => PATCH(new NextRequest("https://example.test/api/crm
   method: "PATCH", body: JSON.stringify({ conversationId: "conversation", action: "mode", mode: value, expectedSourceMessageId: pin }),
 }));
 
-test("PATCH não libera agente em Osasco, em outra caixa ou sem operação ativa", async () => {
+test("PATCH rejeita unidade divergente, outra caixa ou operação inativa", async () => {
   for (const change of [() => { state.access.unit = "Osasco"; }, () => { state.access.conversation.instanceId = "other-sbc"; }]) {
     change(); assert.equal((await mode("agent")).status, 403); assert.deepEqual(state.events, []);
     state.access = { unit: "SBC", conversation: { instanceId: ALICE_AUTONOMY_INSTANCE_ID, aiMode: "suggestions" } };

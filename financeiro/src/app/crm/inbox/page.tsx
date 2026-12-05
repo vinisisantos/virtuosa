@@ -24,6 +24,7 @@ import { AudioTranscript } from "@/components/whatsapp/audio-transcript";
 import { InboxChatHeader } from "@/components/whatsapp/inbox-chat-header";
 import { ClientReportDialog } from "@/components/whatsapp/client-report-dialog";
 import { AiAssistantComposer } from "@/components/whatsapp/ai-assistant-composer";
+import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
 import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { MessageStatusIcon } from "@/components/whatsapp/message-status-icon";
 import { normalizeWhatsAppMessageStatus } from "@/lib/whatsapp/message-status";
@@ -6886,6 +6887,47 @@ export default function InboxPage() {
     }
   }, [mutedInstanceIdSet, notificationMutes]);
 
+  const osascoWeekend = useMemo(() => aliceMayAttend(LEADS_OSASCO_INSTANCE_ID, new Date(slaClockNow)), [slaClockNow]);
+  const osascoTakeoverAvailable = osascoWeekend && selectedConversationUnit === "Osasco"
+    && selectedConv?.instanceId === LEADS_OSASCO_INSTANCE_ID && !selectedConv.blockedAt && !selectedConv.archivedAt
+    && !selectedConv.commercialPaused && !["closed", "resolved", "lost"].includes(selectedConv.status);
+  const osascoAliceActivated = osascoTakeoverAvailable && selectedConv?.aiMode === "agent";
+  const aliceComposer = selectedConv && currentUser?.canUseAliceSuggestions === true && (
+    <AiAssistantComposer
+      key={selectedConv.id}
+      conversationId={selectedConv.id}
+      campaignName={selectedConv.campaignName}
+      activityVersion={selectedConv.lastMessageAt}
+      unit={selectedConversationUnit}
+      initialMode={selectedConv.aiMode}
+      scopeQuery={waParams()}
+      osascoTakeoverAvailable={osascoTakeoverAvailable}
+      takeoverOnly={selectedConversationNeedsStart}
+      targetMessage={replyingTo && !replyingTo.fromMe ? {
+        id: replyingTo.id,
+        preview: messageReplyPreview(replyingTo),
+      } : null}
+      generationRequest={aiGenerationRequest}
+      onGenerationRequestHandled={(requestId) => {
+        setAiGenerationRequest((current) => current?.requestId === requestId ? null : current);
+      }}
+      onModeChange={(mode) => {
+        setConversations((current) => current.map((conversation) => (
+          conversation.id === selectedConv.id ? { ...conversation, aiMode: mode, aliceAttending: false } : conversation
+        )));
+        setSelectedConv((current) => current?.id === selectedConv.id ? { ...current, aiMode: mode, aliceAttending: false } : current);
+      }}
+      onUseSuggestion={(content, draftId, draftVersion) => {
+        setNewMessage(content);
+        setAiAssistantDraftIds((current) => ({
+          ...current,
+          [selectedConv.id]: { id: draftId, version: draftVersion },
+        }));
+        window.requestAnimationFrame(() => textareaRef.current?.focus());
+      }}
+    />
+  );
+
   // ─── UI ───────────────────────────────────────────────────
   return (
     <div
@@ -8399,16 +8441,19 @@ export default function InboxPage() {
               <div className="shrink-0 border-t border-border bg-gradient-to-r from-primary/5 to-primary/10 p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="text-sm font-medium text-foreground">{aliceIsAttending(selectedConv) ? "Alice está atendendo esta conversa" : "Atendimento ainda não iniciado"}</p>
-                    <p className="text-xs text-muted-foreground">{aliceIsAttending(selectedConv) ? "Ao assumir, você pausa a Alice e continua o atendimento." : "Inicie o atendimento para marcar as mensagens como lidas e responder."}</p>
+                    <p className="text-sm font-medium text-foreground">{aliceIsAttending(selectedConv) ? "Alice está atendendo esta conversa" : osascoAliceActivated ? "Alice ativada nesta conversa" : "Atendimento ainda não iniciado"}</p>
+                    <p className="text-xs text-muted-foreground">{aliceIsAttending(selectedConv) || osascoAliceActivated ? "Ao assumir, você pausa a Alice e continua o atendimento." : "Inicie o atendimento para marcar as mensagens como lidas e responder."}</p>
                   </div>
-                  <button
-                    onClick={handleStartService}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-md transition-all hover:bg-primary/90 hover:shadow-lg sm:w-auto sm:hover:scale-105"
-                  >
-                    <Play className="h-4 w-4" />
-                    {aliceIsAttending(selectedConv) ? "Assumir atendimento" : "Iniciar Atendimento"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 max-sm:[&>button]:flex-1">
+                    {osascoTakeoverAvailable && aliceComposer}
+                    <button type="button"
+                      onClick={handleStartService}
+                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-md transition-all hover:bg-primary/90 hover:shadow-lg sm:w-auto sm:hover:scale-105"
+                    >
+                      <Play className="h-4 w-4" />
+                      {aliceIsAttending(selectedConv) || osascoAliceActivated ? "Assumir atendimento" : "Iniciar Atendimento"}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -8479,37 +8524,7 @@ export default function InboxPage() {
               </div>
             ) : selectedConversationNeedsStart ? null : (
             <div className="inbox-thread-composer shrink-0 border-t px-2 py-1.5 sm:px-3 sm:py-2.5">
-              {currentUser?.canUseAliceSuggestions === true && <AiAssistantComposer
-                key={selectedConv.id}
-                conversationId={selectedConv.id}
-                campaignName={selectedConv.campaignName}
-                activityVersion={selectedConv.lastMessageAt}
-                unit={selectedConversationUnit}
-                initialMode={selectedConv.aiMode}
-                scopeQuery={waParams()}
-                targetMessage={replyingTo && !replyingTo.fromMe ? {
-                  id: replyingTo.id,
-                  preview: messageReplyPreview(replyingTo),
-                } : null}
-                generationRequest={aiGenerationRequest}
-                onGenerationRequestHandled={(requestId) => {
-                  setAiGenerationRequest((current) => current?.requestId === requestId ? null : current);
-                }}
-                onModeChange={(mode) => {
-                  setConversations((current) => current.map((conversation) => (
-                    conversation.id === selectedConv.id ? { ...conversation, aiMode: mode } : conversation
-                  )));
-                  setSelectedConv((current) => current?.id === selectedConv.id ? { ...current, aiMode: mode } : current);
-                }}
-                onUseSuggestion={(content, draftId, draftVersion) => {
-                  setNewMessage(content);
-                  setAiAssistantDraftIds((current) => ({
-                    ...current,
-                    [selectedConv.id]: { id: draftId, version: draftVersion },
-                  }));
-                  window.requestAnimationFrame(() => textareaRef.current?.focus());
-                }}
-              />}
+              {aliceComposer}
               {composerHasFormatting && !isRecording && !isPreparingRecordedAudio && !selectedPendingRecordedAudio && (
                 <div
                   className="inbox-composer-field mb-1 overflow-hidden rounded-lg border border-black/5 shadow-sm dark:border-white/5"

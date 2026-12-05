@@ -11,14 +11,26 @@ type Props = {
   mode: AliceConversationMode;
   unit: string;
   changingMode: boolean;
+  osascoTakeoverAvailable: boolean;
+  takeoverOnly: boolean;
   onChange: (mode: AliceConversationMode) => Promise<void>;
 };
 
-export function AiAssistantModeBar({ mode, unit, changingMode, onChange }: Props) {
+export function AiAssistantModeBar({ mode, unit, changingMode, osascoTakeoverAvailable, takeoverOnly, onChange }: Props) {
   const [confirming, setConfirming] = useState(false);
+  const osascoTakeover = osascoTakeoverAvailable && (
+    <button type="button" disabled={changingMode || mode === "agent"} aria-busy={changingMode}
+      className={takeoverOnly ? styles.agentButton : `${styles.modeSwitchButton} ${mode === "agent" ? styles.modeSwitchSelected : ""}`}
+      onClick={() => void onChange("agent")}>
+      <Bot size={16} aria-hidden="true" />
+      {changingMode && takeoverOnly ? "Ativando Alice…" : mode === "agent" ? "Alice ativada" : "Passar para a Alice"}
+    </button>
+  );
+  if (takeoverOnly) return osascoTakeover;
+
   const choices = [
     { mode: "manual" as const, label: "Manual", ariaLabel: "Resposta manual", Icon: Pencil },
-    { mode: "suggestions" as const, label: "Alice", ariaLabel: "Sugestões da Alice", Icon: Sparkles },
+    { mode: "suggestions" as const, label: osascoTakeoverAvailable ? "Sugestões" : "Alice", ariaLabel: "Sugestões da Alice", Icon: Sparkles },
     ...(unit === "SBC" ? [{ mode: "agent" as const, label: "Autônomo", ariaLabel: "Atendimento autônomo da Alice", Icon: Bot }] : []),
   ];
 
@@ -33,10 +45,12 @@ export function AiAssistantModeBar({ mode, unit, changingMode, onChange }: Props
             if (choice.mode === "agent" && mode !== "agent") setConfirming(true);
             else { setConfirming(false); void onChange(choice.mode); }
           }}><choice.Icon className="h-4 w-4" aria-hidden="true" />{choice.label}</button>)}
+        {osascoTakeover}
       </div>
       <span className={styles.modeBarCaption} role="status">
         {changingMode ? <><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> Atualizando modo...</>
-          : mode === "agent" ? "Respostas automáticas sujeitas aos controles de SBC"
+          : osascoTakeoverAvailable ? (mode === "agent" ? "Atendimento automático de fim de semana" : "A Alice pode assumir esta conversa")
+          : mode === "agent" && unit === "SBC" ? "Respostas automáticas sujeitas aos controles de SBC"
             : unit === "SBC" ? "Sugestões manuais; confirmação de agenda pode ser automática" : "Envio sempre manual"}
       </span>
     </div>

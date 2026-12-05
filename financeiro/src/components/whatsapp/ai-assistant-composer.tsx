@@ -44,6 +44,8 @@ type Props = {
   campaignName?: string | null;
   activityVersion?: string | null;
   unit: string;
+  osascoTakeoverAvailable: boolean;
+  takeoverOnly?: boolean;
   initialMode?: Conversation["aiMode"];
   scopeQuery: string;
   targetMessage?: { id: string; preview: string } | null;
@@ -64,7 +66,9 @@ export function AiAssistantComposer({
   campaignName,
   activityVersion,
   unit,
-  initialMode,
+  initialMode = "manual",
+  osascoTakeoverAvailable,
+  takeoverOnly = false,
   scopeQuery,
   targetMessage,
   generationRequest,
@@ -72,9 +76,7 @@ export function AiAssistantComposer({
   onModeChange,
   onUseSuggestion,
 }: Props) {
-  const [mode, setMode] = useState<AliceConversationMode>(
-    initialMode === "suggestions" ? "suggestions" : String(initialMode) === "agent" && unit === "SBC" ? "agent" : "manual",
-  );
+  const [mode, setMode] = useState<AliceConversationMode>(initialMode);
   const [draft, setDraft] = useState<AiAssistantDraft | null>(null);
   const [handoffStatus, setHandoffStatus] = useState<HandoffStatus>(null);
   const [loading, setLoading] = useState(false);
@@ -94,7 +96,7 @@ export function AiAssistantComposer({
   );
 
   useEffect(() => {
-    setMode(initialMode === "suggestions" ? "suggestions" : String(initialMode) === "agent" && unit === "SBC" ? "agent" : "manual");
+    setMode(initialMode);
     setDraft(null);
     setHandoffStatus(null);
     handledGenerationRequestRef.current = null;
@@ -105,7 +107,7 @@ export function AiAssistantComposer({
   }, [conversationId, targetMessage?.id]);
 
   useEffect(() => {
-    if (!isAliceUnit(unit) || mode !== "suggestions" || generationInFlightRef.current) return;
+    if (takeoverOnly || !isAliceUnit(unit) || mode !== "suggestions" || generationInFlightRef.current) return;
     const controller = new AbortController();
     setDraft(null);
     fetch(apiUrl, { cache: "no-store", signal: controller.signal })
@@ -118,7 +120,7 @@ export function AiAssistantComposer({
         if (error?.name !== "AbortError") setDraft(null);
       });
     return () => controller.abort();
-  }, [activityVersion, apiUrl, mode, unit]);
+  }, [activityVersion, apiUrl, mode, takeoverOnly, unit]);
 
   const changeMode = useCallback(async (nextMode: AliceConversationMode) => {
     if (changingMode || nextMode === mode) return;
@@ -169,7 +171,7 @@ export function AiAssistantComposer({
 
   useEffect(() => {
     if (
-      !isAliceUnit(unit)
+      takeoverOnly || !isAliceUnit(unit)
       || !generationRequest
       || generationRequest.conversationId !== conversationId
       || handledGenerationRequestRef.current === generationRequest.requestId
@@ -243,6 +245,7 @@ export function AiAssistantComposer({
     mode,
     onGenerationRequestHandled,
     onModeChange,
+    takeoverOnly,
     unit,
   ]);
 
@@ -278,9 +281,13 @@ export function AiAssistantComposer({
 
   if (!isAliceUnit(unit)) return null;
 
+  const modeBar = <AiAssistantModeBar mode={mode} unit={unit} changingMode={changingMode} onChange={changeMode}
+    osascoTakeoverAvailable={osascoTakeoverAvailable} takeoverOnly={takeoverOnly} />;
+  if (takeoverOnly) return modeBar;
+
   return (
     <div className="relative mb-1 w-full">
-      <AiAssistantModeBar mode={mode} unit={unit} changingMode={changingMode} onChange={changeMode} />
+      {modeBar}
 
       {mode === "suggestions" && (
         <div

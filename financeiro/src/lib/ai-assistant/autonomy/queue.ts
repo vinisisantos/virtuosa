@@ -40,7 +40,7 @@ export async function pauseAliceForHuman(conversationId: string, database = pris
 
 type EnqueueAliceTurn = {
   conversationId: string; instanceId: string; sourceMessageId: string; timestamp: Date; origin: "inbound" | "backlog";
-  resumeBookingBy?: string; resumeHistoricalPriceBy?: string; resumeScheduleBy?: string; resumeSoftFailureBy?: string;
+  resumeHumanPauseBy?: string; resumeBookingBy?: string; resumeHistoricalPriceBy?: string; resumeScheduleBy?: string; resumeSoftFailureBy?: string;
   resumeClinicalFearBy?: string; resumeEmptyEnvelopeBy?: string; resumeMediaTextBy?: string;
 };
 
@@ -155,7 +155,23 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       select: { id: true, status: true, error: true, origin: true, attempts: true, firstSentAt: true,
         generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
     });
-    if (unit === "Osasco") return { queued: turn.status === "queued", turnId: turn.id, reason: turn.status };
+    if (unit === "Osasco") {
+      if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
+        && turn.status === "skipped" && turn.error === "human_takeover") {
+        // O clique pode devolver a mesma entrada se a equipe pausou a fila antes da primeira tentativa.
+        const resumed = await tx.$executeRaw`
+          UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
+            "availableAt"=${aliceAutonomyAvailableAt(source.createdAt, now)},"updatedAt"=${now}
+          WHERE t.id=${turn.id} AND t.status='skipped' AND t.error='human_takeover' AND t.origin='inbound'
+            AND t.attempts=0 AND t."generationStartedAt" IS NULL AND t."claimToken" IS NULL
+            AND t."firstSentAt" IS NULL AND t."nextMessageIndex"=0 AND t."providerMessageIds"='[]'::jsonb
+            AND t."appointmentId" IS NULL AND (t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
+            AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")
+            AND NOT EXISTS (SELECT 1 FROM "LeadMemory" m WHERE m."conversationId"=t."conversationId" AND m.unidade='Osasco' AND m."escalarHumano")`;
+        if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
+      }
+      return { queued: turn.status === "queued", turnId: turn.id, reason: turn.status };
+    }
     if (params.resumeMediaTextBy && conversation.aiModeUpdatedBy === params.resumeMediaTextBy
       && ["image", "associatedChildMessage"].includes(source.type) && !source.body.trim()
       && params.origin === "inbound" && turn.origin === "inbound" && turn.status === "needs_human"

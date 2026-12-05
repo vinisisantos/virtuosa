@@ -36,7 +36,7 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
     if (unit === "Osasco") {
       if (latest && !latest.fromMe && aliceMayAttend(prior.instanceId, now, latest.timestamp) && latest.timestamp >= activatedAt) {
         const turn = await enqueueAliceTurnInTransaction({ conversationId, instanceId: prior.instanceId,
-          sourceMessageId: latest.id, timestamp: latest.timestamp, origin: "inbound" }, tx, activatedAt, now);
+          sourceMessageId: latest.id, timestamp: latest.timestamp, origin: "inbound", resumeHumanPauseBy: operator }, tx, activatedAt, now);
         if (!turn.queued && !["processing", "sending", "sent"].includes(turn.reason)) {
           throw new AiAssistantError("Confira a mensagem pendente e o acompanhamento da conversa antes de retomar.", 409);
         }

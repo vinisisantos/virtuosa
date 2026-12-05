@@ -4,7 +4,7 @@ import test from "node:test";
 import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID as osasco, OSASCO_WEEKEND_CONFIG_KEY as configKey } from "../src/lib/ai-assistant/autonomy/unit-window.ts";
 import { ALICE_AUTONOMY_INSTANCE_ID as sbc } from "../src/lib/ai-assistant/autonomy/policy.ts";
 import { aliceAutonomyDispatchCommand, osascoWeekendCloseCommand } from "../src/lib/ai-assistant/autonomy/scheduler.ts";
-import { enqueueAliceAutonomousTurn } from "../src/lib/ai-assistant/autonomy/queue.ts";
+import { enqueueAliceAutonomousTurn, pauseAliceForHuman } from "../src/lib/ai-assistant/autonomy/queue.ts";
 import { osascoEvaluationSlots } from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
 import { selectAliceKnowledgeDocuments } from "../src/lib/ai-assistant/alice-knowledge-selection.ts";
 import { database, activateFixture, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
@@ -49,7 +49,7 @@ test("conhecimento de Osasco inclui acolhimento e os preços de SBC e o endereç
 });
 
 test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimento na segunda", async () => {
-  const { pg, adapter } = await database();
+  const { pg, adapter } = await database({ memory: true });
   try {
     const sat = new Date("2026-12-05T14:00:00Z");
     const mon = new Date("2026-12-07T03:00:00Z");
@@ -64,6 +64,18 @@ test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimen
     assert.equal((await enqueueAliceAutonomousTurn(input,adapter,mon)).queued,false);
     assert.equal((await enqueueAliceAutonomousTurn({...input,origin:"backlog"},adapter,sat)).queued,false);
     for (let i=0;i<2;i++) assert.equal((await enqueueAliceAutonomousTurn(input,adapter,sat)).queued,true);
+    await pauseAliceForHuman(input.conversationId, adapter, osasco);
+    // O PATCH autenticado grava o operador antes de devolver o turno na mesma transação.
+    await pg.query('UPDATE "WhatsAppConversation" SET "aiMode"=$1,"aiModeUpdatedBy"=$2 WHERE id=$3',
+      ["agent","operadora",input.conversationId]);
+    assert.equal((await enqueueAliceAutonomousTurn(input,adapter,sat)).reason,"skipped");
+    assert.equal((await enqueueAliceAutonomousTurn({...input,resumeHumanPauseBy:"outra"},adapter,sat)).queued,false);
+    await pg.exec('UPDATE "AliceAutonomousTurn" SET attempts=1');
+    assert.equal((await enqueueAliceAutonomousTurn({...input,resumeHumanPauseBy:"operadora"},adapter,sat)).queued,false);
+    await pg.exec('UPDATE "AliceAutonomousTurn" SET attempts=0');
+    const resumed = await enqueueAliceAutonomousTurn({...input,resumeHumanPauseBy:"operadora"},adapter,sat);
+    assert.equal(resumed.queued,true);
+    assert.equal((await enqueueAliceAutonomousTurn(input,adapter,sat)).turnId,resumed.turnId);
     await assert.rejects(insertTurn(pg,{id:"wrong",unit:"Osasco",instanceId:sbc,sourceMessageId:"wrong"}),/check constraint/i);
     const clock = (sql, now) => sql.replaceAll("now()", "TIMESTAMPTZ '" + now.toISOString() + "'");
     const predicate = aliceAutonomyDispatchCommand("synthetic").split("  WHERE EXISTS")[1];
