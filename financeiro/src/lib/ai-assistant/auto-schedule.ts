@@ -322,7 +322,7 @@ export async function tryAliceAutoSchedule(params: {
   }
   const confirmation = await sendEvaluationScheduleConfirmation({
     request: params.req, unit: "SBC", instanceId: params.instanceId, conversationId: params.conversationId,
-    clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: true,
+    appointmentId: booked.appointment.id, clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: true,
     requireProviderMessageId: true,
     autonomyClaim: autonomy,
     evaluationCostQuestion: exchange.asksEvaluationCost,

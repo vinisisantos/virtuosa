@@ -112,6 +112,18 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         }
       }
     }
+    // O pedido novo inicia o atendimento da confirmação. Uma intervenção posterior tem precedência.
+    if (conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "human-takeover" && conversation.aiModeUpdatedAt && params.origin === "inbound") {
+      const lastTeam = await tx.whatsAppMessage.findFirst({ where: { conversationId: params.conversationId, fromMe: true,
+        timestamp: { gt: conversation.aiModeUpdatedAt, lte: source.timestamp }, status: { notIn: ["deleted","failed","error"] } },
+        orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { messageId: true, respondedBy: true } });
+      if (lastTeam && !lastTeam.respondedBy) {
+        const request = await tx.automationLog.findFirst({ where: { result: "success", automation: { unit: "SBC", triggerType: "evaluation_confirmation_request" },
+          AND: [{ triggerData: { path: ["confirmationMessageId"], equals: lastTeam.messageId } },
+            { triggerData: { path: ["conversationId"], equals: params.conversationId } }, { triggerData: { path: ["instanceId"], equals: params.instanceId } }] }, select: { id: true } });
+        if (request) canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
+      }
+    }
     const canEnroll = conversation.aiMode === "manual"
       && (conversation.aiModeUpdatedBy === "alice-global-pause" || (!conversation.aiModeUpdatedAt && !conversation.aiModeUpdatedBy)
         || canResumeConversation);

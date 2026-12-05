@@ -859,6 +859,7 @@ export async function POST(req: NextRequest) {
             conversationId: whatsappConversationId,
             clientName: updated.saved.clientName,
             clientPhone: contactPhone,
+            appointmentId: updated.appointment.id,
             startTime: updated.appointment.startTime,
           })
         : { status: 'not_applicable' as const };
@@ -986,6 +987,7 @@ export async function POST(req: NextRequest) {
           conversationId: whatsappConversationId,
           clientName: entry.saved.clientName,
           clientPhone: contactPhone,
+          appointmentId: entry.appointment.id,
           startTime: entry.appointment.startTime,
         })
       : { status: 'not_applicable' as const };
@@ -1335,6 +1337,7 @@ export async function PUT(req: NextRequest) {
           conversationId: whatsappConversationId,
           clientName: updated.saved.clientName,
           clientPhone: existingClient?.phone || contactPhone,
+          appointmentId: updated.appointment.id,
           startTime: updated.appointment.startTime,
         })
       : { status: 'not_applicable' as const };

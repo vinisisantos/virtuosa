@@ -1,0 +1,138 @@
+import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
+import { after } from "next/server";
+import { prisma } from "@/lib/db";
+import { withSerializableRetry } from "@/lib/agenda/finalization";
+import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
+import { attendanceIntent, rescheduleOptions } from "@/lib/ai-assistant/sbc-attendance-reply";
+import { ALICE_AUTONOMY_INSTANCE_ID, aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
+import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
+import { enqueueEvaluationGroupStatusNotice, dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
+import { EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER as action, EVALUATION_SCHEDULED_AUTOMATION_TRIGGER as scheduled, getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { phoneLookupKey } from "@/lib/phone";
+import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
+
+const instanceId = ALICE_AUTONOMY_INSTANCE_ID;
+const active = ["pendente", "nao_confirmou", "confirmado"];
+const object = (value: Prisma.JsonValue | undefined): Prisma.JsonObject =>
+  value && typeof value === "object" && !Array.isArray(value) ? value : {};
+type Params = { turn: AliceAutonomousTurn; token: string; context: AliceAutonomousContext; now: Date };
+export type AttendanceReply = { body: string; appointmentId: string; status: string; startTime: string; questions: string[] };
+const display = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo",
+  weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
+
+export async function prepareSbcAttendanceReply({ turn, token, context, now }: Params): Promise<AttendanceReply | null> {
+  if (turn.instanceId !== instanceId || turn.origin !== "inbound" || (context.handoffReason && !(context.handoffReason === "model_requested" && context.source.type === "text")) || context.memoryRuntime?.guard.fear?.requiresHuman
+    || context.conversation.instance.unit !== "SBC" || turn.messagesJson !== null || turn.firstSentAt) return null;
+  const lastTeamIndex = context.messages.findLastIndex(message => message.fromMe);
+  const lastTeam = context.messages[lastTeamIndex];
+  const pending = context.messages.slice(lastTeamIndex + 1);
+  if (!lastTeam || !pending.length || pending.at(-1)?.id !== turn.sourceMessageId) return null;
+  const quote = pending.findLast(message => message.quotedMessageId)?.quotedMessageId;
+  const bodies = pending.map(message => message.body.trim());
+  const combined = bodies.join(" ").trim();
+  const asksBookedTime = /^(?:oi[,! ]+)?(?:qual (?:é |e )?(?:mesmo )?(?:o |a )?(?:dia|data|hor[aá]rio)|que (?:dia|horas?))(?: (?:ficou|é|e|da|do|a|o|minha|meu|mesmo|avaliação|consulta|agendamento|marcad[oa]))*[?!. ]*$/iu.test(combined);
+  const agenda = context.messages.filter(message => message.fromMe && message.timestamp <= context.source.timestamp);
+  const preliminary = attendanceIntent(combined, true, false);
+  const hasReminder = agenda.some(message => message.respondedByName === "Automação de agenda");
+  const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar");
+  if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","cancel"].includes(preliminary)
+    && !(context.memoryRuntime?.guard.appointment && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
+  const logs = await prisma.automationLog.findMany({ where: { automation: { unit: "SBC", triggerType: { in: [action, scheduled] } }, result: "success",
+    AND: [{ triggerData: { path: ["conversationId"], equals: turn.conversationId } }, { triggerData: { path: ["instanceId"], equals: instanceId } }] },
+    select: { id: true, triggerData: true }, orderBy: { executedAt: "desc" }, take: 10 });
+  const evidence = logs.flatMap(log => {
+    const data = object(log.triggerData);
+    const providerId = data.confirmationMessageId || data.bookingMessageId;
+    if (typeof providerId !== "string" || typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return [];
+    const previousPrompt = lastTeam.respondedByName === "Alice" && !lastTeam.respondedBy && object(data.attendance).prompt === lastTeam.body;
+    const targeted = providerId === (quote || lastTeam.messageId) || previousPrompt && (!quote || quote === lastTeam.messageId);
+    if (!targeted && (quote || !agenda.some(message => message.messageId === providerId))) return [];
+    return [{ log, targeted, occurrence: data.appointmentId + ":" + data.startTime }];
+  });
+  const targeted = evidence.filter(item => item.targeted);
+  const matches = targeted.length ? targeted : evidence;
+  if (new Set(matches.map(item => item.occurrence)).size !== 1) return null;
+  const request = matches[0]?.log;
+  if (!request) return null;
+  const data = object(request.triggerData);
+  if (typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return null;
+  const appointmentId = data.appointmentId;
+  const prior = object(data.attendance);
+  const continued = !lastTeam.respondedBy && lastTeam.respondedByName === "Alice" && prior.prompt === lastTeam.body;
+  const direct = typeof data.confirmationMessageId === "string" && (quote === data.confirmationMessageId || lastTeam.messageId === data.confirmationMessageId)
+    || continued && prior.expectsReply === true;
+  const awaiting = continued && prior.awaitingSlot === true;
+  let intent = attendanceIntent(combined, direct, awaiting);
+  let questions: string[] = [];
+  // Uma confirmação clara pode vir seguida de uma dúvida na mesma rajada.
+  const parts = combined.split(/(?:[!.;,]\s*|\s+(?:e\s+)?)(?=(?:qual|onde|quanto|como|voces|vocês|preciso levar)\b)/iu);
+  if (parts.length > 1 && !/\b(se |mas |por[eé]m|talvez|cancel|remarc|reagend|não |nao )/iu.test(parts.slice(1).join(" "))) {
+    const first = attendanceIntent(parts[0], direct, awaiting);
+    if (first === "confirm" || first === "cancel") { intent = first; questions = parts.slice(1); }
+  }
+  if (intent === "question" && !asksBookedTime) return null;
+  if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
+  const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
+  const result = await withSerializableRetry(async tx => {
+    const conversation = await tx.whatsAppConversation.findUnique({ where: { id: turn.conversationId }, select: {
+      aiMode: true, status: true, instanceId: true, blockedAt: true, archivedAt: true, commercialPaused: true, commercialHolds: { take: 1, select: { dealId: true } } } });
+    const latest = await tx.whatsAppMessage.findFirst({ where: { conversationId: turn.conversationId, status: { not: "deleted" }, NOT: { type: "secretEncryptedMessage", body: "" } },
+      orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { id: true } });
+    if (!conversation || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
+    const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit: "SBC", procedimento: { contains: "avalia", mode: "insensitive" },
+      startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string), status: { in: active } } });
+    if (!reservation || reservation.startTime <= now || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
+    let appointment = reservation;
+    let body = asksBookedTime ? "Sua avaliação está marcada para " + display(reservation.startTime) + "." : "";
+    let slots: string[] = [];
+    let noticeId: string | null = null;
+    let nextTime: Date | undefined;
+    if (intent === "reschedule") {
+      const options = rescheduleOptions(combined, previousSlots, now);
+      const wanted = options.slots.map(slot => new Date(slot + ":00-03:00")).filter(date => date > now && +date !== +reservation.startTime);
+      const busy = wanted.length ? await tx.agendamento.findMany({ where: { unit: "SBC", id: { not: appointmentId },
+        status: { in: active }, startTime: { in: wanted }, procedimento: { contains: "avalia", mode: "insensitive" } }, select: { startTime: true } }) : [];
+      const occupied = new Set(busy.map(row => +row.startTime));
+      slots = options.slots.filter(slot => {
+        const date = new Date(slot + ":00-03:00");
+        return date > now && +date !== +reservation.startTime && !occupied.has(+date);
+      }).slice(0,3);
+      if (options.chosen && slots.length > 0) nextTime = new Date(slots[0] + ":00-03:00");
+      else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
+        : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
+    }
+    const status = nextTime ? scheduledEvaluationStatus("SBC", reservation.procedimento, nextTime, "pendente", now)
+      : intent === "confirm" ? "confirmado" : intent === "cancel" ? "desmarcou" : reservation.status;
+    if (status !== reservation.status || nextTime) {
+      appointment = await tx.agendamento.update({ where: { id: appointmentId }, data: { status, ...(nextTime && {
+        startTime: nextTime, endTime: new Date(+nextTime + (+reservation.endTime - +reservation.startTime)) }) } });
+      const notice = await enqueueEvaluationGroupStatusNotice(tx, { appointment, previousStartTime: reservation.startTime, previousStatus: reservation.status }, now);
+      if (notice.status === "skipped" && notice.reason === "missing_procedure") throw new Error("Procedimento da avaliação ausente.");
+      noticeId = notice.status === "queued" ? notice.noticeId || null : null;
+      await tx.auditLog.create({ data: { action: "update", entity: "evaluation", entityId: appointmentId, userName: "Alice", unit: "SBC",
+        details: JSON.stringify({ eventType: nextTime ? "rescheduled" : intent === "cancel" ? "cancelled" : "status_changed", from: reservation.status, to: status,
+          startTimeFrom: reservation.startTime, startTimeTo: appointment.startTime, sourceMessageId: turn.sourceMessageId }) } });
+    }
+    if (nextTime) body = "Sua avaliação foi remarcada para " + display(nextTime) + ". Até lá!";
+    if (intent === "confirm") body = "Sua presença está confirmada para " + display(appointment.startTime) + ". Até lá!";
+    if (intent === "cancel") body = "Sua avaliação de " + display(appointment.startTime) + " foi desmarcada. Se quiser escolher outra data, estou por aqui.";
+    if (intent === "clarify") body = "Você prefere desmarcar a avaliação ou escolher um novo horário?";
+    if (questions.length && questions.every(q => /endere[cç]o|onde fica|localiza[cç][ãa]o/iu.test(q))) {
+      body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit("SBC")!.address + ".";
+      questions = [];
+    }
+    const reply = { body, appointmentId, status: appointment.status, startTime: appointment.startTime.toISOString(), questions };
+    const saved = await tx.aliceAutonomousTurn.updateMany({ where: { id: turn.id, conversationId: turn.conversationId, instanceId,
+      claimToken: token, status: "processing", sourceMessageId: turn.sourceMessageId }, data: { status: "sending", appointmentId } });
+    if (!saved.count) throw new AliceAutonomyStopped();
+    await tx.automationLog.update({ where: { id: request.id }, data: { triggerData: { ...data, attendance: {
+      sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(), expectsReply: intent === "clarify" || intent === "reschedule" && !nextTime, awaitingSlot: intent === "reschedule" && !nextTime, slots } } as Prisma.InputJsonObject } });
+    return { reply, noticeId };
+  });
+  if (result?.noticeId) {
+    const id = result.noticeId;
+    try { after(() => dispatchEvaluationGroupNotice(id).then(() => {})); }
+    catch { console.error("[SBC] Aviso da avaliação preservado na fila de grupos."); }
+  }
+  return result?.reply || null;
+}

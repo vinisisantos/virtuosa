@@ -1,3 +1,4 @@
+import { prepareSbcAttendanceReply } from "@/lib/ai-assistant/autonomy/attendance-reply";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
@@ -167,6 +168,32 @@ export async function processAliceAutonomousTurn(
     const responseIndex = bookingFollowup ? turn.nextMessageIndex - 1 : turn.nextMessageIndex;
     let context = bookingFollowup ? bookingFollowupContext(loadedContext, bookingFollowup) : loadedContext;
     memoryRuntime = context.memoryRuntime;
+    const attendance = await prepareSbcAttendanceReply({ turn, token, context, now: now() });
+    if (attendance) {
+      const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
+        contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid,
+        message: attendance.body, respondedByName: ALICE_ATTENDANT_NAME, aliceAutonomous: true,
+        requireProviderMessageId: true, providerTimeoutMs: 15_000,
+        beforeSend: async () => {
+          if (!await deps.validate(turn, token, "sending", database)) throw new AliceAutonomyStopped();
+          const current = await database.agendamento.findFirst({ where: { id: attendance.appointmentId, unit: "SBC",
+            status: attendance.status, startTime: new Date(attendance.startTime) }, select: { id: true } });
+          if (!current) throw new AliceAutonomyStopped();
+          externalSendStarted = true;
+        },
+      });
+      const followup = attendance.questions.length > 0;
+      const saved = await database.$transaction(async tx => {
+        const changed = await tx.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "sending" }, data: {
+          status: followup ? "queued" : "sent", firstSentAt: receipt.sentAt, providerMessageIds: [receipt.messageId], nextMessageIndex: 1,
+          claimToken: null, claimedAt: null, error: null, completedAt: followup ? null : now(), availableAt: new Date(+receipt.sentAt + ALICE_AUTONOMY_COMPLEMENT_MS),
+          messagesJson: followup ? { kind: "booking_followup", version: 1, startTime: attendance.startTime, questions: attendance.questions } : Prisma.JsonNull,
+        } });
+        if (changed.count && !followup) await markCompletedAliceRepliesRead(tx, [turn.id]);
+        return changed.count;
+      });
+      return !saved ? "skipped" : followup ? "queued" : "sent";
+    }
     const canClarifyAdImage = context.handoffReason === "model_requested"
       && context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
       && context.source.type === "image" && !context.source.body.trim();
@@ -218,7 +245,7 @@ export async function processAliceAutonomousTurn(
     if (!messages.length) {
       // Com avaliação já marcada, um novo dia e horário é remarcação e segue para a conversa normal.
       const allowDirectRequest = !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS;
-      if (!bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
+      if (allowDirectRequest && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
         && looksLikeSchedulingExchange(context.messages, { allowDirectRequest })) {
         if (!deps.schedule) return human("model_requested", "trusted_booking_unavailable");
         // O serviço de agenda pode enviar a confirmação antes de devolver seu resultado.

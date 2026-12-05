@@ -27,6 +27,7 @@ export async function sendEvaluationScheduleConfirmation(params: {
   startTime: Date;
   allowAuthorizedSbcInstance?: boolean;
   requireProviderMessageId?: boolean;
+  appointmentId?: string;
   autonomyClaim?: AliceBookingClaim;
   evaluationCostQuestion?: boolean;
 }): Promise<EvaluationScheduleConfirmationResult> {
@@ -155,6 +156,7 @@ export async function sendEvaluationScheduleConfirmation(params: {
               contactName: params.clientName,
               triggerData: {
                 topic: "AGENDA",
+                ...(params.unit === "SBC" && params.appointmentId && { appointmentId: params.appointmentId, bookingMessageId: sent.messageId }),
                 conversationId: conversation.id,
                 instanceId: instance.id,
                 unit: params.unit,
