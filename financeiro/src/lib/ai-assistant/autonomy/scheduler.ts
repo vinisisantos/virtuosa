@@ -20,8 +20,11 @@ export function aliceAutonomyDispatchCommand(secret: string) {
   WHERE EXISTS (SELECT 1 FROM public."AppSetting" WHERE key='ai_assistant_alice_v1' AND value::jsonb->>'enabled'='true')
   AND NOT EXISTS (SELECT 1 FROM public."AppSetting" WHERE key=${literal(ALICE_AUTONOMY_WORKER_STATE_KEY)}
     AND NULLIF(value::jsonb->>'blockedUntil','')::timestamptz>now())
-  AND EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" t
-      JOIN public."AppSetting" cfg ON cfg.key = CASE t."instanceId"
+  AND EXISTS (WITH settings AS MATERIALIZED (
+        SELECT key,value FROM public."AppSetting" WHERE key IN (${literal(ALICE_AUTONOMY_CONFIG_KEY)},${literal(OSASCO_WEEKEND_CONFIG_KEY)})
+      )
+      SELECT 1 FROM public."AliceAutonomousTurn" t
+      JOIN settings cfg ON cfg.key = CASE t."instanceId"
         WHEN ${literal(ALICE_AUTONOMY_INSTANCE_ID)} THEN ${literal(ALICE_AUTONOMY_CONFIG_KEY)} WHEN ${literal(LEADS_OSASCO_INSTANCE_ID)} THEN ${literal(OSASCO_WEEKEND_CONFIG_KEY)} END
       WHERE cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
         AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))

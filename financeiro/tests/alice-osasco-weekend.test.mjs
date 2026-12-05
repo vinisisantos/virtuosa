@@ -56,6 +56,7 @@ test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimen
     const migration = await readFile(new URL("../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql", import.meta.url),"utf8");
     await pg.exec(migration);
     await pg.exec(migration);
+    await pg.query('INSERT INTO "AppSetting"(id,key,value) VALUES ($1,$2,$3)',["text-setting","unrelated","plain text"]);
     await activateFixture(pg, osasco, sat);
     await pg.query('UPDATE "WhatsAppInstance" SET unit=\'Osasco\' WHERE id=$1',[osasco]);
     await pg.query('UPDATE "AppSetting" SET value=$1 WHERE key=$2',[JSON.stringify({enabled:true,instanceId:osasco,activatedAt:"2026-12-05T03:00:00Z"}),configKey]);
