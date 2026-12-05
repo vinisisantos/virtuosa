@@ -28,7 +28,7 @@ import { getInstancesForRequest } from "@/lib/whatsapp/instance-resolver";
 type AccessibleInstance = Awaited<ReturnType<typeof getInstancesForRequest>>["instances"][number];
 
 export type EvaluationConfirmationContext = {
-  instance: AccessibleInstance;
+  instance: Pick<AccessibleInstance, "id" | "name" | "status" | "provider">;
   unitConfig: EvaluationScheduleUnitConfig;
   conversation: {
     id: string;
@@ -41,6 +41,7 @@ export type EvaluationConfirmationContext = {
     clientName: string;
     startTime: Date;
   } | null;
+  beforeAutomaticSend?: () => Promise<void>;
   prepareConversation?: () => Promise<EvaluationConfirmationContext["conversation"]>;
 };
 
@@ -200,6 +201,7 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
   let automation: Awaited<ReturnType<typeof ensureEvaluationConfirmationRequestAutomation>> | null = null;
   let context: EvaluationConfirmationContext | null = null;
   let claimedLogId: string | null = null;
+  let automaticDispatchStarted = false;
 
   try {
     const resolved = await resolve();
@@ -222,7 +224,8 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
       startTime: context.appointment.startTime,
       windowHours,
     });
-    if (window.state !== "available") {
+    // O botão usa a janela configurável. O lote já selecionou o próximo dia civil de SBC.
+    if (window.state === "expired" || (window.state === "too_early" && !context.beforeAutomaticSend)) {
       return NextResponse.json({
         error: `A confirmação só pode ser enviada nas ${windowHours} hora${windowHours === 1 ? "" : "s"} anteriores à avaliação.`,
       }, { status: 409 });
@@ -263,7 +266,7 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
       instanceId: context.instance.id,
       unit: context.unitConfig.unit,
       startTime: context.appointment.startTime.toISOString(),
-      source: "manual",
+      source: context.beforeAutomaticSend ? "automatic" : "manual",
     };
     const claim = await claimEvaluationMessageExecution({
       automationId: automation.id,
@@ -289,6 +292,7 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
       triggerData.conversationId = context.conversation.id;
     }
 
+    const beforeAutomaticSend = context.beforeAutomaticSend;
     const sent = await sendAutomationText({
       dbInstance: context.instance,
       conversationId: context.conversation.id,
@@ -296,6 +300,11 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
       lastKnownJid: context.conversation.lastKnownJid,
       message,
       respondedByName: "Automação de agenda",
+      requireProviderMessageId: Boolean(beforeAutomaticSend),
+      beforeSend: beforeAutomaticSend ? async () => {
+        await beforeAutomaticSend();
+        automaticDispatchStarted = true;
+      } : undefined,
     });
 
     try {
@@ -329,7 +338,13 @@ export async function sendEvaluationConfirmation(req: Request, resolve: ContextR
     });
   } catch (error) {
     console.error("[Evaluation Confirmation Send API Error]:", error);
-    if (claimedLogId) {
+    if (claimedLogId && automaticDispatchStarted) {
+      // Uma falha após iniciar o HTTP pode ocorrer depois de o WhatsApp aceitar a mensagem.
+      // A reserva continua protegida para que nem o cron nem o botão repitam o disparo.
+      await prisma.automationLog.update({ where: { id: claimedLogId }, data: {
+        error: "Envio automático com resultado incerto. Conferir o WhatsApp antes de reenviar.",
+      } }).catch(() => {});
+    } else if (claimedLogId) {
       await markEvaluationMessageFailed(claimedLogId, error);
     } else if (automation) {
       await prisma.automationLog.create({

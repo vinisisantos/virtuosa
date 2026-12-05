@@ -58,7 +58,7 @@ test('editar ou reagendar avaliação antiga com gate desligado não exige campo
   existing = { id: 'old', createdAt: new Date(0), updatedAt: new Date(), unit:'SBC', evaluationProcedure: 'Tratamento anterior', startTime: new Date(0), status: 'confirmado' };
   const appointment = await upsertPipelineEvaluationAppointment(request({ evaluationProcedure: '' }), database());
   assert.equal(appointment.evaluationProcedure, 'Tratamento anterior');
-  assert.equal(appointment.status, 'pendente');
+  assert.equal(appointment.status, 'confirmado');
   assert.equal(appointment.evaluationGroupNoticeId, null);
   assert.equal(updated.length, 1);
   assert.equal(created.length, 0);

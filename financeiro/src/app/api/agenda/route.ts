@@ -1,3 +1,4 @@
+import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import { after, NextRequest, NextResponse } from 'next/server';
 import { AppointmentClientNameError, requireAppointmentClientName } from '@/lib/appointment-client-name';
 import { getPipelineDealIdFromEvaluationNotes } from '@/lib/evaluation-scheduling';
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest) {
           unit,
           startTime: new Date(body.startTime),
           endTime: new Date(body.endTime),
-          status: body.status || 'pendente',
+          status: scheduledEvaluationStatus(unit, body.procedimento || '', new Date(body.startTime), body.status || 'pendente'),
           sala: body.sala || null,
           sessionNumber: body.sessionNumber || null,
           totalSessions: body.totalSessions || null,
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest) {
         include: { profissional: true },
       });
       const noticeId = await enqueueEvaluationGroupNotice(tx, { appointment: agendamento, isNew: true });
+      if (noticeId && agendamento.status === "confirmado" && agendamento.unit === "SBC" && (!body.status || body.status === "pendente")) {
+        await enqueueEvaluationGroupStatusNotice(tx, { appointment: agendamento, previousStatus: "pendente" });
+      }
       return { agendamento, noticeId };
     });
     if (noticeId) after(async () => { await dispatchEvaluationGroupNotice(noticeId); });
@@ -169,9 +173,17 @@ export async function PUT(req: NextRequest) {
         data.clientName = requireAppointmentClientName(data.clientName ?? latest.clientName);
       }
 
+      const effectiveUnit = String(data.unit ?? latest.unit);
+      const procedure = String(data.procedimento ?? latest.procedimento);
+      const update = { ...data };
+      if (effectiveUnit === "SBC" && /avalia/i.test(procedure) && scheduleChanged && data.startTime instanceof Date
+        && (!body.status || body.status === latest.status || body.status === "pendente")) {
+        const status = body.status === "pendente" || latest.status === "confirmado" ? "pendente" : latest.status;
+        update.status = scheduledEvaluationStatus(effectiveUnit, procedure, data.startTime, status);
+      }
       const result = await tx.agendamento.update({
         where: { id: body.id },
-        data,
+        data: update,
         include: { profissional: true },
       });
 

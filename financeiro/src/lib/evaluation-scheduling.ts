@@ -1,3 +1,4 @@
+import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { evaluationScheduleMinuteRange } from "@/lib/evaluation-schedule-conflict";
@@ -265,8 +266,8 @@ export async function upsertPipelineEvaluationAppointment(params: {
       where: { id: existing.id },
       data: {
         ...data,
-        ...(scheduleChanged && isConfirmedEvaluationStatus(existing.status)
-          ? { status: "pendente" }
+        ...(scheduleChanged && (data.unit === "SBC" || isConfirmedEvaluationStatus(existing.status))
+          ? { status: scheduledEvaluationStatus(data.unit, data.procedimento, startTime, isConfirmedEvaluationStatus(existing.status) ? "pendente" : existing.status) }
           : {}),
       },
       include: { profissional: true },
@@ -280,7 +281,7 @@ export async function upsertPipelineEvaluationAppointment(params: {
   const appointment = await database.agendamento.create({
     data: {
       ...data,
-      status: "pendente",
+      status: scheduledEvaluationStatus(data.unit, data.procedimento, startTime),
     },
     include: { profissional: true },
   });
@@ -289,6 +290,9 @@ export async function upsertPipelineEvaluationAppointment(params: {
     isNew: true,
     sourceInstanceId: params.sourceInstanceId,
   });
+  if (evaluationGroupNoticeId && appointment.status === "confirmado") {
+    await enqueueEvaluationGroupStatusNotice(database, { appointment, previousStatus: "pendente" });
+  }
   return { ...appointment, evaluationGroupNoticeId };
 }
 

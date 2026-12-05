@@ -172,3 +172,11 @@ export async function createConversationForInstance(params: {
     },
   });
 }
+
+export function validEvaluationPhone(value: string | null | undefined) {
+  const raw = (value || "").trim();
+  const digits = raw.replace(/\D/g, "");
+  const national = digits.startsWith("55") && digits.length > 11 ? digits.slice(2) : digits;
+  return /^[+\d\s().-]+$/.test(raw) && /^[1-9]{2}[2-9]\d{7,8}$/.test(national)
+    ? normalizePhoneForWhatsApp(raw) : null;
+}

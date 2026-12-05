@@ -1,3 +1,4 @@
+import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import { after, NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 
@@ -581,6 +582,10 @@ export async function PATCH(req: NextRequest) {
         updateData.status = persistedStatus;
       } else if (shouldResetConfirmation) {
         updateData.status = "pendente";
+      }
+      if (scheduleChanged && requestedStartTime && latest.unit === "SBC") {
+        const nextStatus = typeof updateData.status === "string" ? updateData.status : latest.status;
+        updateData.status = scheduledEvaluationStatus(latest.unit, latest.procedimento, requestedStartTime, nextStatus);
       }
       if (hasEvaluationProcedure && evaluationProcedure) {
         updateData.evaluationProcedure = evaluationProcedure;

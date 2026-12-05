@@ -1,3 +1,5 @@
+import { saoPauloDayRange } from "#lib/date-filter";
+import { sbcEvaluationOnEve } from "#lib/sbc-evaluation-eve";
 import { renderTemplateVariables } from "#lib/whatsapp/message-template";
 
 export const LEADS_OSASCO_INSTANCE_ID = "d1385a2c-e4e9-4822-8125-c693edf9ef3d";
@@ -203,12 +205,23 @@ export function buildEvaluationScheduleConfirmationMessage(params: {
   const config = getEvaluationScheduleUnitConfigByUnit(params.unit);
   if (!config) throw new Error(`Unidade sem automação de agendamento: ${params.unit}`);
 
-  const message = buildEvaluationMessage({
+  let message = buildEvaluationMessage({
     unit: params.unit,
     clientName: params.clientName,
     startTime: params.startTime,
     template: params.template?.trim() || config.scheduledTemplate,
   });
+  if (params.unit === "SBC") {
+    const now = new Date();
+    const legacyNotice = "24h antes será enviado uma mensagem de confirmação do seu agendamento.";
+    if (params.startTime < saoPauloDayRange(now).end) {
+      message = message.split("\n").filter(line => line !== legacyNotice).join("\n");
+    } else {
+      const notice = sbcEvaluationOnEve("SBC", "Avaliação", params.startTime, now) ? "Sua presença já está confirmada."
+        : "Na véspera da avaliação, a partir das 14h, enviaremos a confirmação de presença.";
+      message = message.replace(legacyNotice, notice);
+    }
+  }
   return params.unit === "SBC" && params.evaluationCostQuestion
     ? `A avaliação é gratuita e sem compromisso.\n\n${message}` : message;
 }

@@ -1,10 +1,11 @@
+import { validEvaluationPhone } from "@/lib/whatsapp/conversation-starter";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, hasPermission } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canManageAllEvaluations, isOwnEvaluation } from "@/lib/evaluation-access";
 import { getPipelineDealIdFromEvaluationNotes } from "@/lib/evaluation-scheduling";
 import { requireUnitGuard, UnitAccessDeniedError, unitAccessDeniedResponse } from "@/lib/unit-guard";
-import { createConversationForInstance, findConversationByPhone, normalizePhoneForWhatsApp } from "@/lib/whatsapp/conversation-starter";
+import { createConversationForInstance, findConversationByPhone } from "@/lib/whatsapp/conversation-starter";
 import { getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { getInstancesForRequest } from "@/lib/whatsapp/instance-resolver";
 import { getEvaluationConfirmation, sendEvaluationConfirmation, type EvaluationConfirmationContext } from "@/lib/whatsapp/evaluation-confirmation-handler";
@@ -14,14 +15,6 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 function unavailable(reason: string, message: string) {
   return NextResponse.json({ visible: false, alreadySent: false, reason, error: message }, { status: 409 });
-}
-
-function validPhone(value: string | null | undefined) {
-  const raw = (value || "").trim();
-  const digits = raw.replace(/\D/g, "");
-  const national = digits.startsWith("55") && digits.length > 11 ? digits.slice(2) : digits;
-  return /^[+\d\s().-]+$/.test(raw) && /^[1-9]{2}[2-9]\d{7,8}$/.test(national)
-    ? normalizePhoneForWhatsApp(raw) : null;
 }
 
 async function resolveAppointment(req: NextRequest, id: string): Promise<EvaluationConfirmationContext | NextResponse> {
@@ -46,13 +39,13 @@ async function resolveAppointment(req: NextRequest, id: string): Promise<Evaluat
     return unavailable("not_scheduled", "É necessário ter uma avaliação futura pendente de confirmação.");
   }
   const dealId = getPipelineDealIdFromEvaluationNotes(appointment.notes);
-  let phone = validPhone(appointment.clientPhone);
+  let phone = validEvaluationPhone(appointment.clientPhone);
   if (dealId) {
     const deal = await prisma.salesPipeline.findFirst({ where: { id: dealId, unit: unitConfig.unit, stage: "agendado" }, select: { id: true, clientId: true } });
     if (!deal) return unavailable("not_scheduled", "O negócio precisa estar no estágio Agendado nesta unidade.");
     if (!phone) {
       const client = await prisma.client.findFirst({ where: { id: deal.clientId, unit: unitConfig.unit }, select: { phone: true } });
-      phone = validPhone(client?.phone);
+      phone = validEvaluationPhone(client?.phone);
     }
   }
   // Não transformar um @ do Instagram (mesmo contendo dígitos) em destinatário.

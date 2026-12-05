@@ -17,7 +17,7 @@ process.env.EVOLUTION_API_KEY = 'synthetic';
 let appointment, instance, deal, client, automation, conversations, contacts, logs, messages, writes, sends, providerFails;
 globalThis.prisma = {
   agendamento: { findUnique: async () => appointment },
-  client: { findFirst: async () => client },
+  client: { findFirst: async ({where}) => where.manualOnlyPhoneKey ? null : client },
   salesPipeline: { findFirst: async () => deal },
   whatsAppInstance: { findUnique: async () => instance },
   whatsAppConversation: {
@@ -161,4 +161,36 @@ test('desconectado e automação inativa não criam chat nem enviam',async()=>{
 test('conversa bloqueada nunca recebe mensagem',async()=>{
   conversations.push({id:'blocked',instanceId:instance.id,contact:{phone:client.phone,name:'Cliente'},lastKnownJid:null,blockedAt:new Date()});
   assert.equal((await request('POST')).status,500);assert.equal(sends.length,0);assert.equal(messages.length,0);
+});
+
+test('lote da véspera em SBC começa às 14h locais, disputa o mesmo envio do Inbox e exclui os criados hoje', async () => {
+  setup('SBC');
+  const { saoPauloDayRange } = await import('../src/lib/date-filter.ts');
+  const { sendSbcEveRequests } = await import('../src/lib/whatsapp/sbc-evaluation-eve-dispatch.ts');
+  const day = saoPauloDayRange();
+  const dispatchTime = new Date(+day.start + 14*3600000);
+  appointment.startTime = new Date(+day.end + 14*3600000);
+  const { agendamento, automationLog, whatsAppInstance } = globalThis.prisma;
+  let selections = 0;
+  agendamento.findMany = async ({where}) => {
+    selections++;
+    assert.equal(where.unit,'SBC');
+    assert.deepEqual(where.status.in,['pendente','nao_confirmou']);
+    assert.equal(+where.createdAt.lt,+day.start);
+    assert.equal(+where.startTime.gte,+day.end);
+    assert.equal(+where.startTime.lt,+day.end+86400000);
+    return [appointment];
+  };
+  agendamento.findFirst = async ({where}) => where.id===appointment.id && +where.startTime===+appointment.startTime ? appointment : null;
+  automationLog.findMany = async () => logs;
+  whatsAppInstance.findFirst = async ({where}) => where.unit==='SBC' && where.id===instance.id ? instance : null;
+  await sendSbcEveRequests(new Date(+dispatchTime-1));
+  assert.equal(selections,0);
+  assert.equal((await sendSbcEveRequests(dispatchTime)).sent,1);
+  assert.equal(logs[0].triggerData.source,'automatic');
+  assert.equal(logs[0].triggerData.confirmationMessageId,'provider-message');
+  assert.equal(appointment.status,'pendente');
+  assert.equal((await sendSbcEveRequests(dispatchTime)).sent,0);
+  assert.equal((await (await request('POST','SBC')).json()).status,'already_sent');
+  assert.equal(sends.length,1);
 });
