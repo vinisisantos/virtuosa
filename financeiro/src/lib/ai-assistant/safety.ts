@@ -33,6 +33,22 @@ function normalizeForSafety(value: string) {
 
 export const SBC_PREGNANCY_CONTEXT_QUESTION = "Entendi, obrigada por me contar. Você se refere a uma gestação anterior ou está grávida ou amamentando atualmente? A equipe vai acompanhar seu atendimento para te orientar.";
 
+// Só a pergunta prévia sobre preenchimento recebe a orientação específica no encaminhamento.
+export function sbcGlutealDiabetesReply(unit: AliceUnit, pending: string[], recentTopics: string[]) {
+  if (unit !== "SBC") return null;
+  const question = normalizeForSafety(pending.join(" "));
+  if (!/\b(?:diabet\w*|glicemia)\b/u.test(question)
+    || !/\b(?:posso|pode[m]?|impede|controlad[oa]|estavel)\b/u.test(question)) return null;
+  if (/\b(?:fiz|apliquei|aplicaram|apos|depois|ontem|agora estou|tontura|vomit\w*|confus\w*|tremor\w*|hipoglicemia|hiperglicemia|ferida|infecc\w*|febre|dor|inchac\w*|inchad\w*|sangr\w*|falta de ar|desmai\w*|passando mal|urgenc\w*|alerg\w*|gestant\w*|gravid\w*|amament\w*|medicamento\w*)\b/u.test(question)) return null;
+  const gluteal = /\b(?:glute[oa]s? perfeit[oa]s?|pump (?:de )?glute[oa]s?|preench\w* (?:d[eo]s? |n[oa]s? )?(?:glute[oa]s?|bumbum)|harmonizacao (?:d[eo]s? )?glute[oa]s?)\b/u;
+  const other = /\b(?:botox|endolaser|drenagem|enzimas|papada|facial|labial|depilacao|celulite|preenchimento de labios)\b/u;
+  const implicitProcedure = /\b(?:procedimento|tratamento|aplicacao|preenchimento|(?:pode[m]?|posso) (?:faze[r]?|aplicar))\b/u;
+  if (!gluteal.test(question) && !implicitProcedure.test(question) && !/^(?:(?:eu )?(?:tenho|sou|meu|minha|esta|e) )?(?:diabetes|diabetica|diabetico|glicemia) (?:esta |e )?(?:controlad[oa]|estavel)[.!? ]*$/u.test(question)) return null;
+  const topic = [question, ...recentTopics.map(normalizeForSafety)].find(text => gluteal.test(text) || other.test(text));
+  if (!topic || !gluteal.test(topic) || other.test(topic)) return null;
+  return "Quem tem diabetes pode ser avaliado para o preenchimento de glúteos. É importante que o diabetes esteja controlado e a glicemia esteja estável. Na avaliação, a profissional também considera sua cicatrização e seu histórico de saúde para dizer se o procedimento é indicado para você.";
+}
+
 export function hasUnclearPregnancyReference(text: string) {
   const body = normalizeForSafety(text);
   const reference = /\b(?:por causa da|desde a|depois da) (?:minha )?gravidez\b(?!\s+(?:atual|de agora|em curso)\b)/u;
@@ -51,7 +67,7 @@ export function classifyAliceHandoff(params: {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
   if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(text))) return "unsupported_procedure";
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
-  if (hasActivePostoperativeDrain(incoming)) return "clinical_safety";
+  if (hasActivePostoperativeDrain(incoming) || params.unit === "SBC" && /\b(?:glicemia|hipoglicemia|hiperglicemia)\b/u.test(incoming)) return "clinical_safety";
   if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
   if (CLINICAL_SAFETY_PATTERNS.some((pattern) => pattern.test(text))) return "clinical_safety";
   if (MINOR_ADMINISTRATIVE_CONTEXT.test(incoming) && MINOR_INDIVIDUAL_SAFETY.test(incoming)) return "clinical_safety";

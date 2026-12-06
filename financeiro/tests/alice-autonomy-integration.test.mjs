@@ -195,6 +195,34 @@ test("Endolaser responde duração e sessões da foto sem afirmar que existe age
   } finally { await f.pg.close(); }
 });
 
+test("pergunta sobre diabetes no anúncio de glúteos recebe a orientação e continua com a profissional", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    const source = { id: "source-a", body: "Esse procedimento pra quem tem diabetes pode faze", type: "text", fromMe: false };
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source, messages: [source],
+      prompt: { UNIDADE: "SBC", CAMPANHA: "GLÚTEOS PERFEITOS" }, handoffReason: "clinical_safety" });
+    f.deps.schedule = async () => assert.fail("orientação clínica não cria reserva");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /glicemia esteja estável/);
+    assert.match(f.state.sends[0], /profissional/);
+    assert.equal((await f.readChat()).aiMode, "manual");
+    assert.equal(f.state.handoffs.length, 1);
+  } finally { await f.pg.close(); }
+});
+
+test("orientação de glicemia respeita a unidade, o assunto atual e a triagem de sintomas", async () => {
+  const { sbcGlutealDiabetesReply } = await import("../src/lib/ai-assistant/safety.ts");
+  const ask = "Tenho diabetes, posso fazer esse procedimento?";
+  assert.equal(sbcGlutealDiabetesReply("SBC", [ask], ["Botox", "Glúteos Perfeitos"]), null);
+  assert.equal(sbcGlutealDiabetesReply("Osasco", [ask], ["Glúteos Perfeitos"]), null);
+  assert.equal(sbcGlutealDiabetesReply("SBC", [ask, "Estou com febre"], ["Glúteos Perfeitos"]), null);
+  assert.equal(sbcGlutealDiabetesReply("SBC", ["Tenho diabetes, posso dirigir?"], ["Glúteos Perfeitos"]), null);
+  assert.ok(sbcGlutealDiabetesReply("SBC", ["Quem tem diabetes pode fazer preenchimento de glúteos?"], []));
+  assert.equal(classifyAliceHandoff({unit:"SBC",incomingMessages:["Minha glicemia está alta"]}), "clinical_safety");
+});
+
 test("dreno ainda em uso recebe acolhimento e encaminhamento clínico", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {

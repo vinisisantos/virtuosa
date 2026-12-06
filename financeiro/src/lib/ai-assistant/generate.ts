@@ -6,7 +6,7 @@ import { loadAliceSuggestionContext } from "@/lib/ai-assistant/context";
 import { buildAliceKnowledgeContext } from "@/lib/ai-assistant/alice-knowledge";
 import { routeAliceHandoff } from "@/lib/ai-assistant/handoff";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
-import { aliceLocalHandoffReply, classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { aliceLocalHandoffReply, sbcGlutealDiabetesReply, classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { generateAiAssistantReply, normalizeAiAssistantMessageLayout } from "@/lib/ai-assistant/provider";
 import { generateClaudeReply } from "@/lib/ai-assistant/claude-provider";
 import { reserveClaudeMonthlyBudget } from "@/lib/ai-assistant/claude-budget";
@@ -102,10 +102,11 @@ export async function generateConversationSuggestion(params: {
   let booking: AliceAutoScheduleResult = { status: "not_applicable" };
   try {
     let comparison: Prisma.InputJsonObject | null = null;
-    const localResult = context.handoffReason
+    const handoffText = context.handoffReason ? context.clinicalReply || aliceLocalHandoffReply(context.handoffReason) : null;
+    const localResult = handoffText && context.handoffReason
       ? {
-        response: aliceLocalHandoffReply(context.handoffReason),
-        messages: [aliceLocalHandoffReply(context.handoffReason)],
+        response: handoffText,
+        messages: [handoffText],
         confidence: "high" as const,
         needsHuman: true,
         usedKnowledge: [`safety:${context.handoffReason}`],
@@ -296,7 +297,7 @@ export async function generateAiAssistantTest(params: { input: string; userId: s
   const config = await loadAiAssistantConfig();
   const safetyReason = classifyAliceHandoff({ unit: "SBC", incomingMessages: [params.input] });
   if (safetyReason) {
-    return { response: aliceLocalHandoffReply(safetyReason), confidence: "high", needsHuman: true, usedKnowledge: [`safety:${safetyReason}`] };
+    return { response: (safetyReason === "clinical_safety" && sbcGlutealDiabetesReply("SBC", [params.input], [])) || aliceLocalHandoffReply(safetyReason), confidence: "high", needsHuman: true, usedKnowledge: [`safety:${safetyReason}`] };
   }
 
   requireAliceLiveRuntime();

@@ -5,7 +5,7 @@ import { loadAiAssistantConfig } from "@/lib/ai-assistant/config";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
-import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { sbcGlutealDiabetesReply, classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { AiAssistantError, aiAssistantDigest } from "@/lib/ai-assistant/policy";
 import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -146,6 +146,8 @@ export async function loadAliceSuggestionContext(params: {
       ? [latestCustomerMessage.body] : []),
   ];
   const handoffReason = classifyAliceHandoff({ unit, campaignName, incomingMessages: safetyMessages });
+  const clinicalReply = handoffReason === "clinical_safety"
+    ? sbcGlutealDiabetesReply(unit, safetyMessages, [...messages.filter(m => !targetMessage || m.timestamp <= targetMessage.timestamp).map(m => m.body).reverse(), campaignName]) : null;
   const config = await loadAiAssistantConfig();
   if (!config.enabled) throw new AiAssistantError("Alice está pausada nas configurações", 503);
 
@@ -153,6 +155,7 @@ export async function loadAliceSuggestionContext(params: {
   const arrivedByAdToday = currentOffer ? saoPauloDateKey(currentOffer.timestamp) === saoPauloDateKey(now)
     : arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp, unit);
   const sourceFingerprint = aiAssistantDigest({
+    clinicalReply,
     promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-validade-promocional-v6",
     arrivedByAdToday,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
@@ -186,6 +189,7 @@ export async function loadAliceSuggestionContext(params: {
     sourceFingerprint,
     contactName,
     handoffReason,
+    clinicalReply,
     config,
     prompt: handoffReason ? null : {
       BASE_ALICE: aliceKnowledge,
