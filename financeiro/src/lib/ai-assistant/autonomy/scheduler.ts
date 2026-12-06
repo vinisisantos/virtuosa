@@ -1,4 +1,4 @@
-import { LEADS_OSASCO_INSTANCE_ID, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
+import { aliceWorkerCapacitySql, LEADS_OSASCO_INSTANCE_ID, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 
@@ -26,13 +26,12 @@ export function aliceAutonomyDispatchCommand(secret: string) {
       SELECT 1 FROM public."AliceAutonomousTurn" t
       JOIN settings cfg ON cfg.key = CASE t."instanceId"
         WHEN ${literal(ALICE_AUTONOMY_INSTANCE_ID)} THEN ${literal(ALICE_AUTONOMY_CONFIG_KEY)} WHEN ${literal(LEADS_OSASCO_INSTANCE_ID)} THEN ${literal(OSASCO_WEEKEND_CONFIG_KEY)} END
-      WHERE cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
+      WHERE ${aliceWorkerCapacitySql("t")}
+        AND cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
         AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
         AND ((t.status='queued' AND t."availableAt"<=now())
           OR (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} AND t.unit='SBC' AND t."replyDueAt"<=now() AND t.status IN ('skipped','needs_human','failed'))
-          OR (t.status IN ('processing','sending') AND t."claimedAt"<now()-interval '2 minutes')))
-  AND NOT EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId" IN (${literal(ALICE_AUTONOMY_INSTANCE_ID)},${literal(LEADS_OSASCO_INSTANCE_ID)})
-    AND status IN ('processing','sending') AND "claimedAt">=now()-interval '2 minutes');`;
+          OR (t.status IN ('processing','sending') AND t."claimedAt"<now()-interval '2 minutes')));`;
 }
 
 // pg_cron segue UTC. O corte de envio também é verificado no próprio worker.

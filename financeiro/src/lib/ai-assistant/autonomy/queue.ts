@@ -1,3 +1,6 @@
+import { sbcEvaluationTimeWindow } from "#lib/ai-assistant/sbc-evaluation-preferences";
+import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
+import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
 import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
 import { randomUUID } from "node:crypto";
@@ -130,6 +133,26 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         if (request) canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
       }
     }
+    if (unit === "Osasco" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff"
+      && source.type === "text" && params.origin === "inbound") {
+      const prior = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { sourceMessageId: true, error: true, status: true } });
+      if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human"
+        && ["osasco_team_review", "model_requested"].includes(prior.error || "")) {
+        const recent = await tx.whatsAppMessage.findMany({ where: { conversationId: params.conversationId, status: { not: "deleted" },
+          NOT: { type: "secretEncryptedMessage", body: "" } }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 12,
+          select: { id: true, fromMe: true, body: true, status: true, type: true, timestamp: true, respondedBy: true,
+            respondedByName: true, quotedMessageId: true, messageId: true } });
+        const history = recent.reverse();
+        const pending = history.slice(history.findLastIndex(message => message.fromMe) + 1);
+        const knownRequest = pending.every(message => message.type === "text") && (osascoEvaluationInquiryReply(pending.map(message => message.body), [])
+          || sbcEvaluationTimeWindow(history, now, []));
+        if (history.at(-1)?.id === source.id && knownRequest) {
+          canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "Osasco",
+            escalarHumano: true }, select: { id: true } });
+        }
+      }
+    }
     if (unit === "Osasco" && conversation.aiModeUpdatedBy === "human-takeover" && conversation.aiModeUpdatedAt) {
       const start = weekendStart(now);
       canResumeConversation = !!start && conversation.aiModeUpdatedAt < start;
@@ -175,6 +198,21 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
             AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")
             AND NOT EXISTS (SELECT 1 FROM "LeadMemory" m WHERE m."conversationId"=t."conversationId" AND m.unidade='Osasco' AND m."escalarHumano")`;
         if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
+      }
+      if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
+        && source.type === "text" && turn.origin === "inbound" && ["needs_human","failed"].includes(turn.status)
+        && ["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")) {
+        const resumed = await tx.$executeRaw`
+          UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
+            "messagesJson"=NULL,"availableAt"=${now},"updatedAt"=${now}
+          WHERE t.id=${turn.id} AND t.status=${turn.status} AND t.error=${turn.error} AND t."instanceId"=${params.instanceId}
+            AND t."claimToken" IS NULL AND t."firstSentAt" IS NULL AND t."nextMessageIndex"=0
+            AND t."providerMessageIds"='[]'::jsonb AND t."appointmentId" IS NULL
+            AND t."sourceMessageId"=(SELECT id FROM "WhatsAppMessage" WHERE "conversationId"=t."conversationId"
+              AND status<>'deleted' AND NOT (type='secretEncryptedMessage' AND btrim(body)='') ORDER BY timestamp DESC,id DESC LIMIT 1)
+            AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")
+            AND NOT EXISTS (SELECT 1 FROM "LeadMemory" m WHERE m."conversationId"=t."conversationId" AND m.unidade='Osasco' AND m."escalarHumano")`;
+        if (resumed === 1) return { queued:true, turnId:turn.id, reason:"queued" };
       }
       return { queued: turn.status === "queued", turnId: turn.id, reason: turn.status };
     }
@@ -386,7 +424,7 @@ export async function claimAliceAutonomousTurn(database = prisma, turnId?: strin
   return database.$transaction(async (tx) => {
     const gate = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "AppSetting" WHERE key = ${ALICE_AUTONOMY_CONFIG_KEY} FOR UPDATE SKIP LOCKED`);
     if (!gate.length) return null;
-    // Uma instrução nova após o lock renova o snapshot antes de conferir a lease global.
+    // Uma instrução nova após o lock renova o snapshot antes de conferir a ocupação por conversa e unidade.
     const rows = await tx.$queryRaw<import("@prisma/client").AliceAutonomousTurn[]>(Prisma.sql`
     WITH candidate AS (
       SELECT q.id FROM "AliceAutonomousTurn" q
@@ -394,8 +432,7 @@ export async function claimAliceAutonomousTurn(database = prisma, turnId?: strin
         (q."instanceId" = ${LEADS_OSASCO_INSTANCE_ID} AND q.unit='Osasco' AND q.origin='inbound'
          AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
         ${turnId ? Prisma.sql`AND q.id=${turnId} AND q."nextMessageIndex">0` : Prisma.empty}
-        AND NOT EXISTS (SELECT 1 FROM "AliceAutonomousTurn" busy WHERE busy."instanceId" IN (${ALICE_AUTONOMY_INSTANCE_ID},${LEADS_OSASCO_INSTANCE_ID})
-          AND busy.status IN ('processing','sending') AND busy."claimedAt">=NOW()-interval '2 minutes')
+        AND ${Prisma.raw(aliceWorkerCapacitySql("q"))}
       ORDER BY CASE WHEN q."nextMessageIndex">0 THEN 0 WHEN q.origin='inbound' THEN 1 ELSE 2 END,
         q."availableAt", q."createdAt", q.id FOR UPDATE SKIP LOCKED LIMIT 1
     ) UPDATE "AliceAutonomousTurn" q

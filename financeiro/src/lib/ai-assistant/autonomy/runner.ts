@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { sendAutomationText } from "@/lib/whatsapp/automation-sender";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import { routeAliceHandoff } from "@/lib/ai-assistant/handoff";
+import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
 import { looksLikeSchedulingExchange, type AliceAutoScheduleResult } from "@/lib/ai-assistant/auto-schedule";
 import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-assistant/autonomy/config";
@@ -247,15 +248,20 @@ export async function processAliceAutonomousTurn(
         clinicalReply = aliceLocalHandoffReply("clinical_safety");
       } else if (pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
     }
-    if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio) return human(context.handoffReason);
+    const grid = context.prompt.HORARIOS_OSASCO;
+    const availableSlots = context.prompt.UNIDADE === "Osasco" && Array.isArray(grid)
+      ? grid.filter((slot): slot is string => typeof slot === "string") : undefined;
+    const osascoInquiry = availableSlots && !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS
+      && (!context.handoffReason || context.handoffReason === "model_requested") && !staleScheduling
+      && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text")
+      ? osascoEvaluationInquiryReply(pending.map(message => message.body), availableSlots) : null;
+    if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio && !osascoInquiry) return human(context.handoffReason);
     let payload: AliceTurnPayload | null = bookingFollowup?.payload || readAliceTurnPayload(turn.messagesJson);
     let messages = payload?.proposal.resposta || bookingFollowup?.messages || (Array.isArray(turn.messagesJson) ? turn.messagesJson.filter((value): value is string => typeof value === "string") : []);
     if (turn.messagesJson !== null && !messages.length && !bookingFollowup) return human("model_requested", "invalid_persisted_sequence");
     // Turnos antigos passam pelas travas, mas não recebem resumo inventado nem nova geração.
     if (memoryRuntime && messages.length && !payload) payload = legacyAliceTurnPayload(messages);
     if (payload && !memoryRuntime) return human("model_requested", "memory_path_disabled");
-    const grid = context.prompt.HORARIOS_OSASCO;
-    const availableSlots = context.prompt.UNIDADE === "Osasco" ? (Array.isArray(grid) ? grid.filter((slot): slot is string => typeof slot === "string") : []) : undefined;
     const requestedOffer = !staleScheduling && !context.handoffReason && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
       && context.messages.at(-1)?.id === context.source.id ? sbcRequestedEvaluationOffer(context.messages, now(), availableSlots) : null;
@@ -282,7 +288,7 @@ export async function processAliceAutonomousTurn(
       } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";

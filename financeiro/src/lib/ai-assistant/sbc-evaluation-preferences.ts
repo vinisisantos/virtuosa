@@ -72,7 +72,11 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
       || (message.type && message.type !== 'text') || !message.body.trim()
       || (message.quotedMessageId && message.quotedMessageId !== prompt.messageId))) return null;
 
-  const original = normalize(pending.map(message => message.body).join(' '));
+  // Uma pergunta independente sobre o endereço não muda a janela escolhida para Osasco.
+  const addressQuestion = (message: T) => /^(?:(?:vcs|voces) (?:ficam|estao) (?:localizad[oa]s? )?em osasco(?: ne)?|qual (?:e )?o endereco(?: da unidade)?)[?!., ]*$/u.test(normalize(message.body));
+  const location = availableSlots ? pending.filter(addressQuestion) : [];
+  const preference = pending.filter(message => !location.includes(message));
+  const original = normalize(preference.map(message => message.body).join(' ')).replace(/\bde preferencia\b/gu,'prefiro').replace(/(\d:\d{2}) horas?\b/gu,'$1');
   const asks = original.includes('?') || inquiry.test(original);
   let text = original.replace(inquiry, ' ').replace(nextWeek, ' ');
   const context = [prompt];
@@ -129,7 +133,7 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
     const [h, m] = option.slice(11).split(':').map(Number);
     return h * 60 + m >= firstMinute;
   });
-  return { day: key, slot, asks, context, pending };
+  return { day: key, slot, asks, context, pending, location };
 }
 
 export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {

@@ -1,3 +1,4 @@
+import { OSASCO_SATURDAY_CLOSING } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
@@ -41,6 +42,7 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
   for (const message of messages) {
     if (aliceOfferClaimsUnsupportedScarcity(message)) return "unsupported_scarcity";
     let text = withoutSbcAttendanceDescriptions(normalize(message));
+    if (osasco) text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
     if (fields.UNIDADE === "SBC" && fields.RETOMADA_POR_ESPERA) {
       // A duração do acesso a uma foto não informa um horário de avaliação.
       text = text.replace(/\b(?:link|acesso)\s+(?:privado\s+)?(?:fica |ficara |estara |e )?(?:disponivel|valido)\s+por\s+\d+\s+horas?\b/gu, "link temporario");

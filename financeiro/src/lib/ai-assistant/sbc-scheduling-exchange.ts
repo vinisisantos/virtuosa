@@ -134,7 +134,7 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
   if (window) {
     if (!window.slot || window.asks) return null;
     return { offer: window.pending[0], reply: window.pending[window.pending.length - 1], replies: window.pending,
-      slot: window.slot, continuationMessages: window.context, pendingQuestions: [], asksEvaluationCost: false };
+      slot: window.slot, continuationMessages: window.context, pendingQuestions: window.location.map(message => message.body), asksEvaluationCost: false };
   }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;

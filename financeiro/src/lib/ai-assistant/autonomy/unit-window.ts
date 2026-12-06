@@ -22,3 +22,13 @@ export function aliceMayAttend(instanceId: string, now = new Date(), sourceTime 
   const start = weekendStart(now);
   return start !== null && +sourceTime >= +start && +sourceTime < +start + 2 * 86400000;
 }
+
+// Usado na seleção da fila e no pg_cron. O lock de AppSetting serializa a aquisição, não o atendimento.
+export function aliceWorkerCapacitySql(candidate: "q" | "t") {
+  const active = `busy.status IN ('processing','sending') AND busy."claimedAt">=now()-interval '2 minutes'`;
+  return `NOT EXISTS (SELECT 1 FROM "AliceAutonomousTurn" busy
+    WHERE busy."instanceId" IN ('${LEADS_SBC_INSTANCE_ID}','${LEADS_OSASCO_INSTANCE_ID}') AND ${active}
+      AND (${candidate}."instanceId"='${LEADS_SBC_INSTANCE_ID}' OR busy."instanceId"='${LEADS_SBC_INSTANCE_ID}'
+        OR busy."conversationId"=${candidate}."conversationId"))
+    AND (SELECT count(*) FROM "AliceAutonomousTurn" busy WHERE busy."instanceId"='${LEADS_OSASCO_INSTANCE_ID}' AND ${active}) < 5`;
+}

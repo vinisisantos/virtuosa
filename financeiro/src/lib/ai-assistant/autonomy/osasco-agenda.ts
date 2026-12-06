@@ -23,3 +23,49 @@ export async function osascoEvaluationSlots(db: Pick<Prisma.TransactionClient, "
       && !occupied.some(row => +row.startTime < end && +row.endTime > +begin);
   }).map(slot => slot.id);
 }
+
+export const OSASCO_SATURDAY_CLOSING = "Aos sábados, a unidade de Osasco fecha às 13h.";
+
+const normalizeInquiry = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "")
+  .toLowerCase().replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
+const brandQuestion = /^(?:e )?qual (?:e )?a marca (?:do botox|da toxina(?: botulinica)?)$/u;
+const applicationTiming = /^(?:e )?qual (?:e )?o prazo (?:para|pra) (?:agendar|marcar) (?:a )?(?:aplicacao (?:do|de) )?botox$/u;
+const generalAvailability = /^(?:qual|quais|que) (?:os? )?(?:dias?|horarios?)(?: (?:e )?horarios?)?(?: (?:voce[s]? )?(?:tem|teria[m]?|ha|estao))?(?: horarios?)?(?: disponiv(?:el|eis))?(?: (?:para|pra|de) (?:uma |a )?avaliacao)?$/u;
+const saturdayAfter = /^(?:no |aos? )?sabados? (?:depois das?|apos as?) (\d{1,2})(?::(\d{2})|h(\d{2})?)?$/u;
+const weekdayWork = /^(?:na semana|durante a semana|nos dias de semana) (?:eu )?trabalho ate as (\d{1,2})(?:h)?(?: ou (?:ate )?as (\d{1,2})h?)?$/u;
+
+export function osascoEvaluationInquiryReply(parts: readonly string[], slots: readonly string[]) {
+  const lines = parts.map(normalizeInquiry).filter(text => text && !/^(?:oi|ola|boa tarde|bom dia|boa noite)$/u.test(text));
+  if (!lines.length) return null;
+  const asksBrand = lines.some(text => brandQuestion.test(text));
+  const asksTiming = lines.some(text => applicationTiming.test(text));
+  const simple = lines.every(text => generalAvailability.test(text) || brandQuestion.test(text) || applicationTiming.test(text));
+  const saturday = lines.map(text => text.match(saturdayAfter)).find(Boolean);
+  const work = lines.map(text => text.match(weekdayWork)).find(Boolean);
+  const workHours = work ? work.slice(1).filter(Boolean).map(Number) : [];
+  const afterClosing = saturday && Number(saturday[1]) >= 13 && Number(saturday[1]) < 24
+    && workHours.length && workHours.every(hour => hour < 24)
+    && lines.every(text => saturdayAfter.test(text) || weekdayWork.test(text)
+      || /^(?:no sabado|sai[ou] do (?:servico|trabalho) (?:a|as) \d{1,2}h?)$/u.test(text));
+  if (!simple && !afterClosing) return null;
+  const lead = asksBrand ? "A marca da toxina que usamos é Dysport." : "";
+  const timing = asksTiming ? "Podemos marcar a avaliação mais próxima. A recepção e a especialista verificam a disponibilidade da doutora para a aplicação." : "";
+  if (asksBrand && !asksTiming && lines.every(text => brandQuestion.test(text))) return lead;
+  const candidates = slots.filter(slot => {
+    if (!afterClosing) return true;
+    const weekday = new Date(slot.slice(0,10) + "T12:00:00Z").getUTCDay();
+    return weekday >= 1 && weekday <= 5 && slot.slice(11) > String(Math.min(...workHours)).padStart(2, "0") + ":00";
+  }).slice().sort();
+  const first = candidates[0];
+  const next = candidates.find(slot => slot.slice(0,10) !== first?.slice(0,10));
+  const offered = [first, next].filter((slot): slot is string => Boolean(slot)).map(slot => {
+    const date = slot.slice(0,10).split("-").reverse().join("/");
+    const day = new Intl.DateTimeFormat("pt-BR", {weekday:"long",timeZone:"UTC"}).format(new Date(slot.slice(0,10)+"T12:00:00Z"));
+    return day + ", " + date + ", às " + slot.slice(11).replace(":","h").replace(/h00$/u,"h");
+  });
+  const opening = afterClosing ? OSASCO_SATURDAY_CLOSING : lead;
+  const proposal = offered.length ? "Para sua avaliação em Osasco, tenho " + offered.join(" ou ") + "."
+    : "Qual outro dia você conseguiria vir para a avaliação em Osasco?";
+  const question = !offered.length ? "" : afterClosing ? "Algum desses horários funciona num dia em que você sai mais cedo do trabalho?" : "Funciona para você?";
+  return [opening, timing, proposal, question].filter(Boolean).join(" ");
+}
