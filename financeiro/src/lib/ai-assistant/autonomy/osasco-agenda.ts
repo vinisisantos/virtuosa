@@ -11,7 +11,7 @@ export async function osascoEvaluationSlots(db: Pick<Prisma.TransactionClient, "
   const { start, endExclusive } = evaluationAvailabilityRange(startDate, endDate);
   const occupied = await db.agendamento.findMany({
     where: { unit: "Osasco", procedimento: { contains: "avalia", mode: "insensitive" },
-      status: { notIn: ["cancelado", "falta"] }, startTime: { lt: endExclusive }, endTime: { gt: start } },
+      status: { notIn: ["cancelado", "desmarcou", "falta"] }, startTime: { lt: endExclusive }, endTime: { gt: start } },
     select: { startTime: true, endTime: true },
   });
   return buildEvaluationAvailabilitySlots({ startDate, endDate, now }).filter(slot => {

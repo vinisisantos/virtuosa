@@ -11,7 +11,7 @@ import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-poli
 import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
-import { pinkFridaySbcOfferFromPrefilledMessage } from "../src/lib/pink-friday-sbc.ts";
+import { aliceCampaignOpening } from "../src/lib/pink-friday-sbc.ts";
 
 import * as nameReply from "#lib/ai-assistant/evaluation-name-reply";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
@@ -113,7 +113,7 @@ function fixture(options = {}) {
   const modules = {
     "#lib/ai-assistant/evaluation-name-reply": nameReply,
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
-    "@/lib/pink-friday-sbc": { pinkFridaySbcOfferFromPrefilledMessage },
+    "@/lib/pink-friday-sbc": { aliceCampaignOpening },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
     "@/lib/ai-assistant/autonomy/unit-window": weekend,
     "@/lib/ai-assistant/autonomy/osasco-agenda": localAgenda,

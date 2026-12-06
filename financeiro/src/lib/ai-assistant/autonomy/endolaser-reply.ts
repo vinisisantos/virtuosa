@@ -1,15 +1,15 @@
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
-import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
+import { aliceCampaignOpening, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 
 const sessionDuration = /^(?:quanto tempo (?:e|dura) (?:a|uma) sessao|qual (?:e )?a duracao d[ae] (?:uma )?sessao)$/u;
 const advertisedPhoto = /^(?:essa|esta|a) foto do anuncio (?:foram necessarias quantas sessoes|e de quantas sessoes)$/u;
 
 export function sbcEndolaserAdReply(context: AliceAutonomousContext, pending: AliceAutonomousContext["messages"]) {
-  if (context.handoffReason || context.prompt.ANEXOS_NAO_INTERPRETADOS || context.conversation.instance.unit !== "SBC"
+  if (context.handoffReason || context.prompt.ANEXOS_NAO_INTERPRETADOS
     || pinkFridaySbcPromptOffer(context.prompt)?.key !== "endolaser" || pending.at(-1)?.id !== context.source.id
     || pending.some((message) => message.type !== "text")) return null;
 
-  if (pending.length === 1 && pinkFridaySbcOfferFromPrefilledMessage(context.source.body, "SBC")?.key === "endolaser") {
+  if (pending.length === 1 && aliceCampaignOpening(context.source.body, String(context.prompt.UNIDADE))?.key === "endolaser") {
     return "Oi! 😊 O Endolaser é feito com uma fibra fina que aplica o laser sob a pele. A fibra é introduzida por uma microincisão com anestesia local, sem uso de placas. O calor do laser atua sobre a gordura localizada na região tratada. Qual região você gostaria de avaliar?";
   }
 

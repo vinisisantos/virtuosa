@@ -228,7 +228,7 @@ export async function generateConversationSuggestion(params: {
         : null,
       targetMessageId: context.targetMessageId,
       handoffReason,
-      schedulingValidUntil: context.unit === "SBC" ? schedulingSuggestionExpiry(suggestionTexts) : null,
+      schedulingValidUntil: schedulingSuggestionExpiry(suggestionTexts),
       ...(booking.status !== "not_applicable" ? { booking } : {}),
       sequenceAllowed: isSbcOpeningSequenceContext(context.unit, context.prompt),
       ...(comparison ? { comparison } : {}),

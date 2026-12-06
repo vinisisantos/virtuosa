@@ -124,7 +124,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   const last = answers.at(-1);
   if (!last) return { ...exchange, procedureAnswer, nameAnswer };
   if (!exchange.slot || offerExpired(exchange.offer, last, now) || offerExpired(exchange.reply, last, now)
-    || !sbcEvaluationOptionsOn(exchange.slot.slice(0, 10), now).includes(exchange.slot)) return null;
+    || !(options.availableSlots ?? sbcEvaluationOptionsOn(exchange.slot.slice(0, 10), now)).includes(exchange.slot)) return null;
   return { ...exchange, reply: last, replies: [...exchange.replies, ...answers],
     continuationMessages: [...exchange.continuationMessages, ...followups], procedureAnswer, nameAnswer };
 }
@@ -138,12 +138,12 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
   }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
-  return selectDirectRequestExchange(messages, now, offered) || offered;
+  return selectDirectRequestExchange(messages, now, offered, options.availableSlots) || offered;
 }
 
 /** A primeira mensagem do pedido ocupa o lugar da oferta na lease e no registro da reserva. */
 function selectDirectRequestExchange<T extends Message>(messages: readonly T[], now: Date,
-  offered: ReturnType<typeof selectOfferedExchange<T>>) {
+  offered: ReturnType<typeof selectOfferedExchange<T>>, availableSlots?: readonly string[]) {
   const recent = messages.slice(-30);
   const reply = recent.at(-1);
   if (!reply || reply.fromMe) return null;
@@ -156,7 +156,7 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
   if (!replies.length || parsed.blocked) return null;
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;
-  const permitted = [...new Set([...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
+  const permitted = availableSlots ?? [...new Set([...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
     ...slotsOnExplicitEvaluationDate(parsed.selections.join(' '), replies[0], now)])];
   const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId)) return null;
@@ -179,9 +179,9 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
     if (dateReply) {
       const chosenAt = dateReply.message.timestamp || now;
       const candidate = chooseRequestedEvaluationSlot([dateReply.date, ...parsed.selections],
-        [...buildSbcEvaluationOptions(chosenAt), ...slotsOnExplicitEvaluationDate(dateReply.date, dateReply.message, chosenAt)],
+        availableSlots ?? [...buildSbcEvaluationOptions(chosenAt), ...slotsOnExplicitEvaluationDate(dateReply.date, dateReply.message, chosenAt)],
         saoPauloDateKey(chosenAt));
-      if (candidate && sbcEvaluationOptionsOn(candidate.slice(0, 10), now).includes(candidate)) slot = candidate;
+      if (candidate && (availableSlots ?? sbcEvaluationOptionsOn(candidate.slice(0, 10), now)).includes(candidate)) slot = candidate;
       continuationMessages = [dateReply.message, lastTeam];
     }
   }
@@ -225,7 +225,8 @@ function selectOfferedExchange<T extends Message>(messages: readonly T[], now: D
     && message.quotedMessageId && message.quotedMessageId !== offer.messageId);
   const slot = hasUnsupportedContent || conflictingQuote || parsed.some(({ segments }) => segments.blocked) ? null
     : deriveSbcEvaluationChoice({ offer, reply: { ...reply, body: selectionBody }, now,
-      requestedDaySlots: options.allowDirectRequest ? slotsOnRequestedEvaluationDay(recent, offer, now) : undefined });
+      availableSlots: options.availableSlots,
+      requestedDaySlots: !options.availableSlots && options.allowDirectRequest ? slotsOnRequestedEvaluationDay(recent, offer, now) : undefined });
   // Escolher um dia ou recusar um período pede opções, não revisão de uma reserva.
   const currentText = recent.slice(lastTeamIndex + 1).map((message) => message.body).join(' ');
   if (!slot && !hasUnsupportedContent && (isFirstEvaluationHourInquiry(currentText) || evaluationRequestedPeriod(currentText)

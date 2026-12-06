@@ -6,6 +6,7 @@ import { ALICE_AUTONOMY_INSTANCE_ID as sbc } from "../src/lib/ai-assistant/auton
 import { aliceAutonomyDispatchCommand, osascoWeekendCloseCommand } from "../src/lib/ai-assistant/autonomy/scheduler.ts";
 import { enqueueAliceAutonomousTurn, pauseAliceForHuman } from "../src/lib/ai-assistant/autonomy/queue.ts";
 import { osascoEvaluationSlots } from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
+import { sbcRequestedEvaluationOffer } from "#lib/ai-assistant/sbc-requested-evaluation-offer";
 import { selectAliceKnowledgeDocuments } from "../src/lib/ai-assistant/alice-knowledge-selection.ts";
 import { database, activateFixture, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
 
@@ -40,12 +41,13 @@ test("conhecimento de Osasco inclui acolhimento e os preços de SBC e o endereç
   const documents = ["AGENTS.md","IDENTITY.md","RULES.md","SAFETY.md","SALES.md","MEMORY.md"].map(path => ({path,content:"regras comuns"}));
   documents.push({path:"knowledge/clinic.md",content:"## São Bernardo do Campo\nendereço SBC\n## Osasco\nendereço Osasco"},
     {path:"knowledge/prices.md",content:"valor geral\n## Exceções oficiais de SBC\nvalor exclusivo"},
-    {path:"knowledge/manual-atendimento-sbc.md",content:"## Voz e acolhimento\nboas-vindas\n## Informações comerciais\ncondição exclusiva"},
+    {path:"knowledge/manual-atendimento-sbc.md",content:"## Voz e acolhimento\nboas-vindas\n## Informações comerciais\ncondição exclusiva\n## Avaliação, agenda e retorno\nduração e agenda de SBC"},
     {path:"knowledge/gordura-localizada.md",content:"protocolo compartilhado"});
   const selected = selectAliceKnowledgeDocuments({documents,unit:"Osasco",campaignName:"gordura localizada",messageText:"qual o valor?"});
   const all = selected.map(d => d.content).join(" ");
   for (const term of ["boas-vindas","endereço Osasco","valor geral","valor exclusivo","protocolo compartilhado"]) assert.ok(all.includes(term));
-  assert.doesNotMatch(all,/condição exclusiva|endereço SBC/u);
+  assert.match(all,/condição exclusiva/u);
+  assert.doesNotMatch(all,/duração e agenda de SBC|endereço SBC/u);
 });
 
 test("banco aceita somente Leads Osasco, enfileira uma vez e devolve o atendimento na segunda", async () => {
@@ -98,4 +100,15 @@ test("preço avulso reconhece a pergunta e o serviço sem enviar alternativas in
   assert.deepEqual(osascoCatalogMatches(catalog, "qual o preço de massagem modeladora?", "Botox Axilas"), [catalog[1]]);
   assert.deepEqual(osascoCatalogMatches([...catalog, { name: "Massagem Modeladora", price: 95 }], "Massagem modeladora"), []);
   assert.deepEqual(osascoCatalogMatches(catalog, "massagens modeladoras para casa"), []);
+});
+
+test("um pedido de terça a quinta às 10h retorna apenas o dia livre na agenda de Osasco", () => {
+  const now = new Date("2026-12-06T14:00:00Z");
+  const messages = [
+    { id: "1", fromMe: true, respondedByName: "Alice", status: "sent", body: "Qual dia da semana que vem fica melhor para você? E tem preferência de horário, manhã, tarde ou noite?" },
+    { id: "2", fromMe: false, status: "read", body: "Pode ser umas 10? Terça a quinta" },
+  ].map(message => ({ ...message, type: "text", timestamp: now }));
+  const grid = ["2026-12-08T15:00", "2026-12-09T10:00", "2026-12-10T14:00"];
+  const offer = sbcRequestedEvaluationOffer(messages, now, grid);
+  assert.deepEqual(offer?.slots, ["2026-12-09T10:00"]);
 });

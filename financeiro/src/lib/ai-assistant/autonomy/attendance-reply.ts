@@ -4,14 +4,14 @@ import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/agenda/finalization";
 import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import { attendanceIntent, rescheduleOptions } from "@/lib/ai-assistant/sbc-attendance-reply";
-import { ALICE_AUTONOMY_INSTANCE_ID, aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { enqueueEvaluationGroupStatusNotice, dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER as action, EVALUATION_SCHEDULED_AUTOMATION_TRIGGER as scheduled, getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { phoneLookupKey } from "@/lib/phone";
 import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 
-const instanceId = ALICE_AUTONOMY_INSTANCE_ID;
 const active = ["pendente", "nao_confirmou", "confirmado"];
 const object = (value: Prisma.JsonValue | undefined): Prisma.JsonObject =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -21,8 +21,10 @@ const display = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "Am
   weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 
 export async function prepareSbcAttendanceReply({ turn, token, context, now }: Params): Promise<AttendanceReply | null> {
-  if (turn.instanceId !== instanceId || turn.origin !== "inbound" || (context.handoffReason && !(context.handoffReason === "model_requested" && context.source.type === "text")) || context.memoryRuntime?.guard.fear?.requiresHuman
-    || context.conversation.instance.unit !== "SBC" || turn.messagesJson !== null || turn.firstSentAt) return null;
+  const instanceId = turn.instanceId;
+  const unit = autonomousUnit(instanceId);
+  if (!unit || !aliceMayAttend(instanceId, now, context.source.timestamp) || turn.origin !== "inbound" || (context.handoffReason && !(context.handoffReason === "model_requested" && context.source.type === "text")) || context.memoryRuntime?.guard.fear?.requiresHuman
+    || context.conversation.instance.unit !== unit || turn.messagesJson !== null || turn.firstSentAt) return null;
   const lastTeamIndex = context.messages.findLastIndex(message => message.fromMe);
   const lastTeam = context.messages[lastTeamIndex];
   const pending = context.messages.slice(lastTeamIndex + 1);
@@ -36,8 +38,8 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   const hasReminder = agenda.some(message => message.respondedByName === "Automação de agenda");
   const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar");
   if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","cancel"].includes(preliminary)
-    && !(context.memoryRuntime?.guard.appointment && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
-  const logs = await prisma.automationLog.findMany({ where: { automation: { unit: "SBC", triggerType: { in: [action, scheduled] } }, result: "success",
+    && !((context.memoryRuntime?.guard.appointment || context.prompt?.DADOS_AGENDA_ATUAIS) && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
+  const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: [action, scheduled] } }, result: "success",
     AND: [{ triggerData: { path: ["conversationId"], equals: turn.conversationId } }, { triggerData: { path: ["instanceId"], equals: instanceId } }] },
     select: { id: true, triggerData: true }, orderBy: { executedAt: "desc" }, take: 10 });
   const evidence = logs.flatMap(log => {
@@ -78,8 +80,8 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       aiMode: true, status: true, instanceId: true, blockedAt: true, archivedAt: true, commercialPaused: true, commercialHolds: { take: 1, select: { dealId: true } } } });
     const latest = await tx.whatsAppMessage.findFirst({ where: { conversationId: turn.conversationId, status: { not: "deleted" }, NOT: { type: "secretEncryptedMessage", body: "" } },
       orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { id: true } });
-    if (!conversation || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
-    const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit: "SBC", procedimento: { contains: "avalia", mode: "insensitive" },
+    if (!conversation || conversation.instanceId !== instanceId || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
+    const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit, procedimento: { contains: "avalia", mode: "insensitive" },
       startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string), status: { in: active } } });
     if (!reservation || reservation.startTime <= now || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
     let appointment = reservation;
@@ -88,20 +90,31 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     let noticeId: string | null = null;
     let nextTime: Date | undefined;
     if (intent === "reschedule") {
-      const options = rescheduleOptions(combined, previousSlots, now);
-      const wanted = options.slots.map(slot => new Date(slot + ":00-03:00")).filter(date => date > now && +date !== +reservation.startTime);
-      const busy = wanted.length ? await tx.agendamento.findMany({ where: { unit: "SBC", id: { not: appointmentId },
-        status: { in: active }, startTime: { in: wanted }, procedimento: { contains: "avalia", mode: "insensitive" } }, select: { startTime: true } }) : [];
-      const occupied = new Set(busy.map(row => +row.startTime));
-      slots = options.slots.filter(slot => {
-        const date = new Date(slot + ":00-03:00");
-        return date > now && +date !== +reservation.startTime && !occupied.has(+date);
+      const grid = context.prompt?.HORARIOS_OSASCO;
+      const localGrid = unit === "Osasco" ? (Array.isArray(grid) ? grid.filter((slot): slot is string => typeof slot === "string") : []) : undefined;
+      const options = rescheduleOptions(combined, previousSlots, now, localGrid);
+      const candidates = options.slots.filter(slot => !localGrid || localGrid.includes(slot));
+      const duration = +reservation.endTime - +reservation.startTime;
+      const wanted = candidates.map(slot => new Date(slot + ":00-03:00")).filter(date => date > now && +date !== +reservation.startTime);
+      if (unit === "Osasco" && options.chosen && wanted.length) {
+        const day = candidates[0].slice(0, 10);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:Osasco:" + day}))`;
+      }
+      const busy = wanted.length ? await tx.agendamento.findMany({ where: { unit, id: { not: appointmentId },
+        status: { in: active }, procedimento: { contains: "avalia", mode: "insensitive" },
+        ...(unit === "Osasco" ? { startTime: { lt: new Date(Math.max(...wanted.map(date => +date)) + duration) },
+          endTime: { gt: new Date(Math.min(...wanted.map(date => +date))) } } : { startTime: { in: wanted } }) },
+        select: { startTime: true, endTime: true } }) : [];
+      slots = candidates.filter(slot => {
+        const start = +new Date(slot + ":00-03:00");
+        return start > +now && start !== +reservation.startTime && !busy.some(row => unit === "Osasco"
+          ? +row.startTime < start + duration && +row.endTime > start : +row.startTime === start);
       }).slice(0,3);
-      if (options.chosen && slots.length > 0) nextTime = new Date(slots[0] + ":00-03:00");
+      if (options.chosen && slots.length > 0 && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
     }
-    const status = nextTime ? scheduledEvaluationStatus("SBC", reservation.procedimento, nextTime, "pendente", now)
+    const status = nextTime ? scheduledEvaluationStatus(unit, reservation.procedimento, nextTime, "pendente", now)
       : intent === "confirm" ? "confirmado" : intent === "cancel" ? "desmarcou" : reservation.status;
     if (status !== reservation.status || nextTime) {
       appointment = await tx.agendamento.update({ where: { id: appointmentId }, data: { status, ...(nextTime && {
@@ -109,7 +122,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       const notice = await enqueueEvaluationGroupStatusNotice(tx, { appointment, previousStartTime: reservation.startTime, previousStatus: reservation.status }, now);
       if (notice.status === "skipped" && notice.reason === "missing_procedure") throw new Error("Procedimento da avaliação ausente.");
       noticeId = notice.status === "queued" ? notice.noticeId || null : null;
-      await tx.auditLog.create({ data: { action: "update", entity: "evaluation", entityId: appointmentId, userName: "Alice", unit: "SBC",
+      await tx.auditLog.create({ data: { action: "update", entity: "evaluation", entityId: appointmentId, userName: "Alice", unit,
         details: JSON.stringify({ eventType: nextTime ? "rescheduled" : intent === "cancel" ? "cancelled" : "status_changed", from: reservation.status, to: status,
           startTimeFrom: reservation.startTime, startTimeTo: appointment.startTime, sourceMessageId: turn.sourceMessageId }) } });
     }
@@ -118,7 +131,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     if (intent === "cancel") body = "Sua avaliação de " + display(appointment.startTime) + " foi desmarcada. Se quiser escolher outra data, estou por aqui.";
     if (intent === "clarify") body = "Você prefere desmarcar a avaliação ou escolher um novo horário?";
     if (questions.length && questions.every(q => /endere[cç]o|onde fica|localiza[cç][ãa]o/iu.test(q))) {
-      body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit("SBC")!.address + ".";
+      body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit(unit)!.address + ".";
       questions = [];
     }
     const reply = { body, appointmentId, status: appointment.status, startTime: appointment.startTime.toISOString(), questions };
@@ -132,7 +145,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   if (result?.noticeId) {
     const id = result.noticeId;
     try { after(() => dispatchEvaluationGroupNotice(id).then(() => {})); }
-    catch { console.error("[SBC] Aviso da avaliação preservado na fila de grupos."); }
+    catch { console.error("[Alice] Aviso da avaliação preservado na fila de grupos."); }
   }
   return result?.reply || null;
 }

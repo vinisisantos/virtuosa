@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 registerHooks({ resolve(specifier, context, next) {
   return next(specifier === "next/server" ? "next/server.js" : specifier, context);
 } });
+import { LEADS_OSASCO_INSTANCE_ID } from "../src/lib/ai-assistant/autonomy/unit-window.ts";
 import { scheduledEvaluationStatus } from "../src/lib/sbc-evaluation-eve.ts";
 import { attendanceIntent, rescheduleOptions } from "../src/lib/ai-assistant/sbc-attendance-reply.ts";
 
@@ -38,21 +39,22 @@ test("reserva a data específica e só vincula uma hora isolada às opções do 
 const instanceId = "a6871ee7-8352-4b66-bfb2-b8dba9e4f8e3";
 const requestId="sent-reminder";
 let state;
-function fixture() {
-  const appointment={id:"evaluation",unit:"SBC",procedimento:"Avaliação",status:"pendente",startTime:start,endTime:new Date(+start+1_800_000),
+function fixture(unit = "SBC") {
+  const box = unit === "Osasco" ? LEADS_OSASCO_INSTANCE_ID : instanceId;
+  const appointment={id:"evaluation",unit,procedimento:"Avaliação",status:"pendente",startTime:start,endTime:new Date(+start+1_800_000),
     createdAt:new Date(+now-2*86400000),updatedAt:now,clientPhone:"5511999990000",clientName:"Teste",evaluationProcedure:"Teste"};
-  const data={appointmentId:appointment.id,startTime:start.toISOString(),topic:"AGENDA",instanceId,conversationId:"chat",confirmationMessageId:requestId};
-  state={appointment, data, notices:[],audits:[],busy:[], source:"source",mode:"agent"};
+  const data={appointmentId:appointment.id,startTime:start.toISOString(),topic:"AGENDA",instanceId:box,conversationId:"chat",confirmationMessageId:requestId};
+  state={box,unit,appointment, data, notices:[],audits:[],busy:[], source:"source",mode:"agent"};
 }
 const db = {
   automationLog:{findMany:async()=>[{id:"log",triggerData:state.data}],update:async({data})=>{state.data=data.triggerData;}},
-  whatsAppConversation:{findUnique:async()=>({instanceId,aiMode:state.mode,status:"open",archivedAt:null,blockedAt:null,commercialPaused:false,commercialHolds:[]})},
+  whatsAppConversation:{findUnique:async()=>({instanceId:state.box,aiMode:state.mode,status:"open",archivedAt:null,blockedAt:null,commercialPaused:false,commercialHolds:[]})},
   whatsAppMessage:{findFirst:async()=>({id:state.source})},
   agendamento:{findFirst:async({where})=>state.appointment.unit===where.unit && +state.appointment.startTime===+where.startTime && where.status.in.includes(state.appointment.status)?state.appointment:null,
-    findMany:async()=>state.busy.map(startTime=>({startTime})),update:async({data})=>state.appointment={...state.appointment,...data,updatedAt:now}},
-  appSetting:{findUnique:async()=>({value:JSON.stringify({enabled:true,instanceId,approvedBy:"Teste",activatedAt:"2026-11-01T10:00:00Z",
-    confirmationsActivatedAt:"2026-11-01T10:00:00Z",cancellationsActivatedAt:"2026-11-01T10:00:00Z",reschedulesActivatedAt:"2026-11-01T10:00:00Z",groupJid:"120363000000000000@g.us",groupName:"AVALIAÇOES SBC"})})},
-  $queryRaw:async()=>[{eligible:true}],whatsAppEvaluationGroupNotice:{findUnique:async()=>null,
+    findMany:async()=>state.busy.map(startTime=>({startTime, endTime:new Date(+startTime+40*60000)})),update:async({data})=>state.appointment={...state.appointment,...data,updatedAt:now}},
+  appSetting:{findUnique:async()=>({value:JSON.stringify({enabled:true,instanceId:state.box,approvedBy:"Teste",activatedAt:"2026-11-01T10:00:00Z",
+    confirmationsActivatedAt:"2026-11-01T10:00:00Z",cancellationsActivatedAt:"2026-11-01T10:00:00Z",reschedulesActivatedAt:"2026-11-01T10:00:00Z",groupJid:"120363000000000000@g.us",groupName:state.unit==="Osasco"?"Lead Osasco":"AVALIAÇOES SBC"})})},
+  $executeRaw:async()=>1,$queryRaw:async()=>[{eligible:true}],whatsAppEvaluationGroupNotice:{findUnique:async()=>null,
     upsert:async({create})=>{state.notices.push(create);return create;},updateMany:async()=>({count:0})},
   auditLog:{create:async({data})=>state.audits.push(data)},aliceAutonomousTurn:{updateMany:async()=>({count:1})},
   $transaction:async fn=>fn(db),
@@ -60,10 +62,10 @@ const db = {
 globalThis.prisma=db;
 const {prepareSbcAttendanceReply}=await import("../src/lib/ai-assistant/autonomy/attendance-reply.ts");
 const outgoing={id:"request",fromMe:true,messageId:requestId,respondedByName:"Automação de agenda",body:"Confirma sua presença?",timestamp:new Date(+now-60_000)};
-async function reply(body, later=[]) {
-  const source={id:"source",fromMe:false,type:"text",body,timestamp:now};
-  return prepareSbcAttendanceReply({turn:{id:"turn",origin:"inbound",sourceMessageId:source.id,instanceId,conversationId:"chat",messagesJson:null},
-    token:"claim",now,context:{source,messages:[outgoing,...later,source],conversation:{instance:{unit:"SBC"},contact:{phone:"5511999990000"}}}});
+async function reply(body, later=[], at=now, grid=[]) {
+  const source={id:"source",fromMe:false,type:"text",body,timestamp:at};
+  return prepareSbcAttendanceReply({turn:{id:"turn",origin:"inbound",sourceMessageId:source.id,instanceId:state.box,unit:state.unit,conversationId:"chat",messagesJson:null},
+    token:"claim",now:at,context:{source,prompt:{HORARIOS_OSASCO:grid, DADOS_AGENDA_ATUAIS:{estado:"AGENDADO"}},messages:[{...outgoing,timestamp:new Date(+at-60_000)},...later,source],conversation:{instance:{unit:state.unit},contact:{phone:"5511999990000"}}}});
 }
 test("aceite, cancelamento e remarcação usam a mesma fila de grupo e gravam a decisão",async()=>{
   for(const [input,status,event] of [["sim","confirmado","confirmed"],["pode cancelar","desmarcou","cancelled"],["quero remarcar para quinta às 15h","pendente","rescheduled"]]){
@@ -99,4 +101,29 @@ test("escolhe a primeira vaga livre na faixa autorizada e mantém a hora se a pe
   const accepted=await reply("Pode remarcar para quinta depois das 18h");
   assert.match(accepted.body,/foi remarcada/);
   assert.equal(state.appointment.startTime.toISOString(),"2026-12-10T22:00:00.000Z");
+});
+
+test("Osasco acompanha uma reserva já feita no fim de semana e usa a caixa e a agenda locais", async () => {
+  const sunday = new Date("2026-12-06T15:00:00Z");
+  for (const [message, status, eventType] of [
+    ["Confirmo minha presença", "confirmado", "confirmed"],
+    ["Pode cancelar", "desmarcou", "cancelled"],
+    ["Pode remarcar para quinta às 15h", "pendente", "rescheduled"],
+  ]) {
+    fixture("Osasco");
+    state.data.bookingMessageId = state.data.confirmationMessageId;
+    delete state.data.confirmationMessageId;
+    const response = await reply(message, [], sunday, ["2026-12-10T15:00"]);
+    assert.equal(response.status, status);
+    assert.equal(state.notices[0].instanceId, LEADS_OSASCO_INSTANCE_ID);
+    assert.equal(state.notices[0].eventType, eventType);
+    assert.equal(state.audits[0].unit, "Osasco");
+  }
+  fixture("Osasco");
+  state.busy = [new Date("2026-12-10T17:45:00Z")];
+  const result = await reply("Pode remarcar para quinta às 15h", [], sunday, ["2026-12-10T15:00"]);
+  assert.match(result.body, /outro dia e horário/u);
+  assert.equal(+state.appointment.startTime, +start);
+  assert.equal(await reply("Pode cancelar", [], now), null);
+  assert.equal(state.notices.length, 0);
 });

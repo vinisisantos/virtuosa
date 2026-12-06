@@ -58,12 +58,12 @@ test("a formatação é repetível e nunca corta informação para caber no limi
   assert.deepEqual(words(formatted), words(text));
 });
 
-test("preserva duas mensagens separadas e não modifica sugestões de Osasco", () => {
+test("preserva duas mensagens e usa o mesmo formato em SBC e Osasco", () => {
   const value = parseGeneration({ response: "Olá!", messages: ["Olá!", longResponse], confidence: "high", needsHuman: false, usedKnowledge: ["fonte-aprovada"] });
   const formatted = normalizeAiAssistantMessageLayout(value, true, prompt);
   assert.equal(formatted.messages.length, 2);
   assert.equal(formatted.response, formatted.messages[0]);
   assert.match(formatted.messages[1], /\n\n/);
   assert.deepEqual(formatted.usedKnowledge, value.usedKnowledge);
-  assert.deepEqual(normalizeAiAssistantMessageLayout(value, true, { ...prompt, UNIDADE: "Osasco" }), value);
+  assert.deepEqual(normalizeAiAssistantMessageLayout(value, true, { ...prompt, UNIDADE: "Osasco" }), formatted);
 });

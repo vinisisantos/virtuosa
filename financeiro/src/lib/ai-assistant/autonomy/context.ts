@@ -2,6 +2,7 @@ import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { addDaysToDateKey } from "#lib/evaluation-availability";
 import { saoPauloDateKey } from "#lib/date-filter";
+import { currentAliceAppointment } from "@/lib/alice/current-appointment";
 import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -17,7 +18,7 @@ import { loadAliceMemoryContext, type AliceMemoryRuntime } from "@/lib/alice/run
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
-import { arrivedFromIdentifiedAdToday, latestPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
+import { arrivedFromIdentifiedAdToday, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
 async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = prisma, now = new Date()) {
   const unit = autonomousUnit(turn.instanceId);
@@ -59,11 +60,12 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const originCampaignName = matches.length === 1
     ? pinkFridaySbcOffer(unit, matches[0].campaignName, matches[0].campaignId)?.name || matches[0].campaignName || "Não identificada"
     : "Não identificada";
-  const currentOffer = unit === "SBC" ? latestPinkFridayOpeningToday(rows, now, source.timestamp) : null;
-  const campaignName = currentOffer?.name || originCampaignName;
-  const arrivedByAdToday = Boolean(currentOffer)
+  const opening = latestAliceCampaignOpening(rows, now, source.timestamp, unit);
+  const sameDayOpening = Boolean(opening && saoPauloDateKey(opening.timestamp) === saoPauloDateKey(now));
+  const campaignName = opening && (unit === "Osasco" || sameDayOpening) ? opening.name : originCampaignName;
+  const arrivedByAdToday = sameDayOpening
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
-  const crmName = unit === "SBC" && matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
+  const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
   const contactName = resolveAiAssistantContactName(crmName) || resolveAiAssistantContactName(conversation.contact.name);
   const names = [conversation.contact.name || "", crmName || "", ...messages.map((message) => message.respondedByName || "")];
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
@@ -76,6 +78,8 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const knowledge = handoffReason || continuation ? null : await buildAliceConversationKnowledge({
     unit, campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
   }, textMessages.map(message => message.body).join("\n"));
+  const appointment = unit === "Osasco" && !handoffReason && !continuation
+    ? await currentAliceAppointment({ conversationId: conversation.id, instanceId: turn.instanceId, unidade: unit }, conversation.contact.phone, database) : null;
   let localSlots: string[] = [];
   if (unit === "Osasco" && !handoffReason) {
     localSlots = await osascoEvaluationSlots(database, now);
@@ -91,6 +95,9 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),
+      ...(appointment ? { DADOS_AGENDA_ATUAIS: { estado: appointment.state, data: appointment.date.toISOString(),
+        dataLocal: new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(appointment.date),
+        futura: appointment.date > now } } : {}),
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },

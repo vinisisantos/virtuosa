@@ -132,7 +132,7 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
   return { day: key, slot, asks, context, pending };
 }
 
-export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: Date) {
+export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {
   const tail = messages.slice(-30);
   const latest = tail.at(-1);
   if (!latest || latest.fromMe) return null;
@@ -196,7 +196,8 @@ export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: 
   const chosen = [...new Set(dates.map(saoPauloDateKey))].sort();
   const slots: string[] = [];
   for (const key of chosen) {
-    const match = sbcEvaluationOptionsOn(key, now).find(slot => {
+    const match = (availableSlots ?? sbcEvaluationOptionsOn(key, now)).find(slot => {
+      if (!slot.startsWith(key + "T")) return false;
       const [hour, minute] = slot.slice(11).split(':').map(Number);
       const min = hour * 60 + minute;
       return min < upper && min >= lower && (exact === null || min === exact)

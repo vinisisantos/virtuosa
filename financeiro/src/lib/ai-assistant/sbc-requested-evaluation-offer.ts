@@ -50,8 +50,8 @@ function requestedDate(message: Message, now: Date) {
   return null;
 }
 
-export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date) {
-  const window = sbcEvaluationTimeWindow(messages, now);
+export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {
+  const window = sbcEvaluationTimeWindow(messages, now, availableSlots);
   if (window) {
     if (!window.slot) return { day: window.day, slots: [], body: SBC_NO_TIME_IN_WINDOW };
     if (!window.asks) return null;
@@ -59,7 +59,7 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
     const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(window.day + 'T12:00:00Z'));
     return { day: window.day, slots: [window.slot], body: `Para ${weekday}, ${window.day.split('-').reverse().join('/')}, posso agendar sua avaliação às ${time}. Pode ser?` };
   }
-  const preference = sbcEvaluationPreferenceOffer(messages, now);
+  const preference = sbcEvaluationPreferenceOffer(messages, now, availableSlots);
   if (preference) return { ...preference, day: null };
   const latest = messages.at(-1);
   if (!latest || latest.fromMe || latest.type && latest.type !== 'text' || !recent(latest, now)) return null;
@@ -80,8 +80,8 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
 
   const date = requestedDate(dateSource, now);
   if (!date || dateSource.quotedMessageId && dateSource.quotedMessageId !== (pending.includes(dateSource) ? team.messageId : messages[teamIndex - 2]?.messageId)) return null;
-  if (!first && buildSbcEvaluationOptions(now).some((slot) => slot.startsWith(date.key))) return null;
-  const slots = sbcEvaluationOptionsOn(date.key, now).filter((slot) => !date.period || evaluationSlotPeriod(slot.slice(11)) === date.period)
+  if (!first && !availableSlots && buildSbcEvaluationOptions(now).some((slot) => slot.startsWith(date.key))) return null;
+  const slots = (availableSlots?.filter(slot => slot.startsWith(date.key + 'T')) ?? sbcEvaluationOptionsOn(date.key, now)).filter((slot) => !date.period || evaluationSlotPeriod(slot.slice(11)) === date.period)
     .slice(0, first ? 1 : 2);
   if (!slots.length) return null;
   const day = new Date(`${date.key}T12:00:00-03:00`);

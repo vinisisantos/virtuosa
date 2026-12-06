@@ -1,3 +1,4 @@
+import { aliceCampaignOpening, aliceCampaignOffer } from "../src/lib/pink-friday-sbc.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pinkFridaySbcOffer, pinkFridaySbcActive } from "#lib/pink-friday-sbc";
@@ -63,8 +64,8 @@ test("aberturas aprovadas identificam a oferta sem inventar ID Meta ou aceitar m
 });
 
 test("cada oferta recebe somente seus preços e sua ficha, preservando voz e segurança", () => {
-  for (const [name,,key,price] of offers) {
-    const selected = selectAliceKnowledgeDocuments({ documents, unit: "SBC", campaignName: name,
+  for (const [name,,key,price] of offers) for (const unit of ["SBC","Osasco"]) {
+    const selected = selectAliceKnowledgeDocuments({ documents, unit, campaignName: name,
       messageText: "Botox, glúteos, Endolaser, qual o preço?" });
     assert.ok(selected);
     const text = selected.map((document) => document.content).join("\n");
@@ -93,11 +94,11 @@ test("campanhas antigas de SBC não recebem fichas nem preços Pink Friday", () 
 });
 
 test("Osasco consulta os valores de SBC mesmo com campanha local e preserva o atendimento da unidade", () => {
-  for (const campaignName of ["Não identificada", "Botox", "Combo Premium", "Indolaser", "Glúteo Perfeito"]) {
+  for (const campaignName of ["Não identificada", "Botox", "Indolaser", "Glúteo Perfeito"]) {
     const selected = selectAliceKnowledgeDocuments({ documents, unit: "Osasco", campaignName, messageText: "Qual o valor?" });
     const prices = selected.find(doc => doc.source === "knowledge/prices.md").content;
     for (const [name,,,price] of offers) assert.ok(prices.includes(name) && prices.includes(`R$ ${price}`));
-    assert.ok(!selected.some(doc => doc.source === "knowledge/manual-atendimento-sbc.md"));
+    assert.ok(selected.some(doc => doc.source === "knowledge/manual-atendimento-sbc.md"));
   }
 });
 
@@ -133,4 +134,19 @@ test("validade específica cobre o domingo inteiro em São Paulo e não altera r
   assert.match(applySbcPromotionValidity(draft, old).response, /marketing/);
   const clinical = { ...prompt, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Até quando? Estou grávida, posso fazer?" }] };
   assert.equal(applySbcPromotionValidity(draft, clinical), draft);
+});
+
+test("aberturas de Osasco selecionam a modalidade correta mesmo com a categoria genérica no CRM", () => {
+  for (const [message,key] of [
+    ["Quero saber mais sobre o Combo Premium da PINK FRIDAY!", "combo"],
+    ["Quero saber mais sobre o Endolaser da Pink Friday!", "endolaser"],
+  ]) {
+    const offer = aliceCampaignOpening(message, "Osasco");
+    assert.equal(offer.key, key);
+    assert.equal(aliceCampaignOpening(message, "SCS"), null);
+    assert.equal(aliceCampaignOpening("Uma amiga disse: " + message, "Osasco"), null);
+    const docs = selectAliceKnowledgeDocuments({ documents, campaignName: offer.name, unit: "Osasco", messageText: "O que inclui?" });
+    assert.ok(docs.some(doc => doc.source === offer.document));
+  }
+  assert.equal(aliceCampaignOffer("Osasco", "Combo Premium").key, "combo");
 });

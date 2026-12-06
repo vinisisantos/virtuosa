@@ -4,6 +4,8 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { AiAssistantError, aiAssistantDigest } from "#lib/ai-assistant/policy";
+import { saoPauloDateKey } from "#lib/date-filter";
+import * as promotionValidity from "#lib/ai-assistant/promotion-validity";
 import { classifyAliceHandoff } from "#lib/ai-assistant/safety";
 import { sbcConversationPresentation } from "#lib/ai-assistant/conversation-presentation";
 
@@ -13,13 +15,16 @@ function fixture(unit, messages, target = null) {
   const conversation = { id: "conversa-ficticia", instanceId: "i", aiMode: "suggestions", status: "open", contact: { name: null, unit }, instance: { id: "i", unit } };
   const prisma = { whatsAppConversation: { findFirst: async () => conversation }, whatsAppMessage: { findMany: async () => [...messages].reverse(), findFirst: async () => target } };
   const modules = {
+    "#lib/date-filter": { saoPauloDateKey },
     "@/lib/db": { prisma },
+    "@/lib/ai-assistant/promotion-validity": promotionValidity,
+    "@/lib/ai-assistant/autonomy/osasco-agenda": { osascoEvaluationSlots: async () => ["2026-11-09T14:00"] },
     "@/lib/whatsapp/instance-resolver": { getInstancesForRequest: async () => ({ instances: [{ id: "i", canReply: true }] }) },
     "@/lib/whatsapp/conversation-unit": { resolveInboxConversationUnit: () => unit },
     "@/lib/ai-assistant/scope": { isAliceUnit: () => true },
     "@/lib/ai-assistant/policy": { AiAssistantError, aiAssistantDigest },
     "@/lib/ai-assistant/config": { loadAiAssistantConfig: async () => ({ enabled: true }) },
-    "@/lib/ai-assistant/alice-knowledge": { buildAliceKnowledgeContext: (input) => { knowledgeRequests.push(input); return { documents: [] }; } },
+    "@/lib/ai-assistant/alice-knowledge": { buildAliceConversationKnowledge: (input) => { knowledgeRequests.push(input); return { documents: [] }; } },
     "@/lib/ai-assistant/runtime": { requireAliceLiveRuntime: () => {} },
     "@/lib/ai-assistant/safety": { classifyAliceHandoff },
     "@/lib/ai-assistant/privacy": { resolveAiAssistantContactName: () => null, sanitizeAiAssistantText: (value) => value },
@@ -82,9 +87,12 @@ test("SBC: preserva todas as perguntas recebidas após a equipe", async () => {
   assert.equal(context.prompt.MENSAGENS_RECENTES_SEM_RESPOSTA.length, 2);
 });
 
-test("Osasco mantém bloqueio anterior quando a última mensagem é da equipe", async () => {
+test("Osasco preserva a dúvida depois da saudação e usa a grade local", async () => {
   const f = fixture("Osasco", [message("client", "Quero saber mais", false), message("team", "Olá!", true)]);
-  await assert.rejects(f.load(), /última mensagem já é da equipe/i);
+  const { prompt } = await f.load();
+  assert.equal(prompt.ULTIMA_MENSAGEM_CLIENTE.text, "Quero saber mais");
+  assert.deepEqual([...prompt.HORARIOS_OSASCO], ["2026-11-09T14:00"]);
+  assert.equal(prompt.HORARIOS_SBC, undefined);
 });
 
 test("SBC não inventa contexto se nenhuma entrada da cliente foi encontrada", async () => {

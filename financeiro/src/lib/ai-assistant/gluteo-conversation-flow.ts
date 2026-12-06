@@ -1,3 +1,4 @@
+import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import { readAliceContextDialogue, readAliceContinuityControls } from "@/lib/alice/context-controls";
 
@@ -7,7 +8,7 @@ const volumeQuestion = "Me conta, você busca um ganho de volume médio ou grand
 export function sbcGluteoConversationFlow(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;
-  if (prompt.UNIDADE !== "SBC") return null;
+  if (!isAliceUnit(prompt.UNIDADE)) return null;
   const dialogue = readAliceContextDialogue(input);
   const campaign = typeof prompt.CAMPANHA === "string" ? prompt.CAMPANHA : "";
   const lastClient = dialogue.findLast((item) => item.role === "cliente");
@@ -44,7 +45,7 @@ export function sbcGluteoFlowInstructions(input: unknown) {
   const flow = sbcGluteoConversationFlow(input);
   if (!flow) return null;
   return [
-    "Fluxo específico de Glúteos em SBC, com prioridade sobre o convite genérico após a queixa.",
+    "Fluxo de Glúteos da campanha, com prioridade sobre o convite genérico após a queixa.",
     "Uma recepção institucional automática não é apresentação pessoal da Alice. Considere apenas mensagens realmente enviadas pela equipe, nunca rascunhos.",
     flow.introduced ? "A Alice já se apresentou no contexto. Não se apresente novamente." : "A Alice ainda não se apresentou. A primeira mensagem deve apenas apresentá-la como atendente da Virtuosa, que dará seguimento ao atendimento. Use [pessoa] como vocativo, sem inventar nome.",
     flow.volumeKnown

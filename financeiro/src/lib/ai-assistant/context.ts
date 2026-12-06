@@ -8,8 +8,10 @@ import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { AiAssistantError, aiAssistantDigest } from "@/lib/ai-assistant/policy";
 import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
+import { saoPauloDateKey } from "#lib/date-filter";
+import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
-import { arrivedFromPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
+import { arrivedFromPinkFridayOpeningToday, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
 type ContextMessage = {
   id: string;
@@ -82,9 +84,6 @@ export async function loadAliceSuggestionContext(params: {
   })).reverse() as ContextMessage[];
   const latest = messages.at(-1);
   if (!latest) throw new AiAssistantError("A conversa ainda não possui mensagens de texto.", 409);
-  if (unit !== "SBC" && !params.targetMessageId && latest.fromMe) {
-    throw new AiAssistantError("A última mensagem já é da equipe. Aguarde uma nova resposta do cliente.", 409);
-  }
 
   const targetMessage = params.targetMessageId
     ? await prisma.whatsAppMessage.findFirst({
@@ -104,7 +103,7 @@ export async function loadAliceSuggestionContext(params: {
     throw new AiAssistantError("A mensagem selecionada não está mais disponível para resposta.", 409);
   }
   const latestCustomerMessage = [...messages].reverse().find((message) => !message.fromMe);
-  if (unit === "SBC" && !targetMessage && !latestCustomerMessage) {
+  if (!targetMessage && !latestCustomerMessage) {
     throw new AiAssistantError("Não foi encontrada uma mensagem recente da cliente para analisar.", 409);
   }
 
@@ -133,15 +132,17 @@ export async function loadAliceSuggestionContext(params: {
     id: targetMessage.id,
     text: sanitizeAiAssistantText(targetMessage.body, names),
   } : null;
-  const sanitizedLatestCustomerMessage = unit === "SBC" && latestCustomerMessage ? {
+  const sanitizedLatestCustomerMessage = latestCustomerMessage ? {
     id: latestCustomerMessage.id,
     text: sanitizeAiAssistantText(latestCustomerMessage.body, names),
   } : null;
-  const campaignName = sanitizeAiAssistantText(params.campaignName || "", names).slice(0, 160);
+  const now = new Date();
+  const currentOffer = unit === "Osasco" ? latestAliceCampaignOpening(messages, now, targetMessage?.timestamp, unit) : null;
+  const campaignName = currentOffer?.name || sanitizeAiAssistantText(params.campaignName || "", names).slice(0, 160);
   const safetyMessages = [
     ...pendingRawMessages.map((message) => message.body),
     ...(targetMessage ? [targetMessage.body] : []),
-    ...(unit === "SBC" && !pendingRawMessages.length && latestCustomerMessage
+    ...(!pendingRawMessages.length && latestCustomerMessage
       ? [latestCustomerMessage.body] : []),
   ];
   const handoffReason = classifyAliceHandoff({ unit, campaignName, incomingMessages: safetyMessages });
@@ -149,10 +150,10 @@ export async function loadAliceSuggestionContext(params: {
   if (!config.enabled) throw new AiAssistantError("Alice está pausada nas configurações", 503);
 
   const contactName = resolveAiAssistantContactName(conversation.contact.name);
-  const now = new Date();
-  const arrivedByAdToday = unit === "SBC" && arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp);
+  const arrivedByAdToday = currentOffer ? saoPauloDateKey(currentOffer.timestamp) === saoPauloDateKey(now)
+    : arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp, unit);
   const sourceFingerprint = aiAssistantDigest({
-    promptRevision: unit === "Osasco" ? "osasco-precos-sbc-v1" : "sbc-validade-promocional-v6",
+    promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-validade-promocional-v6",
     arrivedByAdToday,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
     targetMessage: targetMessage ? [targetMessage.id, targetMessage.body, targetMessage.timestamp.toISOString()] : null,
@@ -189,12 +190,13 @@ export async function loadAliceSuggestionContext(params: {
     prompt: handoffReason ? null : {
       BASE_ALICE: aliceKnowledge,
       UNIDADE: unit,
-      ...(unit === "SBC" ? { HORARIOS_SBC: buildSbcEvaluationOptions(now), ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday } : {}),
+      ...(unit === "SBC" ? { HORARIOS_SBC: buildSbcEvaluationOptions(now) } : { HORARIOS_OSASCO: await osascoEvaluationSlots(prisma, now) }),
+      ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       CAMPANHA: campaignName || "Não identificada",
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
       MENSAGEM_ALVO: sanitizedTargetMessage,
-      ...(unit === "SBC" ? { ULTIMA_MENSAGEM_CLIENTE: sanitizedLatestCustomerMessage } : {}),
+      ULTIMA_MENSAGEM_CLIENTE: sanitizedLatestCustomerMessage,
       MENSAGENS_RECENTES_SEM_RESPOSTA: pendingMessages,
       CONVERSA: dialogue,
     },

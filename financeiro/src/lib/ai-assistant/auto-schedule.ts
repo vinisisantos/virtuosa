@@ -11,7 +11,7 @@ import { getPipelineProcedureSelections } from "@/lib/pipeline/procedure-audit";
 import { formatProcedureNames } from "@/lib/pipeline/procedure-names";
 import { evaluationProcedureDraft } from "@/lib/evaluation-procedure-draft";
 import { campaignFromPrefilledMetaLeadMessage } from "@/lib/campaign-track-mapping";
-import { pinkFridaySbcOfferFromPrefilledMessage } from "@/lib/pink-friday-sbc";
+import { aliceCampaignOpening } from "@/lib/pink-friday-sbc";
 import { isDiscardPipelineStage, pipelineStageKeyFromName } from "@/lib/pipeline/stages";
 import { pausesCommercialCallbacks } from "@/lib/pipeline/commercial-status";
 import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stage-events";
@@ -66,7 +66,8 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
     const text = normalize(message.body);
     if (/\b(?:nao quero|nao tenho interesse|desisti|em vez de|ao inves de|mudei de ideia|trocar (?:o|de) procedimento)\b/u.test(text)) return null;
     const origin = campaignFromPrefilledMetaLeadMessage(message.body, unit);
-    if (origin || /^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? /u.test(text)) {
+    const opening = allowConfirmedReentry && (!message.type || message.type === "text") ? aliceCampaignOpening(message.body, unit) : null;
+    if (opening || origin || /^(?:(?:ola|oi) )?(?:eu )?vim pel[oa]s? /u.test(text)) {
       const sameEpisode = messages[index].timestamp.getTime() - message.timestamp.getTime() < 24 * 60 * 60_000;
       if (!sameEpisode) {
         const later = messages.slice(messages.indexOf(message) + 1, index);
@@ -80,9 +81,7 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
         });
         if (!consistent) return null;
       }
-      const reentry = allowConfirmedReentry && (!message.type || message.type === "text")
-        ? pinkFridaySbcOfferFromPrefilledMessage(message.body, unit) : null;
-      const reentryProcedure = reentry && evaluationProcedureDraft({ campaignName: reentry.name });
+      const reentryProcedure = opening && evaluationProcedureDraft({ campaignName: opening.name });
       if (reentryProcedure) return { procedure: reentryProcedure, source: message };
       return campaign.length >= 4 && (origin ? normalize(origin.campaignName) === campaign
         : explicitCampaignOpening(text, campaign))
@@ -93,7 +92,7 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
   return null;
 }
 
-export function looksLikeSchedulingExchange(messages: RecentMessage[], options: { allowHumanOffer?: boolean; allowDirectRequest?: boolean; allowNameReply?: boolean } = {}) {
+export function looksLikeSchedulingExchange(messages: RecentMessage[], options: { allowHumanOffer?: boolean; allowDirectRequest?: boolean; allowNameReply?: boolean; availableSlots?: readonly string[] } = {}) {
   return selectSbcSchedulingExchange(messages, new Date(), options) !== null;
 }
 
@@ -119,7 +118,7 @@ export async function tryAliceAutoSchedule(params: {
   const activationKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : "alice_auto_schedule_sbc_v1";
   const autonomyKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
   // Pedido direto da cliente só vale no modo autônomo; nas sugestões a equipe decide.
-  const exchangeOptions = { allowNameReply: sbc && Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }), allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim) };
+  const exchangeOptions = { allowNameReply: Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }), allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim) };
   const exchange = selectSbcSchedulingExchange(params.messages, new Date(), exchangeOptions);
   if (!exchange || (params.targetMessageId && params.targetMessageId !== exchange.reply.id)) return { status: "not_applicable" };
   const { offer, reply, replies, slot } = exchange;

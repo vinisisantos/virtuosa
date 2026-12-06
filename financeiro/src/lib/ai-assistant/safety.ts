@@ -51,18 +51,16 @@ export function classifyAliceHandoff(params: {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
   if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(text))) return "unsupported_procedure";
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
-  if (params.unit === "SBC" && hasActivePostoperativeDrain(incoming)) return "clinical_safety";
-  if (params.unit === "SBC" && /\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
+  if (hasActivePostoperativeDrain(incoming)) return "clinical_safety";
+  if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
   if (CLINICAL_SAFETY_PATTERNS.some((pattern) => pattern.test(text))) return "clinical_safety";
-  if (params.unit === "SBC") {
-    if (MINOR_ADMINISTRATIVE_CONTEXT.test(incoming) && MINOR_INDIVIDUAL_SAFETY.test(incoming)) return "clinical_safety";
-    const eligibilityText = params.incomingMessages.map((message) => {
-      const normalized = normalizeForSafety(message).replace(INFORMATION_REQUEST_VERB, "");
-      // A política aprovada permite informar autorização/termos; a especialista continua decidindo a indicação.
-      return MINOR_ADMINISTRATIVE_CONTEXT.test(normalized) ? normalized.replace(/\b(?:posso|pode)\b/gu, "") : normalized;
-    }).join(" ");
-    if (PROCEDURE_ELIGIBILITY.test(eligibilityText)) return "clinical_safety";
-  } else if (PROCEDURE_ELIGIBILITY.test(text)) return "clinical_safety";
+  if (MINOR_ADMINISTRATIVE_CONTEXT.test(incoming) && MINOR_INDIVIDUAL_SAFETY.test(incoming)) return "clinical_safety";
+  const eligibilityText = params.incomingMessages.map((message) => {
+    const normalized = normalizeForSafety(message).replace(INFORMATION_REQUEST_VERB, "");
+    // A política aprovada permite informar autorização/termos; a especialista continua decidindo a indicação.
+    return MINOR_ADMINISTRATIVE_CONTEXT.test(normalized) ? normalized.replace(/\b(?:posso|pode)\b/gu, "") : normalized;
+  }).join(" ");
+  if (PROCEDURE_ELIGIBILITY.test(eligibilityText)) return "clinical_safety";
   return null;
 }
 

@@ -1,3 +1,4 @@
+import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 
 type Sequence = { provider: "codex" | "claude"; index: number; messages: [string, string] };
@@ -18,7 +19,7 @@ export function aliceSequenceCanContinue(draft: { status: string; sentMessageId:
 }
 
 export function isSbcBotoxOpeningContext(unit: string, prompt: unknown) {
-  if (unit !== "SBC" || !prompt || typeof prompt !== "object" || Array.isArray(prompt)) return false;
+  if (!isAliceUnit(unit) || !prompt || typeof prompt !== "object" || Array.isArray(prompt)) return false;
   const input = prompt as Record<string, unknown>;
   const dialogue = Array.isArray(input.CONVERSA) ? input.CONVERSA : [];
   const text = `${typeof input.CAMPANHA === "string" ? input.CAMPANHA : ""} ${JSON.stringify(dialogue)}`
@@ -26,5 +27,5 @@ export function isSbcBotoxOpeningContext(unit: string, prompt: unknown) {
   return /\bbotox\b/u.test(text) && /\bterco\s+superior\b/u.test(text);
 }
 export function isSbcOpeningSequenceContext(unit: string, prompt: unknown) {
-  return unit === "SBC" && Boolean(sbcConversationPresentation(prompt));
+  return isAliceUnit(unit) && Boolean(sbcConversationPresentation(prompt));
 }

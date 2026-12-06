@@ -1,3 +1,4 @@
+import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { readAliceContextDialogue } from "@/lib/alice/context-controls";
 
 export const ALICE_MAX_OFFERED_SLOTS = 4;
@@ -27,7 +28,7 @@ export function evaluationSlotPeriod(time: string): Period {
 
 /** Só limita por preferências explícitas recentes da cliente, nunca por uma oferta da equipe ou pelo resumo. */
 export function aliceEvaluationAllowedPeriods(input: unknown, now: Date): ReadonlySet<Period> {
-  if (!input || typeof input !== "object" || (input as Record<string, unknown>).UNIDADE !== "SBC") return new Set(periods);
+  if (!input || typeof input !== "object" || !isAliceUnit((input as Record<string, unknown>).UNIDADE)) return new Set(periods);
   const prompt = input as Record<string, unknown>;
   const dialogue = readAliceContextDialogue(input).slice(-30).filter((message) => message.role === "cliente");
   const fallback = Array.isArray(prompt.MENSAGENS_RECENTES_SEM_RESPOSTA) ? prompt.MENSAGENS_RECENTES_SEM_RESPOSTA : [];

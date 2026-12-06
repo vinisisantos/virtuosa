@@ -23,7 +23,7 @@ export function sbcPumpTablePrice(prices: string, volume: "60" | "120") {
 }
 
 export function sbcGluteosPriceReply(context: AliceAutonomousContext, pending: AliceAutonomousContext["messages"]) {
-  if (context.handoffReason || context.prompt.ANEXOS_NAO_INTERPRETADOS || context.conversation.instance.unit !== "SBC"
+  if (context.handoffReason || context.prompt.ANEXOS_NAO_INTERPRETADOS
     || pinkFridaySbcPromptOffer(context.prompt)?.key !== "endolaser"
     || pending.length !== 1 || pending[0].id !== context.source.id || context.source.type !== "text") return null;
   const latestTeamIndex = context.messages.findLastIndex((message) => message.fromMe);
@@ -42,5 +42,5 @@ export function sbcGluteosPriceReply(context: AliceAutonomousContext, pending: A
   if (volume !== "60" && volume !== "120") return null;
   const documents: readonly { path: string; content: string }[] = ALICE_KNOWLEDGE.documents;
   const price = sbcPumpTablePrice(documents.find(({ path }) => path === "knowledge/prices.md")?.content || "", volume);
-  return price ? `O preço de tabela do Glúteos Perfeitos Pump de ${volume} ml em São Bernardo é ${price}. Se quiser, posso te ajudar a agendar uma avaliação gratuita.` : null;
+  return price ? `O preço de tabela do Glúteos Perfeitos Pump de ${volume} ml é ${price}. Se quiser, posso te ajudar a agendar uma avaliação gratuita.` : null;
 }

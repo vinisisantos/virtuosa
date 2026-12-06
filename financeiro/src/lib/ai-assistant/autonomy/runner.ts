@@ -56,7 +56,7 @@ function bookingFollowupContext(context: AliceAutonomousContext, followup: Booki
     MENSAGENS_RECENTES_SEM_RESPOSTA: questions });
   const memoryRuntime = context.memoryRuntime ? { ...context.memoryRuntime, guard: { ...context.memoryRuntime.guard,
     fear: context.memoryRuntime.guard.fear?.requiresHuman ? context.memoryRuntime.guard.fear : fear || context.memoryRuntime.guard.fear } } : undefined;
-  return { ...context, ...(memoryRuntime ? { memoryRuntime } : {}), bookingFollowup: true, prompt: { ...context.prompt, HORARIOS_SBC: [],
+  return { ...context, ...(memoryRuntime ? { memoryRuntime } : {}), bookingFollowup: true, prompt: { ...context.prompt, ...(context.prompt.UNIDADE === "Osasco" ? { HORARIOS_OSASCO: [] } : { HORARIOS_SBC: [] }),
     DUVIDAS_APOS_AGENDAMENTO: { dataRegistrada: followup.startTime, confirmacao: "submitted" },
     MENSAGENS_RECENTES_SEM_RESPOSTA: questions,
     ULTIMA_MENSAGEM_CLIENTE: { id: context.source.id, text: questions.map((question) => question.text).join("\n") },
@@ -153,7 +153,6 @@ export async function processAliceAutonomousTurn(
   };
   let externalSendStarted = false;
   let clinicalReply: string | null = null;
-  let bookingNameReply = false;
   try {
     if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed"); return "skipped"; }
     const audio = await deps.prepareAudio(turn, database, now());
@@ -179,7 +178,7 @@ export async function processAliceAutonomousTurn(
         requireProviderMessageId: true, providerTimeoutMs: 15_000,
         beforeSend: async () => {
           if (!await deps.validate(turn, token, "sending", database)) throw new AliceAutonomyStopped();
-          const current = await database.agendamento.findFirst({ where: { id: attendance.appointmentId, unit: "SBC",
+          const current = await database.agendamento.findFirst({ where: { id: attendance.appointmentId, unit: turn.unit,
             status: attendance.status, startTime: new Date(attendance.startTime) }, select: { id: true } });
           if (!current) throw new AliceAutonomyStopped();
           externalSendStarted = true;
@@ -203,7 +202,7 @@ export async function processAliceAutonomousTurn(
       && context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true
       && context.source.type === "image" && !context.source.body.trim();
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
-    if (context.handoffReason === "clinical_safety" && context.prompt.UNIDADE === "SBC"
+    if (context.handoffReason === "clinical_safety"
       && turn.origin === "inbound" && turn.attempts === 1 && turn.messagesJson === null
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
       && pending.at(-1)?.id === context.source.id && context.source.type === "text") {
@@ -218,9 +217,11 @@ export async function processAliceAutonomousTurn(
     // Turnos antigos passam pelas travas, mas não recebem resumo inventado nem nova geração.
     if (memoryRuntime && messages.length && !payload) payload = legacyAliceTurnPayload(messages);
     if (payload && !memoryRuntime) return human("model_requested", "memory_path_disabled");
+    const grid = context.prompt.HORARIOS_OSASCO;
+    const availableSlots = context.prompt.UNIDADE === "Osasco" ? (Array.isArray(grid) ? grid.filter((slot): slot is string => typeof slot === "string") : []) : undefined;
     const requestedOffer = !context.handoffReason && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
-      && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS && context.prompt.UNIDADE === "SBC"
-      && context.messages.at(-1)?.id === context.source.id ? sbcRequestedEvaluationOffer(context.messages, now()) : null;
+      && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
+      && context.messages.at(-1)?.id === context.source.id ? sbcRequestedEvaluationOffer(context.messages, now(), availableSlots) : null;
     const requestedDaySlots = requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
       ? requestedOffer.slots : undefined;
     const saveOperationalReply = async (reply: string) => {
@@ -236,7 +237,7 @@ export async function processAliceAutonomousTurn(
       if (!await saveOperationalReply(clinicalReply)) return "skipped";
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
       let operationalReply: string | null = null;
-      if (!context.handoffReason && !context.memoryRuntime?.guard.fear?.requiresHuman && context.prompt.UNIDADE === "SBC"
+      if (!context.handoffReason && !context.memoryRuntime?.guard.fear?.requiresHuman
         && context.source.id === pending.at(-1)?.id && thanksForQuotedEvaluationAddress(context.messages)) {
         operationalReply = "Por nada! 😊";
       } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
@@ -252,7 +253,7 @@ export async function processAliceAutonomousTurn(
       // Com avaliação já marcada, um novo dia e horário é remarcação e segue para a conversa normal.
       const allowDirectRequest = !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS;
       if (allowDirectRequest && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
-        && looksLikeSchedulingExchange(context.messages, { allowDirectRequest, allowNameReply: turn.unit === "SBC" })) {
+        && looksLikeSchedulingExchange(context.messages, { allowDirectRequest, allowNameReply: true, availableSlots })) {
         if (!deps.schedule) return human("model_requested", "trusted_booking_unavailable");
         // O serviço de agenda pode enviar a confirmação antes de devolver seu resultado.
         externalSendStarted = true;
@@ -263,11 +264,10 @@ export async function processAliceAutonomousTurn(
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
               entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
-          const nameQuestion = turn.unit === "SBC" ? SBC_EVALUATION_NAME_QUESTION : "Qual é o seu nome? A equipe precisa dele para registrar a avaliação.";
+          const nameQuestion = SBC_EVALUATION_NAME_QUESTION;
           const question = booking.missingClientName ? nameQuestion : booking.procedureQuestion;
           if (!question) return human("model_requested", "booking_requires_review");
           if (!await saveOperationalReply(question)) return "skipped";
-          bookingNameReply = booking.missingClientName === true && turn.unit !== "SBC";
         }
         if (booking.status === "choice_required") {
           // Repetir o mesmo pedido não ajuda a cliente; a segunda dúvida seguida vai para a equipe.
@@ -453,10 +453,7 @@ export async function processAliceAutonomousTurn(
       if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
       return human("clinical_safety", "clinical_safety", sent);
     }
-    if (bookingNameReply) {
-      if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
-      return human("model_requested", "booking_requires_review", sent);
-    }
+
     const ids = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
     const nextIndex = turn.nextMessageIndex + 1;
     const hasComplement = responseIndex + 1 < messages.length;
@@ -483,9 +480,7 @@ export async function processAliceAutonomousTurn(
     return !recorded ? "skipped" : hasComplement ? "queued" : "sent";
   } catch (error) {
     if (clinicalReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) return human("clinical_safety");
-    if (bookingNameReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) {
-      return human("model_requested", "booking_requires_review");
-    }
+
     if (bookingFollowup && !(error instanceof AliceAutonomyStopped) && !externalSendStarted) {
       return human("model_requested", "booking_followup_requires_review");
     }

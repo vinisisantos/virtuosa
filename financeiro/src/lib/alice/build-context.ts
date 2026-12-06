@@ -13,7 +13,7 @@ export type AliceContextMessage = {
 };
 
 export type AliceRegisteredAppointment = {
-  conversationId: string; unidade: "SBC"; state: "AGENDADO" | "CONFIRMADO"; date: Date;
+  conversationId: string; unidade: "SBC" | "Osasco"; state: "AGENDADO" | "CONFIRMADO"; date: Date;
 };
 
 export type AliceContextInput = {

@@ -9,7 +9,7 @@ test("medo geral recebe acolhimento, sem liberar condição clínica individual"
   assert.equal(aliceFearPolicy(prompt("E se der reação?")).generalInformationOnly, true);
   assert.equal(aliceFearPolicy(prompt("Tenho diabetes e uso medicação, tenho medo")).requiresHuman, true);
   assert.match(aliceFearInstructions(prompt("Tenho medo")), /sem urgência/i);
-  assert.equal(aliceFearPolicy({ ...prompt("Tenho medo"), UNIDADE: "Osasco" }), null);
+  assert.deepEqual(aliceFearPolicy({ ...prompt("Tenho medo"), UNIDADE: "Osasco" }), aliceFearPolicy(prompt("Tenho medo")));
 });
 
 test("procedimentos anteriores não são convertidos em condição clínica, mas doença e reação seguem protegidas", () => {

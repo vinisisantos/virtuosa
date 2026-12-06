@@ -40,7 +40,7 @@ test("regra compartilhada não promete data, reserva ou congelamento de preço",
     assert.match(instructions, /Não prometa manter preço por agendar/);
     assert.match(instructions, /não marque needsHuman/);
   }
-  assert.doesNotMatch(buildAliceAssistantRequest({ ...prompt, UNIDADE: "Osasco" }).instructions, /VALIDADE_PROMOCIONAL_SBC/);
+  assert.match(buildAliceAssistantRequest({ ...prompt, UNIDADE: "Osasco" }).instructions, /VALIDADE_PROMOCIONAL_SBC/);
 });
 
 test("mensagens pendentes e pergunta selecionada preservam dúvidas adicionais e segurança", () => {
@@ -55,8 +55,8 @@ test("mensagens pendentes e pergunta selecionada preservam dúvidas adicionais e
   assert.equal(normalizeAiAssistantMessageLayout(previousAnswer, true, greeting).needsHuman, false);
 });
 
-test("Osasco e procedimentos fora de escopo não têm encaminhamento removido", () => {
-  for (const extra of [{ UNIDADE: "Osasco" }, { CAMPANHA: "Harmonização de Mamas" }, { CAMPANHA: "Preenchimento Facial" }]) {
+test("Outras unidades e procedimentos fora de escopo não têm encaminhamento removido", () => {
+  for (const extra of [{ UNIDADE: "SCS" }, { CAMPANHA: "Harmonização de Mamas" }, { CAMPANHA: "Preenchimento Facial" }]) {
     assert.equal(normalizeAiAssistantMessageLayout(previousAnswer, true, withQuestion("Essa promoção vai até quando?", extra)).needsHuman, true);
   }
   const noContext = { ...prompt, CONVERSA: [{ role: "cliente", text: "Até quando?" }], CAMPANHA: "" };
@@ -126,7 +126,8 @@ test("resposta de marca do Botox Pink Friday preserva vigência, escopo e dúvid
     TEMPO_CONVERSA: { agora: "2026-11-30T02:59:59Z" } });
   assert.match(sameDayAdPromotionReply(input), /válida até 29\/11\/2026.*Dysport/u);
   assert.match(sameDayAdPromotionReply({ ...input, TEMPO_CONVERSA: { agora: "2026-11-30T03:00:00Z" } }), /terminou.*era Dysport/u);
-  for (const extra of [{ UNIDADE: "Osasco" }, { CAMPANHA: "Botox Terço Superior" }, { CAMPANHA: "ENDOLASER PINK FRIDAY" },
+  assert.match(sameDayAdPromotionReply({ ...input, UNIDADE: "Osasco" }), /Dysport/u);
+  for (const extra of [{ UNIDADE: "SCS" }, { CAMPANHA: "Botox Terço Superior" }, { CAMPANHA: "ENDOLASER PINK FRIDAY" },
     { MENSAGEM_ALVO: { text: "Estou grávida, posso fazer?" } }, { MENSAGEM_ALVO: { text: "Pode me agendar amanhã?" } },
     { MENSAGEM_ALVO: { text: "Qual o preço inteiro?" } }]) {
     assert.equal(sameDayAdPromotionReply({ ...input, ...extra }), null);

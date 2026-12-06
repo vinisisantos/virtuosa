@@ -1,3 +1,4 @@
+import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { readAliceContextDialogue } from "@/lib/alice/context-controls";
 import { stripRepeatedPresentation } from "@/lib/alice/presentation-filter";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
@@ -26,7 +27,7 @@ export function aliceCanResumeGeneralFear(dialogue: readonly { role: string; tex
 }
 
 export function aliceFearPolicy(input: unknown): AliceFearPolicy | null {
-  if (!input || typeof input !== "object" || (input as Record<string, unknown>).UNIDADE !== "SBC") return null;
+  if (!input || typeof input !== "object" || !isAliceUnit((input as Record<string, unknown>).UNIDADE)) return null;
   const incoming = readAliceContextDialogue(input).filter((item) => item.role === "cliente").map((item) => normalize(item.text));
   const text = incoming.at(-1) || "";
   const pending = (input as Record<string, unknown>).MENSAGENS_RECENTES_SEM_RESPOSTA;

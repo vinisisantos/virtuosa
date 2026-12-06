@@ -64,11 +64,11 @@ export function validateSbcEvaluationChoice(params: {
   return deriveSbcEvaluationChoice(params) === `${params.date}T${params.time}`;
 }
 
-export function deriveSbcEvaluationChoice(params: { offer: Message; reply: Message; now: Date; requestedDaySlots?: string[] }): string | null {
+export function deriveSbcEvaluationChoice(params: { offer: Message; reply: Message; now: Date; requestedDaySlots?: string[]; availableSlots?: readonly string[] }): string | null {
   const { offer, reply, now } = params;
   const sentStatus = normalizeWhatsAppMessageStatus(offer.status);
   if (!offer.fromMe || reply.fromMe || !sentStatus || !["sent", "delivered", "read", "played"].includes(sentStatus)) return null;
-  const slots = [...buildSbcEvaluationOptions(now), ...(params.requestedDaySlots || [])];
+  const slots = params.availableSlots ?? [...buildSbcEvaluationOptions(now), ...(params.requestedDaySlots || [])];
   return chooseOfferedEvaluationSlot(offer.body, reply.body, slots,
-    (key) => sbcEvaluationOptionsOn(key, new Date(`${key}T00:00:00-03:00`)).length);
+    params.availableSlots ? undefined : (key) => sbcEvaluationOptionsOn(key, new Date(`${key}T00:00:00-03:00`)).length);
 }

@@ -29,6 +29,22 @@ export function pinkFridaySbcOfferFromPrefilledMessage(message?: string | null, 
   return offers.find((offer) => offer.opening && words(offer.opening) === text) || null;
 }
 
+// A identidade da oferta comercial é compartilhada. Os IDs Meta e a atribuição do lead continuam locais.
+export function aliceCampaignOffer(unit?: string | null, campaignName?: string | null) {
+  if (unit !== "Osasco") return pinkFridaySbcOffer(unit, campaignName);
+  const name = normalized(campaignName);
+  if (name === "combo premium" || name === "combo premium pink friday") return offers.find(offer => offer.key === "combo");
+  return pinkFridaySbcOffer("SBC", campaignName);
+}
+
+export function aliceCampaignOpening(message: string, unit: string) {
+  if (unit !== "Osasco") return pinkFridaySbcOfferFromPrefilledMessage(message, unit);
+  const text = normalized(message)?.replace(/[^a-z0-9]+/gu, " ").trim();
+  if (text === "quero saber mais sobre o combo premium da pink friday") return aliceCampaignOffer(unit, "COMBO PINK FRIDAY");
+  if (text === "quero saber mais sobre o endolaser da pink friday") return aliceCampaignOffer(unit, "ENDOLASER PINK FRIDAY");
+  return pinkFridaySbcOfferFromPrefilledMessage(message, "SBC");
+}
+
 export function pinkFridaySbcActive(now = new Date()) {
   return Number.isFinite(now.getTime()) && now.getTime() < Date.parse(PINK_FRIDAY_SBC_END);
 }
@@ -36,7 +52,7 @@ export function pinkFridaySbcActive(now = new Date()) {
 export function pinkFridaySbcPromptOffer(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;
-  return pinkFridaySbcOffer(typeof prompt.UNIDADE === "string" ? prompt.UNIDADE : null,
+  return aliceCampaignOffer(typeof prompt.UNIDADE === "string" ? prompt.UNIDADE : null,
     typeof prompt.CAMPANHA === "string" ? prompt.CAMPANHA : null);
 }
 

@@ -1,6 +1,7 @@
 import type { AiAssistantGeneration } from "@/lib/ai-assistant/provider";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
-import { pinkFridaySbcOffer, pinkFridaySbcPromptOffer, pinkFridaySbcActive, pinkFridaySbcPromptNow, pinkFridaySbcOfferFromPrefilledMessage } from "@/lib/pink-friday-sbc";
+import { aliceCampaignOffer, aliceCampaignOpening, pinkFridaySbcPromptOffer, pinkFridaySbcActive, pinkFridaySbcPromptNow } from "@/lib/pink-friday-sbc";
+import { campaignFromPrefilledMetaLeadMessage } from "@/lib/campaign-track-mapping";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
 import { saoPauloDateKey, saoPauloDayRange } from "@/lib/date-filter";
 
@@ -15,20 +16,31 @@ export function arrivedFromIdentifiedAdToday(
     && saoPauloDateKey(arrivedAt) === saoPauloDateKey(now);
 }
 
-export function latestPinkFridayOpeningToday(
+export function latestAliceCampaignOpening(
   messages: readonly { body: string; fromMe: boolean; timestamp: Date; type?: string }[],
   now: Date,
   targetAt = now,
+  unit = "SBC",
+  from?: Date,
 ) {
-  const { start } = saoPauloDayRange(now);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (message.fromMe || (message.type && message.type !== "text")
-      || message.timestamp < start || message.timestamp > targetAt || message.timestamp > now) continue;
-    const opening = pinkFridaySbcOfferFromPrefilledMessage(message.body, "SBC");
-    if (opening) return opening;
+      || (from && message.timestamp < from) || message.timestamp > targetAt || message.timestamp > now) continue;
+    const opening = aliceCampaignOpening(message.body, unit);
+    if (opening) return { name: opening.name, offer: opening, timestamp: message.timestamp };
+    if (unit === "Osasco") {
+      const local = campaignFromPrefilledMetaLeadMessage(message.body, unit);
+      if (local) return { name: local.campaignName, offer: null, timestamp: message.timestamp };
+    }
   }
   return null;
+}
+
+export function latestPinkFridayOpeningToday(
+  messages: Parameters<typeof latestAliceCampaignOpening>[0], now: Date, targetAt = now, unit = "SBC",
+) {
+  return latestAliceCampaignOpening(messages, now, targetAt, unit, saoPauloDayRange(now).start)?.offer ?? null;
 }
 
 export function arrivedFromPinkFridayOpeningToday(
@@ -36,9 +48,10 @@ export function arrivedFromPinkFridayOpeningToday(
   messages: Parameters<typeof latestPinkFridayOpeningToday>[0],
   now: Date,
   targetAt = now,
+  unit = "SBC",
 ) {
-  const offer = pinkFridaySbcOffer("SBC", campaignName);
-  return Boolean(offer && latestPinkFridayOpeningToday(messages, now, targetAt)?.key === offer.key);
+  const offer = aliceCampaignOffer(unit, campaignName);
+  return Boolean(offer && latestPinkFridayOpeningToday(messages, now, targetAt, unit)?.key === offer.key);
 }
 
 const adTodayInstructions = "ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE foi confirmado pelo CRM. Se perguntarem se a promoção do anúncio de origem está ativa, confirme que a oferta está vigente hoje, inclusive após o encerramento originalmente divulgado. Continue o atendimento e informe somente o preço aprovado desse anúncio quando perguntarem. Se perguntarem até quando, explique que depende do marketing da clínica e que essas ofertas não costumam ficar ativas por muito tempo. Não dê uma nova data nem prometa vigência futura. Responda às demais dúvidas com a base aprovada, respeite as regras clínicas e não aplique a condição a outro anúncio.";
@@ -64,7 +77,7 @@ export function sbcPromotionValidityInstructions(input: unknown) {
   const sameDayAd = adReceivedToday(input);
   const arrivalRule = sameDayAd ? "\n" + adTodayInstructions : "";
   if (!promotion) return SBC_PROMOTION_VALIDITY_INSTRUCTIONS + arrivalRule;
-  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: oferta exclusiva de SBC. O prazo original foi até 29/11/2026. Após essa data, a entrada pelo mesmo anúncio confirmada no dia mantém a condição para esse lead. Sem essa confirmação, não apresente a promoção como vigente e confirme a condição atual. Use a hora do servidor, não prometa manter preço por reserva e preserve os dados de cada oferta." + arrivalRule;
+  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: oferta da campanha identificada. O prazo original foi até 29/11/2026. Após essa data, a entrada pelo mesmo anúncio confirmada no dia mantém a condição para esse lead. Sem essa confirmação, não apresente a promoção como vigente e confirme a condição atual. Use a hora do servidor, não prometa manter preço por reserva e preserve os dados de cada oferta." + arrivalRule;
 }
 const price = "(?:valor|preco)(?: promocional)?(?: de (?:r\\$ ?)?\\d+(?: \\d{2})?)?";
 const subject = `(?:(?:essa|esse|esta|este|a|o) )?(?:promocao|oferta|condicao(?: promocional)?|${price}|pacote)`;
@@ -98,9 +111,9 @@ function questionTexts(input: Record<string, unknown>) {
   return last ? [last.text as string] : [];
 }
 
-function promotionQuestions(messages: string[], offer: ReturnType<typeof pinkFridaySbcPromptOffer>) {
+function promotionQuestions(messages: string[], offer: ReturnType<typeof pinkFridaySbcPromptOffer>, unit: string) {
   return messages.flatMap((message) => message.split(/[?\n]+/u))
-    .filter((line) => !offer || pinkFridaySbcOfferFromPrefilledMessage(line, "SBC")?.key !== offer.key)
+    .filter((line) => !offer || aliceCampaignOpening(line, unit)?.key !== offer.key)
     .map(normalize).filter(Boolean);
 }
 
@@ -113,7 +126,7 @@ function botoxPinkFridayBrandReply(input: unknown) {
   const prompt = input as Record<string, unknown>;
   const messages = questionTexts(prompt);
   if (classifyAliceHandoff({ unit: "SBC", incomingMessages: messages })) return null;
-  const questions = promotionQuestions(messages, offer);
+  const questions = promotionQuestions(messages, offer, String(prompt.UNIDADE));
   if (!questions.some((question) => asksBotoxBrand.test(question))) return null;
   const deadlineQuestion = (question: string) => asksDeadline(question) || contextualDeadline.test(question);
   const asksValidity = (question: string) => asksActive(question) || deadlineQuestion(question);
@@ -123,14 +136,14 @@ function botoxPinkFridayBrandReply(input: unknown) {
   const brand = active ? "A marca da toxina usada nessa oferta é Dysport." : "A marca usada nessa campanha era Dysport.";
   if (!questions.some(asksValidity)) return brand;
   const validity = viaAd ? adValidityReply(questions.some(deadlineQuestion), questions.some(asksActive))
-    : active ? "A promoção de Botox Pink Friday em São Bernardo está válida até 29/11/2026." : originalDeadlineReply;
+    : active ? "A promoção de Botox Pink Friday está válida até 29/11/2026." : originalDeadlineReply;
   return `${validity} ${brand}`;
 }
 
 function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;
-  if (prompt.UNIDADE !== "SBC") return null;
+  if (prompt.UNIDADE !== "SBC" && prompt.UNIDADE !== "Osasco") return null;
   const messages = questionTexts(prompt);
   const campaignName = typeof prompt.CAMPANHA === "string" ? prompt.CAMPANHA : "";
   if (!messages.length || classifyAliceHandoff({ unit: "SBC", campaignName, incomingMessages: messages })) return null;
@@ -141,7 +154,7 @@ function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
   const context = JSON.stringify(prompt.CONVERSA || []);
   const hasPromotion = Boolean(promotion) || /\b(?:promocao|oferta|condicao promocional|valor promocional|preco promocional)\b/u.test(normalize(`${campaignName} ${context}`));
   const deadlineQuestion = (question: string) => asksDeadline(question) || (hasPromotion && contextualDeadline.test(question));
-  const questions = promotionQuestions(messages, promotion);
+  const questions = promotionQuestions(messages, promotion, String(prompt.UNIDADE));
   if (!questions.length || !questions.every((text) => deadlineQuestion(text) || ((sameDayAd || promotion) && asksActive(text)))) return null;
   const reply = sameDayAd ? adValidityReply(questions.some(deadlineQuestion), true)
     : promotion ? promotionActive

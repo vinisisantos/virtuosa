@@ -31,8 +31,9 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
   return "question";
 }
 
-export function rescheduleOptions(input: string, previous: readonly string[], now: Date) {
+export function rescheduleOptions(input: string, previous: readonly string[], now: Date, availableSlots?: readonly string[]) {
   const text = normalize(input);
+  const slotsOn = (key: string) => availableSlots?.filter(slot => slot.startsWith(key + "T")) ?? sbcEvaluationOptionsOn(key, now);
   const anchor = new Date(saoPauloDateKey(now) + "T12:00:00Z");
   const dateParts = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
   const days = [...text.matchAll(/\b(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:-feira)?\b/gu)].map(match => match[1]);
@@ -51,7 +52,7 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
     let year = Number(y || anchor.getUTCFullYear());
     const key = () => [year,m.padStart(2,"0"),d.padStart(2,"0")].join("-");
     if (!y && key() < saoPauloDateKey(now)) year++;
-    if (sbcEvaluationOptionsOn(key(), now).length) keys.add(key());
+    if (slotsOn(key()).length) keys.add(key());
   }
   if (!dateParts.length) {
     for (const day of days) {
@@ -63,9 +64,9 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   }
   const bounded = /\b(?:depois|apos|antes|a partir|ate|entre|por volta|umas)\b/u.test(text);
   const exact = !!time && !bounded && clocks.length <= 1;
-  let slots = dateParts.length || days.length ? [...keys].flatMap(key => sbcEvaluationOptionsOn(key, now)) : [...previous];
+  let slots = dateParts.length || days.length ? [...keys].flatMap(slotsOn) : [...previous];
   if (!slots.length && !dateParts.length && !days.length && !previous.length) {
-    for (let i=0; i<7; i++) slots.push(...sbcEvaluationOptionsOn(saoPauloDateKey(new Date(+anchor+i*dayMs)), now));
+    for (let i=0; i<7; i++) slots.push(...slotsOn(saoPauloDateKey(new Date(+anchor+i*dayMs))));
   }
   const inPeriod = (slot: string) => {
     const hour = Number(slot.slice(11,13));

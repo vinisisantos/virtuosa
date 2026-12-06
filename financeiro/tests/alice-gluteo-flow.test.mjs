@@ -77,9 +77,8 @@ test("perguntas diretas pendentes ou selecionadas não são apagadas pela pergun
 test("encaminhamento clínico, Osasco, Botox e outras campanhas preservados", () => {
   const clinical = generated("Vou chamar a profissional para orientar você.", { needsHuman: true });
   assert.equal(apply(prompt([welcome, client("Volume e flacidez")]), clinical).response, clinical.response);
-  for (const extra of [{ UNIDADE: "Osasco" }]) {
-    assert.equal(apply(prompt([welcome, client("Volume e flacidez")], extra)).response, premature.response);
-  }
+  assert.deepEqual(apply(prompt([welcome, client("Volume e flacidez")], { UNIDADE: "Osasco" })),
+    apply(prompt([welcome, client("Volume e flacidez")])));
   for (const campaign of ["Lipo Laser", "Botox Terço Superior", "Barriga Trincada"]) {
     const result = apply(prompt([welcome, client("Quero saber mais")], { CAMPANHA: campaign }));
     assert.match(result.messages[0], /Alice.*Virtuosa/);
@@ -87,5 +86,5 @@ test("encaminhamento clínico, Osasco, Botox e outras campanhas preservados", ()
     assert.doesNotMatch(result.messages.join(" "), /médio ou grande/);
   }
   assert.equal(isSbcOpeningSequenceContext("SBC", prompt([welcome])), true);
-  assert.equal(isSbcOpeningSequenceContext("Osasco", prompt([welcome], { UNIDADE: "Osasco" })), false);
+  assert.equal(isSbcOpeningSequenceContext("Osasco", prompt([welcome], { UNIDADE: "Osasco" })), true);
 });

@@ -15,9 +15,9 @@ test("sequências incompletas não são usadas", () => {
   assert.equal(readAliceMessageSequence({ sequence: { provider: "outro", index: 0, messages: ["Uma", "Duas"] } }), null);
 });
 
-test("sequência de abertura é restrita ao Botox Terço Superior em SBC", () => {
+test("sequência de abertura é do Botox Terço Superior é compartilhada pelas duas unidades", () => {
   const prompt = { CAMPANHA: "Botox Terço Superior", CONVERSA: [] };
   assert.equal(isSbcBotoxOpeningContext("SBC", prompt), true);
-  assert.equal(isSbcBotoxOpeningContext("Osasco", prompt), false);
+  assert.equal(isSbcBotoxOpeningContext("Osasco", prompt), true);
   assert.equal(isSbcBotoxOpeningContext("SBC", { CAMPANHA: "Lipo Laser", CONVERSA: [] }), false);
 });
