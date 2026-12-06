@@ -5,10 +5,19 @@ import { ALICE_AUTONOMY_INSTANCE_ID as instanceId } from "../src/lib/ai-assistan
 globalThis.prisma = {};
 const { pendingCustomerRequest, resumeDueSbcReply, trackUnansweredSource } = await import("../src/lib/ai-assistant/autonomy/unanswered.ts");
 const { enqueueAliceAutonomousTurn } = await import("../src/lib/ai-assistant/autonomy/queue.ts");
+const { aliceAutonomySchedulingFailure } = await import("../src/lib/ai-assistant/autonomy/content-policy.ts");
 
 const start = new Date("2026-12-06T12:00:00Z");
 const due = new Date(+start + 3 * 3600_000);
 const source = { instanceId, conversationId: "conversation-a", sourceMessageId: "source-a" };
+
+test("retomada distingue reabertura e histórico de uma oferta real de horário", () => {
+  const check = text => aliceAutonomySchedulingFailure([text], start, { UNIDADE: "SBC", RETOMADA_POR_ESPERA: true });
+  assert.equal(check("A unidade reabre na segunda-feira, 04/01/2027. O valor é R$ 1.799,00."), null);
+  assert.equal(check("Você tinha escolhido quinta, 03/12. Esse dia já passou."), null);
+  assert.equal(check("A unidade reabre na terça, 04/01/2027."), "inconsistent_weekday");
+  assert.ok(check("A unidade reabre em 04/01/2027. Tenho vaga na segunda, 04/01/2027 às 9h."));
+});
 
 test("retoma uma única vez a dúvida em atendimento humano após três horas da primeira mensagem", async () => {
   const { pg, adapter } = await database({ memory: true });

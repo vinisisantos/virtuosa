@@ -3,6 +3,7 @@ import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-as
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { withoutSbcAttendanceDescriptions } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { saoPauloDateKey } from "#lib/date-filter";
 
 type Clock = { index: number; length: number; minute: number; time: string };
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
@@ -39,7 +40,25 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
   };
   for (const message of messages) {
     if (aliceOfferClaimsUnsupportedScarcity(message)) return "unsupported_scarcity";
-    const text = withoutSbcAttendanceDescriptions(normalize(message));
+    let text = withoutSbcAttendanceDescriptions(normalize(message));
+    if (fields.UNIDADE === "SBC" && fields.RETOMADA_POR_ESPERA) {
+      // A data de reabertura e uma escolha histórica não são vagas oferecidas na semana atual.
+      const year = Number(saoPauloDateKey(now).slice(0, 4));
+      text = text.replace(/[^.!?\n]+/gu, sentence => {
+        if (!/\b(?:reabr(?:e|imos|ira)|reabertura|tinha escolhido|tentou confirmar)\b/u.test(sentence)
+          || /\b(?:vaga|disponiv\w*|posso (?:marcar|agendar)|tenho horario)\b/u.test(sentence) || schedulingClocks(sentence).length) return sentence;
+        const dates = [...sentence.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
+        if (dates.length !== 1) return sentence;
+        const [, day, month, explicitYear] = dates[0];
+        const suffix = month.padStart(2, "0") + "-" + day.padStart(2, "0");
+        const candidates = (explicitYear ? [Number(explicitYear)] : [year - 1, year, year + 1])
+          .map(y => y + "-" + suffix).filter(key => {
+            const date = new Date(key + "T12:00:00Z");
+            return Number.isFinite(+date) && date.toISOString().slice(0, 10) === key;
+          }).sort((a, b) => Math.abs(Date.parse(a) - +now) - Math.abs(Date.parse(b) - +now));
+        return candidates.length && offeredWeekdaysMatchDates(sentence, [candidates[0]]) ? " " : sentence;
+      });
+    }
     if (!offeredWeekdaysMatchDates(text, dateKeys)) return "inconsistent_weekday";
     const dates = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
     const times = schedulingClocks(text);
