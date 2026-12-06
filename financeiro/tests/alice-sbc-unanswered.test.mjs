@@ -15,6 +15,8 @@ test("retomada distingue reabertura e histórico de uma oferta real de horário"
   const check = text => aliceAutonomySchedulingFailure([text], start, { UNIDADE: "SBC", RETOMADA_POR_ESPERA: true });
   assert.equal(check("A unidade reabre na segunda-feira, 04/01/2027. O valor é R$ 1.799,00."), null);
   assert.equal(check("Você tinha escolhido quinta, 03/12. Esse dia já passou."), null);
+  assert.equal(check("O link privado fica disponível por 24 horas. Aqui está a sua foto."), null);
+  assert.equal(check("O link fica disponível por 24 horas. Tenho horário às 9h."), "clock_requires_date");
   assert.equal(check("A unidade reabre na terça, 04/01/2027."), "inconsistent_weekday");
   assert.ok(check("A unidade reabre em 04/01/2027. Tenho vaga na segunda, 04/01/2027 às 9h."));
 });

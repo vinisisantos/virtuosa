@@ -42,6 +42,8 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
     if (aliceOfferClaimsUnsupportedScarcity(message)) return "unsupported_scarcity";
     let text = withoutSbcAttendanceDescriptions(normalize(message));
     if (fields.UNIDADE === "SBC" && fields.RETOMADA_POR_ESPERA) {
+      // A duração do acesso a uma foto não informa um horário de avaliação.
+      text = text.replace(/\b(?:link|acesso)\s+(?:privado\s+)?(?:fica |ficara |estara |e )?(?:disponivel|valido)\s+por\s+\d+\s+horas?\b/gu, "link temporario");
       // A data de reabertura e uma escolha histórica não são vagas oferecidas na semana atual.
       const year = Number(saoPauloDateKey(now).slice(0, 4));
       text = text.replace(/[^.!?\n]+/gu, sentence => {
