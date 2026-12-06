@@ -101,6 +101,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
+      ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário." } : {}),
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
@@ -119,5 +120,6 @@ export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, data
   now = new Date()): Promise<AliceAutonomousContext | null> {
   const context = await loadLegacyAliceContext(turn, database, now);
   if (!context || context.conversation.instance.unit !== "SBC" || !aliceMemoryEnabled()) return context;
-  return loadAliceMemoryContext(context, turn, database, now);
+  const enriched = await loadAliceMemoryContext(context, turn, database, now);
+  return turn.replyRecoveryAt ? { ...enriched, prompt: { ...enriched.prompt, RETOMADA_POR_ESPERA: context.prompt.RETOMADA_POR_ESPERA } } : enriched;
 }

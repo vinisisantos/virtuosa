@@ -1271,3 +1271,19 @@ test('agradecimento citando o endereço recebe uma cortesia sem reiniciar a nego
     assert.equal((await f.readChat()).aiMode, 'agent');
   } finally { await f.pg.close(); }
 });
+
+
+test("retomada de SBC responde a parte comercial conferida e mantém a pergunta clínica com a equipe", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const info = "O protocolo de 120 ml custa R$ 3.099,00. A especialista pode esclarecer como é feita a anestesia.";
+    Object.assign(f.claim.turn, { replyRecoveryAt: new Date(), replyRecoveryInfo: info });
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await load(...args), handoffReason: "clinical_safety" });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.deepEqual(f.state.sends, [info]);
+    const turn = await f.readTurn();
+    assert.equal(turn.error, "sbc_unanswered_requires_team");
+    assert.equal(turn.nextMessageIndex, 1);
+  } finally { await f.pg.close(); }
+});

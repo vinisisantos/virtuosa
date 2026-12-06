@@ -1598,6 +1598,9 @@ model AliceAutonomousTurn {
   instanceId               String
   unit                     String    @default("SBC")
   sourceMessageId          String
+  replyDueAt               DateTime?
+  replyRecoveryAt          DateTime?
+  replyRecoveryInfo        String?
   origin                   String    @default("inbound")
   status                   String    @default("queued")
   availableAt              DateTime  @default(now())

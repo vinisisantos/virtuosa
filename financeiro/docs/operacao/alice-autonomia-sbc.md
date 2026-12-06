@@ -59,3 +59,8 @@ A migração aditiva cria `AliceAutonomousTurn` com unicidade por conversa/fonte
 Como o build reaplica arquivos antigos, a migração inicial do copiloto não pode recriar uma restrição mais estreita após existir `agent`. Ela cria a restrição inicial somente se ausente e preserva a ampliação posterior; a migração da autonomia continua responsável por autorizar o terceiro modo. O teste de replay cobre a sequência antiga → autonomia → conversa ativa → antiga → autonomia, repetida sem reescrever o modo do chat.
 
 O comando `npm run build` usa `next build --webpack`: o Turbopack 16.1.6 falhou na Vercel ao resolver a fonte Inter quando o Google retornou URLs `/l/font?kit=...&skey=...`. A alternativa é suportada pelo Next.js e mantém a mesma fonte, sem atualizar dependências ou alterar o layout. Não fazer upload de artefato pré-compilado do macOS; o build continua na Vercel com Prisma gerado para o runtime de destino.
+
+
+### Dúvidas pendentes por três horas em SBC
+
+Uma entrada recebida ao vivo programa a retomada na fila da Alice. Mensagens complementares preservam a espera desde a primeira dúvida ainda sem resposta. A Alice pode retomar uma conversa assumida pela equipe. O worker confere o histórico, a unidade, a situação da conversa e os recibos antes de responder. Cada entrada admite uma retomada. Uma resposta da equipe, um pedido para falar com uma pessoa ou um envio anterior incerto impedem a repetição. Pendências clínicas continuam com acompanhamento da equipe. A recuperação de uma fila histórica é explícita e usa o identificador interno da mensagem revisada em cada conversa.

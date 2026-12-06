@@ -1,4 +1,5 @@
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
+import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -40,6 +41,7 @@ export async function pauseAliceForHuman(conversationId: string, database = pris
 
 type EnqueueAliceTurn = {
   conversationId: string; instanceId: string; sourceMessageId: string; timestamp: Date; origin: "inbound" | "backlog";
+  trackUnanswered?: boolean;
   resumeHumanPauseBy?: string; resumeBookingBy?: string; resumeHistoricalPriceBy?: string; resumeScheduleBy?: string; resumeSoftFailureBy?: string;
   resumeClinicalFearBy?: string; resumeEmptyEnvelopeBy?: string; resumeMediaTextBy?: string;
 };
@@ -143,7 +145,10 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       if (!enrolled.count) return { queued: false, reason: "human_takeover" };
       conversation.aiMode = "agent";
     }
-    if (!aliceAutonomyConversationEligible(conversation)) return { queued: false, reason: "conversation_paused" };
+    if (!aliceAutonomyConversationEligible(conversation)) {
+      if (params.trackUnanswered) await trackUnansweredSource(tx, params, source.timestamp);
+      return { queued: false, reason: "conversation_paused" };
+    }
     await tx.aliceAutonomousTurn.updateMany({
       where: { conversationId: params.conversationId, sourceMessageId: { not: source.id }, status: { in: ["queued", "processing"] } },
       data: { status: "skipped", completedAt: now, messagesJson: Prisma.JsonNull, claimToken: null, error: "new_customer_message" },
@@ -155,6 +160,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       select: { id: true, status: true, error: true, origin: true, attempts: true, firstSentAt: true,
         generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
     });
+    if (params.trackUnanswered) await trackUnansweredSource(tx, params, source.timestamp);
     if (unit === "Osasco") {
       if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
         && turn.status === "skipped" && turn.error === "human_takeover") {

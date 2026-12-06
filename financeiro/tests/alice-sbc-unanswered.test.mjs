@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { activateFixture, database } from "./fixtures/alice-autonomy-database.mjs";
+import { ALICE_AUTONOMY_INSTANCE_ID as instanceId } from "../src/lib/ai-assistant/autonomy/policy.ts";
+globalThis.prisma = {};
+const { pendingCustomerRequest, resumeDueSbcReply, trackUnansweredSource } = await import("../src/lib/ai-assistant/autonomy/unanswered.ts");
+const { enqueueAliceAutonomousTurn } = await import("../src/lib/ai-assistant/autonomy/queue.ts");
+
+const start = new Date("2026-12-06T12:00:00Z");
+const due = new Date(+start + 3 * 3600_000);
+const source = { instanceId, conversationId: "conversation-a", sourceMessageId: "source-a" };
+
+test("retoma uma única vez a dúvida em atendimento humano após três horas da primeira mensagem", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  try {
+    await activateFixture(pg, instanceId, start);
+    await pg.query(`UPDATE "WhatsAppConversation" SET "aiModeUpdatedBy"='human-takeover',"aiModeUpdatedAt"=$1 WHERE id='conversation-a'`, [start]);
+    await pg.query(`UPDATE "WhatsAppMessage" SET timestamp=$1,body='Qual o preço?' WHERE id='source-a'`, [start]);
+    const enqueue = (id, t) => enqueueAliceAutonomousTurn({ ...source, sourceMessageId: id, timestamp: t, origin: "inbound", trackUnanswered: true }, adapter, t);
+    assert.equal((await enqueue("source-a", start)).queued, false);
+    const later = new Date(+start + 3600_000);
+    await pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId",timestamp,"createdAt",body) VALUES ('new','conversation-a','new',$1,$1,'Do Botox?')`, [later]);
+    await enqueue("new", later);
+    assert.equal(await resumeDueSbcReply(adapter, new Date(+due - 1)), false);
+    assert.equal(await resumeDueSbcReply(adapter, due), true);
+    await enqueue("new", due);
+    assert.equal(await resumeDueSbcReply(adapter, due), false);
+    const { rows } = await pg.query(`SELECT status,"sourceMessageId" FROM "AliceAutonomousTurn" WHERE status='queued'`);
+    assert.deepEqual(rows, [{ status: "queued", sourceMessageId: "new" }]);
+  } finally { await pg.close(); }
+});
+
+test("descarta pendências respondidas ou com registro de envio e ignora outras unidades", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  try {
+    await activateFixture(pg, instanceId, start);
+    await trackUnansweredSource(adapter, { ...source, instanceId: "osasco" }, start);
+    assert.equal((await pg.query('SELECT count(*)::int AS n FROM "AliceAutonomousTurn"')).rows[0].n, 0);
+    await trackUnansweredSource(adapter, source, start);
+    await pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",timestamp,body) VALUES ('answer','conversation-a','answer',true,$1,'Já respondi')`, [due]);
+    assert.equal(await resumeDueSbcReply(adapter, due), false);
+    await pg.query(`DELETE FROM "WhatsAppMessage" WHERE id='answer'`);
+    await pg.query(`UPDATE "AliceAutonomousTurn" SET "replyRecoveryAt"=NULL,"replyDueAt"=$1,"firstSentAt"=$1`, [due]);
+    assert.equal(await resumeDueSbcReply(adapter, due), false);
+  } finally { await pg.close(); }
+});
+
+test("lê a sequência pendente, agradecimentos e pedidos expressos de atendimento humano", () => {
+  const msg = (body, fromMe = false) => ({ id: body, body, fromMe, type: "text", respondedByName: null });
+  assert.equal(pendingCustomerRequest([msg("Obrigada"),msg("O que está incluso?"),msg("Olá!",true)],"Obrigada"), true);
+  assert.equal(pendingCustomerRequest([msg("Obrigada"),msg("Segue o endereço",true)],"Obrigada"), false);
+  assert.equal(pendingCustomerRequest([msg("Prefiro falar com uma pessoa")],"Prefiro falar com uma pessoa"), false);
+});

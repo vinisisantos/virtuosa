@@ -118,6 +118,7 @@ export async function database({ memory = false } = {}) {
   `);
   const migration = await readFile(migrationUrl, "utf8");
   await pg.exec(migration);
+  await pg.exec(await readFile(new URL("../../prisma/migrations/20261206180000_alice_sbc_unanswered/migration.sql", import.meta.url), "utf8"));
   await pg.exec(await readFile(new URL("../../prisma/migrations/20261109180000_alice_audio_transcription/migration.sql", import.meta.url), "utf8"));
   if (memory) {
     await pg.exec(await readFile(new URL("../../prisma/migrations/20261109100000_alice_conversation_memory/migration.sql", import.meta.url), "utf8"));

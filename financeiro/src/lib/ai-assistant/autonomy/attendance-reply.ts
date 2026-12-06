@@ -65,6 +65,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     || continued && prior.expectsReply === true;
   const awaiting = continued && prior.awaitingSlot === true;
   let intent = attendanceIntent(combined, direct, awaiting);
+  if (unit === "SBC" && direct && !awaiting && bodies.length > 1 && bodies.every(body => attendanceIntent(body, true, false) === "confirm")) intent = "confirm";
   let questions: string[] = [];
   // Uma confirmação clara pode vir seguida de uma dúvida na mesma rajada.
   const parts = combined.split(/(?:[!.;,]\s*|\s+(?:e\s+)?)(?=(?:qual|onde|quanto|como|voces|vocês|preciso levar)\b)/iu);

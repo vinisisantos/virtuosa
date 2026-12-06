@@ -29,6 +29,7 @@ export function aliceAutonomyDispatchCommand(secret: string) {
       WHERE cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
         AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
         AND ((t.status='queued' AND t."availableAt"<=now())
+          OR (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} AND t.unit='SBC' AND t."replyDueAt"<=now() AND t.status IN ('skipped','needs_human','failed'))
           OR (t.status IN ('processing','sending') AND t."claimedAt"<now()-interval '2 minutes')))
   AND NOT EXISTS (SELECT 1 FROM public."AliceAutonomousTurn" WHERE "instanceId" IN (${literal(ALICE_AUTONOMY_INSTANCE_ID)},${literal(LEADS_OSASCO_INSTANCE_ID)})
     AND status IN ('processing','sending') AND "claimedAt">=now()-interval '2 minutes');`;

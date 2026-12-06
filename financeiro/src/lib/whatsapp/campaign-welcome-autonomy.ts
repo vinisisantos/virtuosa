@@ -26,7 +26,7 @@ export async function handleAliceInboundReception(input: InboundReception, deps 
   if (!aliceMayAttend(input.instanceId, now, input.timestamp) || input.fromMe || !input.sendable) return false;
   if (isFreshAliceInboundEvent(input, now)) await deps.enqueue({
     conversationId: input.conversationId, instanceId: input.instanceId,
-    sourceMessageId: input.sourceMessageId, timestamp: input.timestamp, origin: "inbound",
+    sourceMessageId: input.sourceMessageId, timestamp: input.timestamp, origin: "inbound", trackUnanswered: true,
   });
   return deps.isActive({ conversationId: input.conversationId, instanceId: input.instanceId });
 }
