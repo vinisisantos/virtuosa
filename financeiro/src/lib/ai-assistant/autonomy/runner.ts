@@ -1,6 +1,7 @@
 import { saoPauloDateKey } from "#lib/date-filter";
 import { SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
 import { prepareSbcAttendanceReply } from "@/lib/ai-assistant/autonomy/attendance-reply";
+import { sbcCommercialReply } from "@/lib/ai-assistant/autonomy/sbc-commercial-reply";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
@@ -202,7 +203,8 @@ export async function processAliceAutonomousTurn(
     };
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
-    if (firstRecoveryReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
+    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : sbcCommercialReply(context);
+    if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       return await sendHandoffReply(context.handoffReason || "model_requested");
     }
     if (diabetesReply && turn.origin === "inbound" && turn.attempts === 1 && turn.messagesJson === null
@@ -257,7 +259,7 @@ export async function processAliceAutonomousTurn(
       && (!context.handoffReason || context.handoffReason === "model_requested") && !staleScheduling
       && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text")
       ? osascoEvaluationInquiryReply(pending.map(message => message.body), availableSlots) : null;
-    if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio && !osascoInquiry) return human(context.handoffReason);
+    if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio && !osascoInquiry && !commercialReply) return human(context.handoffReason);
     let payload: AliceTurnPayload | null = bookingFollowup?.payload || readAliceTurnPayload(turn.messagesJson);
     let messages = payload?.proposal.resposta || bookingFollowup?.messages || (Array.isArray(turn.messagesJson) ? turn.messagesJson.filter((value): value is string => typeof value === "string") : []);
     if (turn.messagesJson !== null && !messages.length && !bookingFollowup) return human("model_requested", "invalid_persisted_sequence");
@@ -282,6 +284,8 @@ export async function processAliceAutonomousTurn(
     };
     if (firstRecoveryReply && reviewedInfo) {
       if (!await saveOperationalReply(reviewedInfo)) return "skipped";
+    } else if (commercialReply && !messages.length && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
+      if (!await saveOperationalReply(commercialReply)) return "skipped";
     } else if (clinicalReply) {
       if (!await saveOperationalReply(clinicalReply)) return "skipped";
     } else if (!messages.length && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
