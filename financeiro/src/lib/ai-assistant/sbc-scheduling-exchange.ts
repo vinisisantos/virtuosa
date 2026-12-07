@@ -130,6 +130,10 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {
+  if (options.allowDirectRequest && !options.availableSlots) {
+    const quoted = selectQuotedCustomerChoice(messages, now);
+    if (quoted) return quoted;
+  }
   const window = options.allowDirectRequest && sbcEvaluationTimeWindow(messages, now, options.availableSlots);
   if (window) {
     if (!window.slot || window.asks) return null;
@@ -139,6 +143,24 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
   return selectDirectRequestExchange(messages, now, offered, options.availableSlots) || offered;
+}
+
+function selectQuotedCustomerChoice<T extends Message>(messages: readonly T[], now: Date) {
+  const reply = messages.at(-1);
+  if (!reply || reply.fromMe || !reply.quotedMessageId || reply.type && reply.type !== "text"
+    || !/^(?:esse|essa|isso|esse mesmo|essa mesma|sim|pode ser)$/u.test(normalize(reply.body))) return null;
+  const index = messages.findLastIndex(message => message.messageId === reply.quotedMessageId);
+  const offer = messages[index];
+  if (!offer || offer.fromMe || !offer.timestamp || offer.type && offer.type !== "text" || offerExpired(offer, reply, now)) return null;
+  const request = offer.body.match(/^\s*(?:vamos colocar|pode (?:ser|agendar)|quero (?:marcar|agendar))\s+(dia \d{1,2}(?:\/\d{1,2}(?:\/\d{4})?)?\s+[àa]s\s+\d{1,2}(?:h\d{0,2}|:\d{2}|\s+horas?))(?:[, ]+vou tentar ir)?[.!? ]*$/iu)?.[1];
+  if (!request) return null;
+  const continuationMessages = messages.slice(index + 1, -1);
+  if (continuationMessages.some(message => message.fromMe
+    ? authoredByAlice(message) !== true || !/^(?:qual dia e periodo ficam melhores|para concluir sua avaliacao me confirme o dia)/u.test(normalize(message.body))
+    : !/^pode ser$/u.test(normalize(message.body)))) return null;
+  const slots = slotsOnExplicitEvaluationDate(request, offer, now);
+  const slot = chooseRequestedEvaluationSlot([request], slots, saoPauloDateKey(offer.timestamp));
+  return slot ? { offer, reply, replies: [reply], slot, continuationMessages, pendingQuestions: [], asksEvaluationCost: false } : null;
 }
 
 /** A primeira mensagem do pedido ocupa o lugar da oferta na lease e no registro da reserva. */

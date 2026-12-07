@@ -565,3 +565,16 @@ test('resposta ao pedido de nome mantém a escolha e rejeita mudança de planos,
   assert.equal(pick(answer,{...ask,respondedByName:'Atendente'}),null);
   assert.equal(nameGivenForEvaluation([ask,{...answer, type:'image'}],clock),null);
 });
+test("mantém dia e hora da própria cliente quando ela cita seu pedido inequívoco", () => {
+  const clock = new Date("2026-12-07T15:00:00Z");
+  const items = [
+    {id:"requested",messageId:"wa-request",fromMe:false,type:"text",status:"delivered",timestamp:new Date("2026-12-07T14:44:00Z"),body:"Vamos colocar dia 21 às 17 horas vou tentar ir"},
+    {id:"possible",fromMe:false,type:"text",status:"delivered",body:"Pode ser?"},
+    {id:"repeat",fromMe:true,type:"text",status:"delivered",respondedByName:"Alice",body:"Qual dia e período ficam melhores para você fazer sua avaliação?"},
+    {id:"chosen",fromMe:false,type:"text",status:"delivered",quotedMessageId:"wa-request",timestamp:new Date("2026-12-07T14:45:00Z"),body:"Esse"},
+  ];
+  assert.equal(selectSbcSchedulingExchange(items,clock,{allowDirectRequest:true})?.slot,"2026-12-21T17:00");
+  assert.equal(selectSbcSchedulingExchange(items,new Date("2026-12-21T21:00:00Z"),{allowDirectRequest:true}),null);
+  const changed=[...items.slice(0,-1),{...items.at(-1),quotedMessageId:"different"}];
+  assert.equal(selectSbcSchedulingExchange(changed,clock,{allowDirectRequest:true}),null);
+});

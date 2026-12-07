@@ -95,7 +95,7 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
 }
 
 export function slotsOnExplicitEvaluationDate(selection: string, source: Message, now: Date) {
-  const dates = [...selection.matchAll(/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/gu)];
+  const dates = [...selection.matchAll(/\b(?:\d{1,2}\/\d{1,2}(?:\/\d{4})?|dia \d{1,2})\b/giu)];
   if (dates.length !== 1) return [];
   const date = requestedDate({ ...source, body: dates[0][0] }, now);
   return date ? sbcEvaluationOptionsOn(date.key, now) : [];

@@ -10,7 +10,7 @@ type NameMessage = {
   messageId?: string; quotedMessageId?: string | null;
 };
 
-const asksName = /(?:como (?:você|voce) (?:se chama|prefere que eu te chame)|qual (?:é |e )?(?:o )?seu nome(?: completo)?)\s*\?/iu;
+const asksName = /(?:como (?:você|voce) (?:se chama|prefere que eu te chame)|qual (?:é |e |seria )?(?:o )?seu nome(?: completo)?(?: para (?:que eu possa |eu )?(?:finalizar|registrar|concluir) (?:o |seu |o seu )?agendamento)?)\s*\?/iu;
 const selfIdentification = /^(?:meu nome [ée]|(?:eu )?me chamo|pode me chamar de|(?:eu )?sou [ao]|nome\s*:)\s+/iu;
 const namePart = /^(?:\p{Lu}[\p{L}\p{M}’'\-]*|d[ao]s?|de|e)$/u;
 const otherIntent = /\b(?:sim|nao|pode|posso|prefiro|dia|segunda|terca|quarta|quinta|sexta|sabado|domingo|hoje|amanha|semana|tarde|noite|manha|depois|antes|quero|vou|fica|seria|ser|isso|esse|qual|foto|volume|medio|maior|menor|obrigad[ao]|combinado|desmarcar|desmarca|adiar|desisti|desisto|imprevisto|cancelar|cancel[ae]|confirmo|mudei|consigo|preciso|acho|talvez|outro|espera|tudo|certo|beleza|ainda|aguardo|entendi|perfeito|urgente|consegui|obg|agora|remarcar|remarca|remarque|remarcacao|cancelamento|agendar|mudou|mudanca|pare|para|parar|adiamento|deixa|esperar|pensar|indisponivel|preenchimento|marcar|confirmado|presente|amei|adorei|favor)\b/u;
@@ -19,7 +19,11 @@ const otherIntent = /\b(?:sim|nao|pode|posso|prefiro|dia|segunda|terca|quarta|qu
 // ou recusa na mesma mensagem não pode virar nome nem autorizar a vaga anterior.
 export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date) {
   const questionIndex = messages.findLastIndex(m => m.fromMe && asksName.test(m.body));
-  const question = messages[questionIndex], answer = messages[questionIndex + 1];
+  const question = messages[questionIndex];
+  const firstReply = messages[questionIndex + 1];
+  const afterAdOpening = firstReply && !firstReply.fromMe && !firstReply.quotedMessageId
+    && /^olá! vim pel[oa] .+ posso ter mais informações sobre isso\?$/iu.test(firstReply.body.trim());
+  const answer = messages[questionIndex + (afterAdOpening ? 2 : 1)];
   if (!question || !answer || answer.fromMe || (answer.type && answer.type !== 'text')
     || !['sent', 'delivered', 'read', 'played'].includes(question.status)
     || ['deleted', 'error'].includes(answer.status) || !question.timestamp || !answer.timestamp
