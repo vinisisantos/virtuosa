@@ -47,7 +47,7 @@ function fixture(unit = "SBC") {
   state={box,unit,appointment, data, notices:[],audits:[],busy:[], source:"source",mode:"agent"};
 }
 const db = {
-  automationLog:{findMany:async()=>[{id:"log",triggerData:state.data}],update:async({data})=>{state.data=data.triggerData;}},
+  automationLog:{findMany:async()=>[{id:"log",triggerData:state.data,executedAt:state.reminderSentAt}],update:async({data})=>{state.data=data.triggerData;}},
   whatsAppConversation:{findUnique:async()=>({instanceId:state.box,aiMode:state.mode,status:"open",archivedAt:null,blockedAt:null,commercialPaused:false,commercialHolds:[]})},
   whatsAppMessage:{findFirst:async()=>({id:state.source})},
   agendamento:{findFirst:async({where})=>state.appointment.unit===where.unit && +state.appointment.startTime===+where.startTime && where.status.in.includes(state.appointment.status)?state.appointment:null,
@@ -62,10 +62,10 @@ const db = {
 globalThis.prisma=db;
 const {prepareSbcAttendanceReply}=await import("../src/lib/ai-assistant/autonomy/attendance-reply.ts");
 const outgoing={id:"request",fromMe:true,messageId:requestId,respondedByName:"Automação de agenda",body:"Confirma sua presença?",timestamp:new Date(+now-60_000)};
-async function reply(body, later=[], at=now, grid=[]) {
+async function reply(body, later=[], at=now, grid=[], includeOriginal=true) {
   const source={id:"source",fromMe:false,type:"text",body,timestamp:at};
   return prepareSbcAttendanceReply({turn:{id:"turn",origin:"inbound",sourceMessageId:source.id,instanceId:state.box,unit:state.unit,conversationId:"chat",messagesJson:null},
-    token:"claim",now:at,context:{source,prompt:{HORARIOS_OSASCO:grid, DADOS_AGENDA_ATUAIS:{estado:"AGENDADO"}},messages:[{...outgoing,timestamp:new Date(+at-60_000)},...later,source],conversation:{instance:{unit:state.unit},contact:{phone:"5511999990000"}}}});
+    token:"claim",now:at,context:{source,prompt:{HORARIOS_OSASCO:grid, DADOS_AGENDA_ATUAIS:{estado:"AGENDADO"}},messages:[...(includeOriginal ? [{...outgoing,timestamp:new Date(+at-60_000)}] : []),...later,source],conversation:{instance:{unit:state.unit},contact:{phone:"5511999990000"}}}});
 }
 test("aceite, cancelamento e remarcação usam a mesma fila de grupo e gravam a decisão",async()=>{
   for(const [input,status,event] of [["sim","confirmado","confirmed"],["pode cancelar","desmarcou","cancelled"],["quero remarcar para quinta às 15h","pendente","rescheduled"]]){
@@ -78,9 +78,49 @@ test("uma remarcação incompleta mantém o horário até a escolha de uma opç�
   state.busy=[new Date("2026-12-10T13:00Z")];
   const offer=await reply("Quero remarcar para quinta");
   assert.equal(+state.appointment.startTime,+start);assert.equal(state.notices.length,0);
-  assert.ok(!state.data.attendance.slots.includes("2026-12-10T10:00"));
+  assert.ok(state.data.attendance.slots.includes("2026-12-10T10:00"));
   const answer=await reply("O primeiro",[{...outgoing,id:"prompt",messageId:"option",respondedByName:"Alice",body:offer.body}]);
   assert.match(answer.body,/foi remarcada/);assert.equal(state.notices[0].eventType,"rescheduled");
+});
+test("SBC junta mensagens e remarca depois do início da avaliação do dia",async()=>{
+  const afternoon = new Date("2026-12-07T19:43:00Z");
+  const today = new Date("2026-12-07T18:00:00Z");
+  fixture();
+  Object.assign(state.appointment, { startTime: today, endTime: new Date(+today + 1_800_000), status: "confirmado" });
+  Object.assign(state.data, { startTime: today.toISOString(), action: "evaluation_day_reminder", source: "automatic" });
+  delete state.data.confirmationMessageId;
+  state.reminderSentAt = new Date("2026-12-07T16:00Z");
+  state.busy = [new Date("2026-12-14T14:00Z")];
+  const originalReminder = { ...outgoing, timestamp: state.reminderSentAt };
+  const monday = { id:"monday", fromMe:false, type:"text", body:"Pra segda próx? Só consigo nas segdas", timestamp:new Date(+afternoon-3_000) };
+  const first = { ...monday, id:"request-reschedule", body:"Tive um imprevisto. N vou conseguir ir hj. Podemos reagendar", timestamp:new Date(+afternoon-5_000) };
+  const last = { ...monday, id:"period", body:"De manhã", timestamp:new Date(+afternoon-1_000) };
+  const offer = await reply("Q é minha folga", [originalReminder,first,monday,last], afternoon, [], false);
+  assert.match(offer?.body || "", /14\/12/);
+  assert.ok(state.data.attendance.slots.includes("2026-12-14T11:00"));
+  assert.equal(+state.appointment.startTime, +today);
+  assert.equal(state.notices.length,0);
+  const prompt = { ...outgoing, id:"offer", messageId:"offer", respondedByName:"Alice", body:offer.body, timestamp:new Date(+afternoon+1_000) };
+  const accepted = await reply("11 hrs tá ótimo", [prompt], new Date(+afternoon+30_000), [], false);
+  assert.match(accepted?.body || "", /foi remarcada/);
+  assert.equal(state.appointment.startTime.toISOString(),"2026-12-14T14:00:00.000Z");
+  assert.equal(state.notices.length,1);
+  assert.equal(state.notices[0].eventType,"rescheduled");
+  assert.equal(await reply("11 hrs tá ótimo", [prompt], new Date(+afternoon+40_000), [], false), null);
+  assert.equal(state.notices.length,1);
+});
+test("SBC aproveita a reserva do dia sem lembrete visível e exige instrução para mover",async()=>{
+  const afternoon = new Date("2026-12-07T19:43:00Z");
+  const today = new Date("2026-12-07T18:00:00Z");
+  fixture();
+  Object.assign(state.appointment, { startTime: today, endTime: new Date(+today+1_800_000), status:"confirmado" });
+  Object.assign(state.data, { startTime: today.toISOString() });
+  delete state.data.confirmationMessageId;
+  const team = { ...outgoing, body:"Como posso ajudar?", respondedByName:"Alice" };
+  assert.equal(await reply("Não vou conseguir ir hoje", [team], afternoon, [], false), null);
+  const result = await reply("Não vou conseguir ir hoje. Pode reagendar pra próxima segunda às 11 hrs", [team], afternoon, [], false);
+  assert.match(result?.body || "", /14\/12, 11:00/);
+  assert.equal(state.notices.length,1);
 });
 test("pergunta, sim a outra mensagem e ocorrência antiga preservam a avaliação",async()=>{
   fixture();assert.equal(await reply("Qual é o endereço?"),null);
@@ -92,7 +132,7 @@ test("intervenção humana e mensagem mais recente invalidam uma decisão antes 
   fixture();state.mode="manual";await assert.rejects(()=>reply("confirmo"));assert.equal(state.audits.length,0);
   fixture();state.source="new";await assert.rejects(()=>reply("pode cancelar"));assert.equal(state.audits.length,0);
 });
-test("escolhe a primeira vaga livre na faixa autorizada e mantém a hora se a pessoa apenas consulta",async()=>{
+test("escolhe o primeiro horário na faixa autorizada e mantém a hora se a pessoa apenas consulta",async()=>{
   fixture();
   state.busy=[new Date("2026-12-10T21:30:00Z")];
   const question=await reply("Teria como remarcar para quinta depois das 18h?");
@@ -100,7 +140,7 @@ test("escolhe a primeira vaga livre na faixa autorizada e mantém a hora se a pe
   assert.equal(+state.appointment.startTime,+start);
   const accepted=await reply("Pode remarcar para quinta depois das 18h");
   assert.match(accepted.body,/foi remarcada/);
-  assert.equal(state.appointment.startTime.toISOString(),"2026-12-10T22:00:00.000Z");
+  assert.equal(state.appointment.startTime.toISOString(),"2026-12-10T21:30:00.000Z");
 });
 
 test("Osasco acompanha uma reserva já feita no fim de semana e usa a caixa e a agenda locais", async () => {

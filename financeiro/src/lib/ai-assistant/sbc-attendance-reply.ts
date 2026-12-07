@@ -32,7 +32,13 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
 }
 
 export function rescheduleOptions(input: string, previous: readonly string[], now: Date, availableSlots?: readonly string[]) {
-  const text = normalize(input);
+  const normalized = normalize(input);
+  const text = availableSlots ? normalized : normalized
+    .replace(/\b(?:nao|n) (?:vou (?:poder|conseguir)|posso|consigo|poderei|irei|vou) (?:ir|comparecer) (?:hoje|hj)\b/gu, " ")
+    .replace(/\bsegdas?\b/gu, "segunda")
+    .replace(/\bsegunda(?:[ -]feira)?\s+prox(?:ima)?\b/gu, "segunda semana que vem")
+    .replace(/\bprox(?:ima)?\s+segunda\b/gu, "segunda semana que vem")
+    .replace(/\b(\d{1,2})\s*hrs?\b/gu, "$1h");
   const slotsOn = (key: string) => availableSlots?.filter(slot => slot.startsWith(key + "T")) ?? sbcEvaluationOptionsOn(key, now);
   const anchor = new Date(saoPauloDateKey(now) + "T12:00:00Z");
   const dateParts = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
@@ -64,13 +70,16 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   }
   const bounded = /\b(?:depois|apos|antes|a partir|ate|entre|por volta|umas)\b/u.test(text);
   const exact = !!time && !bounded && clocks.length <= 1;
-  let slots = dateParts.length || days.length ? [...keys].flatMap(slotsOn) : [...previous];
+  const previousDays = new Set(previous.map(slot => slot.slice(0, 10)));
+  const uniquePreviousDay = previousDays.size === 1 ? previous[0].slice(0, 10) : null;
+  let slots = dateParts.length || days.length ? [...keys].flatMap(slotsOn)
+    : !availableSlots && uniquePreviousDay ? slotsOn(uniquePreviousDay) : [...previous];
   if (!slots.length && !dateParts.length && !days.length && !previous.length) {
     for (let i=0; i<7; i++) slots.push(...slotsOn(saoPauloDateKey(new Date(+anchor+i*dayMs))));
   }
   const inPeriod = (slot: string) => {
     const hour = Number(slot.slice(11,13));
-    if (/\b(?:de|pela|na parte da) manha\b/u.test(text)) return hour < 12;
+    if (/\b(?:de|pela|na parte da) manha\b/u.test(text) || !availableSlots && /\b(?:mais )?cedo\b/u.test(text)) return hour < 12;
     if (/\b(?:de|a|na parte da) tarde\b/u.test(text)) return hour >= 12 && hour < 18;
     if (/\b(?:de|a) noite\b/u.test(text)) return hour >= 18;
     return true;
@@ -86,7 +95,7 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   });
   const asks = /\?|\b(?:tem|teria|quais|disponivel|sera que)\b/u.test(text);
   const uncertain = /\b(?:nao|talvez|se|mas|porem|depende|consulta medica|menos|exceto)\b/u.test(text);
-  const explicitDay = keys.size === 1 || !keys.size && previous.length > 0;
+  const explicitDay = keys.size === 1 || !keys.size && (availableSlots ? previous.length > 0 : Boolean(uniquePreviousDay));
   const delegated = keys.size === 1 && !!time && clocks.length <= 1 && /\b(?:depois|apos|a partir|antes)\b/u.test(text)
     && /\b(?:pode ser|pode (?:me )?(?:remarcar|reagendar)|qualquer horario)\b/u.test(text);
   return { slots, chosen: !asks && !uncertain && explicitDay && !/\bou\b/u.test(text)

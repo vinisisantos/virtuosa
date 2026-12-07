@@ -8,9 +8,10 @@ import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit
 import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { enqueueEvaluationGroupStatusNotice, dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
-import { EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER as action, EVALUATION_SCHEDULED_AUTOMATION_TRIGGER as scheduled, getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER as action, EVALUATION_DAY_REMINDER_AUTOMATION_TRIGGER as dayReminder, EVALUATION_SCHEDULED_AUTOMATION_TRIGGER as scheduled, getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { phoneLookupKey } from "@/lib/phone";
 import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
+import { saoPauloDateKey } from "@/lib/date-filter";
 
 const active = ["pendente", "nao_confirmou", "confirmado"];
 const object = (value: Prisma.JsonValue | undefined): Prisma.JsonObject =>
@@ -39,17 +40,37 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar");
   if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","cancel"].includes(preliminary)
     && !((context.memoryRuntime?.guard.appointment || context.prompt?.DADOS_AGENDA_ATUAIS) && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
-  const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: [action, scheduled] } }, result: "success",
+  const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: unit === "SBC" ? [action, scheduled, dayReminder] : [action, scheduled] } }, result: "success",
     AND: [{ triggerData: { path: ["conversationId"], equals: turn.conversationId } }, { triggerData: { path: ["instanceId"], equals: instanceId } }] },
-    select: { id: true, triggerData: true }, orderBy: { executedAt: "desc" }, take: 10 });
+    select: { id: true, triggerData: true, executedAt: true }, orderBy: { executedAt: "desc" }, take: 10 });
+  const sourceDay = saoPauloDateKey(context.source.timestamp);
   const evidence = logs.flatMap(log => {
     const data = object(log.triggerData);
-    const providerId = data.confirmationMessageId || data.bookingMessageId;
-    if (typeof providerId !== "string" || typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return [];
+    if (typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return [];
     const previousPrompt = lastTeam.respondedByName === "Alice" && !lastTeam.respondedBy && object(data.attendance).prompt === lastTeam.body;
-    const targeted = providerId === (quote || lastTeam.messageId) || previousPrompt && (!quote || quote === lastTeam.messageId);
-    if (!targeted && (quote || !agenda.some(message => message.messageId === providerId))) return [];
-    return [{ log, targeted, occurrence: data.appointmentId + ":" + data.startTime }];
+    const occurrence = data.appointmentId + ":" + data.startTime;
+    const original = new Date(data.startTime);
+    if (!Number.isFinite(+original)) return [];
+    const onSourceDay = saoPauloDateKey(original) === sourceDay;
+    if (unit === "SBC" && data.action === dayReminder) {
+      if (!onSourceDay) return [];
+      if (previousPrompt && (!quote || quote === lastTeam.messageId)) {
+        return [{ log, targeted: true, occurrence }];
+      }
+      if (preliminary !== "reschedule") return [];
+      // Lembretes antigos registram a hora da execução, sem o identificador da mensagem.
+      const reminders = agenda.filter(message => message.respondedByName === "Automação de agenda"
+        && Math.abs(+message.timestamp - +log.executedAt) <= 60_000);
+      if (reminders.length !== 1 || (quote && reminders[0].messageId !== quote)) return [];
+      return [{ log, targeted: reminders[0].id === lastTeam.id || !!quote, occurrence }];
+    }
+    const providerId = data.confirmationMessageId || data.bookingMessageId;
+    const targeted = typeof providerId === "string" && providerId === (quote || lastTeam.messageId)
+      || previousPrompt && (!quote || quote === lastTeam.messageId);
+    const seen = typeof providerId === "string" && agenda.some(message => message.messageId === providerId);
+    const explicitToday = unit === "SBC" && onSourceDay && preliminary === "reschedule";
+    if (!targeted && (quote || !seen && !explicitToday)) return [];
+    return [{ log, targeted, occurrence }];
   });
   const targeted = evidence.filter(item => item.targeted);
   const matches = targeted.length ? targeted : evidence;
@@ -74,7 +95,9 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     if (first === "confirm" || first === "cancel") { intent = first; questions = parts.slice(1); }
   }
   if (intent === "question" && !asksBookedTime) return null;
-  if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
+  const reschedulingToday = unit === "SBC" && intent === "reschedule" && saoPauloDateKey(new Date(data.startTime)) === sourceDay;
+  if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && !reschedulingToday
+    && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
   const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
   const result = await withSerializableRetry(async tx => {
     const conversation = await tx.whatsAppConversation.findUnique({ where: { id: turn.conversationId }, select: {
@@ -84,7 +107,9 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     if (!conversation || conversation.instanceId !== instanceId || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
     const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit, procedimento: { contains: "avalia", mode: "insensitive" },
       startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string), status: { in: active } } });
-    if (!reservation || reservation.startTime <= now || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
+    if (!reservation || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
+    if (reschedulingToday && !phoneLookupKey(reservation.clientPhone)) return null;
+    if (reservation.startTime <= now && (!reschedulingToday || saoPauloDateKey(reservation.startTime) !== saoPauloDateKey(now))) return null;
     let appointment = reservation;
     let body = asksBookedTime ? "Sua avaliação está marcada para " + display(reservation.startTime) + "." : "";
     let slots: string[] = [];
@@ -101,15 +126,14 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
         const day = candidates[0].slice(0, 10);
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:Osasco:" + day}))`;
       }
-      const busy = wanted.length ? await tx.agendamento.findMany({ where: { unit, id: { not: appointmentId },
+      const busy = unit === "Osasco" && wanted.length ? await tx.agendamento.findMany({ where: { unit, id: { not: appointmentId },
         status: { in: active }, procedimento: { contains: "avalia", mode: "insensitive" },
-        ...(unit === "Osasco" ? { startTime: { lt: new Date(Math.max(...wanted.map(date => +date)) + duration) },
-          endTime: { gt: new Date(Math.min(...wanted.map(date => +date))) } } : { startTime: { in: wanted } }) },
+        startTime: { lt: new Date(Math.max(...wanted.map(date => +date)) + duration) },
+        endTime: { gt: new Date(Math.min(...wanted.map(date => +date))) } },
         select: { startTime: true, endTime: true } }) : [];
       slots = candidates.filter(slot => {
         const start = +new Date(slot + ":00-03:00");
-        return start > +now && start !== +reservation.startTime && !busy.some(row => unit === "Osasco"
-          ? +row.startTime < start + duration && +row.endTime > start : +row.startTime === start);
+        return start > +now && start !== +reservation.startTime && !busy.some(row => +row.startTime < start + duration && +row.endTime > start);
       }).slice(0,3);
       if (options.chosen && slots.length > 0 && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
