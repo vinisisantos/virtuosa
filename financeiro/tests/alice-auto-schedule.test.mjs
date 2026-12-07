@@ -15,6 +15,7 @@ import { aliceCampaignOpening } from "../src/lib/pink-friday-sbc.ts";
 
 import * as nameReply from "#lib/ai-assistant/evaluation-name-reply";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
+import { shouldUpdateContactName } from "../src/lib/whatsapp/contact-name.ts";
 
 function fixture(options = {}) {
   const now = options.now ? Date.parse(options.now) : Date.now();
@@ -126,6 +127,7 @@ function fixture(options = {}) {
     "@/lib/unit-guard": { requireUnitGuard: () => ({ userName: "Operadora", enforceUnit: () => {} }) },
     "@/lib/phone": { phoneLookupKey: (phone) => phone?.replace(/\D/g, "").slice(-11) || null },
     "@/lib/appointment-client-name": { normalizeAppointmentClientName },
+    "@/lib/whatsapp/contact-name": { shouldUpdateContactName },
     "@/lib/evaluation-scheduling": {
       getEvaluationAssigneeUsers: async () => [{ id: "gabriela", name: "Gabriela Anselmo", unit: "SBC" }, { id: "osasco-owner", unit: "Osasco", name: "Respons√°vel Osasco" }],
       pipelineEvaluationMarker: (id) => `[pipelineDealId:${id}]`,
@@ -629,6 +631,7 @@ test("SBC aproveita o nome identificado no cadastro, no contato ou na apresenta√
     assert.equal((await f.run()).status, "booked");
     assert.equal(f.state.appointmentInput.deal.clientName, "Bia Lima");
     assert.equal(f.state.confirmationInput.clientName, "Bia Lima");
+    assert.equal(f.state.contactPatch?.name, values.contactName === phone ? "Bia Lima" : undefined);
   }
 });
 

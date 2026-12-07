@@ -4,7 +4,7 @@ import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isFreshWelcomeEvent } from "@/lib/whatsapp/campaign-welcome-policy";
 import { enqueueWelcome, findWelcomeReception } from "@/lib/whatsapp/campaign-welcome";
-import { ensureLegacyReceptionAvailable, handleAliceInboundReception } from "@/lib/whatsapp/campaign-welcome-autonomy";
+import { ensureLegacyReceptionAvailable, handleAliceInboundReception, isFreshAliceInboundEvent } from "@/lib/whatsapp/campaign-welcome-autonomy";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { unreadCountForNewWhatsAppMessage } from "@/lib/ai-assistant/autonomy/echo-unread";
 import { prepareIndependentAliceAudio } from "@/lib/alice/audio/independent";
@@ -19,6 +19,7 @@ import {
   isInsideLeadNameReplyWindow,
 } from "@/lib/whatsapp/lead-name";
 import { syncLeadNameAcrossCrm } from "@/lib/whatsapp/lead-name-sync";
+import { captureSbcEvaluationContactName } from "@/lib/whatsapp/evaluation-contact-name";
 import {
   resolveContactNameFromMessage,
   shouldUpdateContactName,
@@ -2538,10 +2539,19 @@ async function processMessage(
         where: { conversationId_messageId: { conversationId: conversation.id, messageId } },
         select: { id: true },
       }) : null;
-  const aliceOwnsReception = aliceSource ? await handleAliceInboundReception({
+  const aliceInbound = aliceSource ? {
     conversationId: conversation.id, instanceId: dbInstance.id, sourceMessageId: aliceSource.id,
     timestamp, receivedAt, fromMe: Boolean(isFromMe), sendable: isSendablePhone, payload,
-  }) : false;
+  } : null;
+  if (aliceInbound && dbInstance.id === ALICE_AUTONOMY_INSTANCE_ID && msgType === "text"
+    && isFreshAliceInboundEvent(aliceInbound) && await captureSbcEvaluationContactName({
+      ...aliceInbound, contact, text: messageBody,
+    })) {
+    await broadcastInboxRealtimeChange({
+      instanceId: dbInstance.id, conversationId: conversation.id, messageId: aliceInbound.sourceMessageId, kind: "message",
+    });
+  }
+  const aliceOwnsReception = aliceInbound ? await handleAliceInboundReception(aliceInbound) : false;
 
   const welcomeInput = !aliceOwnsReception && leadClient && leadUnit && isFreshWelcomeEvent({
     fromMe: Boolean(isFromMe), sendable: isSendablePhone, capturesLeads: canCaptureLead,

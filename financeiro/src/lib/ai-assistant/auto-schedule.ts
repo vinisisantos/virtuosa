@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { requireUnitGuard } from "@/lib/unit-guard";
 import { phoneLookupKey } from "@/lib/phone";
 import { normalizeAppointmentClientName } from "@/lib/appointment-client-name";
+import { shouldUpdateContactName } from "@/lib/whatsapp/contact-name";
 import { getEvaluationAssigneeUsers, pipelineEvaluationMarker, upsertPipelineEvaluationAppointment } from "@/lib/evaluation-scheduling";
 import { canAccessPipelineDeal, resolvePipelineOwnerScope } from "@/lib/pipeline-owner-scope";
 import { getPipelineProcedureSelections } from "@/lib/pipeline/procedure-audit";
@@ -331,8 +332,10 @@ export async function tryAliceAutoSchedule(params: {
     }, tx);
     await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit, userName: guard?.userName || "Alice" });
     await tx.client.updateMany({ where: { id: client.id, unit }, data: { stage: "em_andamento", ...(!savedName && { name: clientName }) } });
-    if (suppliedName && !normalizeAppointmentClientName(contacts[0].name)) {
-      await tx.whatsAppContact.updateMany({ where: { id: locked.contactId, name: contacts[0].name }, data: { name: suppliedName } });
+    const contactNameToSave = suppliedName || (sbc && autonomy
+      && shouldUpdateContactName(contacts[0].name, savedName, contacts[0].phone) ? savedName : null);
+    if (contactNameToSave && !normalizeAppointmentClientName(contacts[0].name)) {
+      await tx.whatsAppContact.updateMany({ where: { id: locked.contactId, name: contacts[0].name }, data: { name: contactNameToSave } });
     }
     await tx.aliceAutoSchedule.create({ data: {
       conversationId: params.conversationId, offerMessageId: offer.id, replyMessageId: reply.id,

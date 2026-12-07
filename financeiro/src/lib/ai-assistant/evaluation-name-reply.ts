@@ -17,7 +17,7 @@ const otherIntent = /\b(?:sim|nao|pode|posso|prefiro|dia|segunda|terca|quarta|qu
 
 // Usa a resposta inteira à pergunta de identificação. Uma ressalva, nova escolha
 // ou recusa na mesma mensagem não pode virar nome nem autorizar a vaga anterior.
-export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date) {
+export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date, questionMaxHours = 24) {
   const questionIndex = messages.findLastIndex(m => m.fromMe && asksName.test(m.body));
   const question = messages[questionIndex];
   const firstReply = messages[questionIndex + 1];
@@ -27,7 +27,7 @@ export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Da
   if (!question || !answer || answer.fromMe || (answer.type && answer.type !== 'text')
     || !['sent', 'delivered', 'read', 'played'].includes(question.status)
     || ['deleted', 'error'].includes(answer.status) || !question.timestamp || !answer.timestamp
-    || !isInsideLeadNameReplyWindow({ waitingSince: question.timestamp, replyAt: answer.timestamp })
+    || !isInsideLeadNameReplyWindow({ waitingSince: question.timestamp, replyAt: answer.timestamp, maxHours: questionMaxHours })
     || !isInsideLeadNameReplyWindow({ waitingSince: answer.timestamp, replyAt: now })
     || (answer.quotedMessageId && answer.quotedMessageId !== question.messageId)) return null;
   const text = answer.body.trim().replace(/[.!]+$/u, '').trim();
