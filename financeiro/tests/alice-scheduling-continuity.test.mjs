@@ -206,17 +206,14 @@ test('consulta a agenda de SBC no dia informado, preserva o horário e calcula o
       { ...askDay, body: 'Qual horário fica melhor nesse dia?' }, source('Meu horário está marcado pra 14h'))]) {
     const preference = sbcReportedTimePreference(context, now);
     assert.deepEqual(preference, { day: '2026-12-09', time: '14:00' });
-    for (const busy of [false, true]) {
-      const db = { agendamento: { findMany: async ({ where }) => {
-        assert.equal(where.unit, 'SBC');
-        return busy ? [{ startTime: new Date('2026-12-09T17:00:00Z') }] : [];
-      } } };
-      const reply = await sbcReportedTimeReply(preference, now, db);
-      assert.match(reply, busy ? /quarta-feira, 09\/12\/2026, há vaga para avaliação às 13h30/ : /quarta-feira, 09\/12\/2026, há vaga para avaliação às 14h/);
-      assert.equal(aliceAutonomySchedulingFailure([reply], now, context.prompt), null);
-      assert.match(reply, /Quer que eu agende\?/u);
-    }
+    const reply = sbcReportedTimeReply(preference, now);
+    assert.match(reply, /quarta-feira, 09\/12\/2026, há vaga para avaliação às 14h/u);
+    assert.equal(aliceAutonomySchedulingFailure([reply], now, context.prompt), null);
+    assert.match(reply, /Quer que eu agende\?/u);
   }
+  const saturday = sbcReportedTimeReply({ day: '2026-12-12', time: '14:00' }, now);
+  assert.match(saturday, /alternativa.*sábado, 12\/12\/2026/su);
+  assert.doesNotMatch(saturday, /às 14h/u);
   assert.equal(sbcReportedTimePreference(ctx(source('Não tenho horário marcado às 14h')), now), null);
   assert.equal(sbcReportedTimePreference(ctx(source('Meu horário está marcado às 14h. Quanto fica?')), now), null);
   assert.deepEqual(sbcReportedTimePreference(ctx(askDay, source('Terça, dia 09/12')), now), { day: null, time: '14:00' });

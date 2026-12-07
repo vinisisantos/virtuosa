@@ -1,6 +1,5 @@
-import type { Prisma } from "@prisma/client";
 import { saoPauloDateKey } from "@/lib/date-filter";
-import { addDaysToDateKey, evaluationStartSlotKey } from "@/lib/evaluation-availability";
+import { addDaysToDateKey } from "@/lib/evaluation-availability";
 import { chooseRequestedEvaluationSlot } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { normalizeEvaluationDate } from "@/lib/ai-assistant/evaluation-reply-segments";
 import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
@@ -61,27 +60,16 @@ export function sbcReportedOfferDay(body: string) {
   return match ? match[3] + "-" + match[2] + "-" + match[1] : null;
 }
 
-export async function sbcFreeEvaluationSlots(day: string, now: Date, db: Pick<Prisma.TransactionClient, "agendamento">) {
-  const grid = sbcEvaluationOptionsOn(day, now);
-  if (!grid.length) return [];
-  const occupied = await db.agendamento.findMany({
-    where: { unit: "SBC", procedimento: { contains: "Avalia", mode: "insensitive" }, status: { notIn: ["cancelado", "falta"] },
-      startTime: { gte: new Date(grid[0] + ":00-03:00"), lte: new Date(grid.at(-1)! + ":00-03:00") } },
-    select: { startTime: true },
-  });
-  const taken = new Set(occupied.map(row => evaluationStartSlotKey(row.startTime)));
-  return grid.filter(slot => !taken.has(slot));
-}
-
-export async function sbcReportedTimeReply(preference: { time: string; day: string | null }, now: Date, db: Pick<Prisma.TransactionClient, "agendamento">) {
+export function sbcReportedTimeReply(preference: { time: string; day: string | null }, now: Date) {
   const { day, time } = preference;
   const question = `Você mencionou ${displayTime(time)}. Para qual dia devo consultar esse horário?`;
   if (!day) return question;
   const noSlots = `Não encontrei vaga nesse dia. ${question}`;
-  const free = await sbcFreeEvaluationSlots(day, now, db);
+  // Em SBC a grade permite avaliações simultâneas de clientes diferentes.
+  const slots = sbcEvaluationOptionsOn(day, now);
   const target = day + "T" + time;
   const distance = (slot: string) => Math.abs(Date.parse(slot + ":00-03:00") - Date.parse(target + ":00-03:00"));
-  const nearest = free.sort((a, b) => distance(a) - distance(b))[0];
+  const nearest = slots.sort((a, b) => distance(a) - distance(b))[0];
   if (!nearest) return noSlots;
   const date = day.split("-").reverse().join("/");
   const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));

@@ -4,7 +4,6 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import * as weekend from "../src/lib/ai-assistant/autonomy/unit-window.ts";
-import * as reportedAppointment from "../src/lib/ai-assistant/autonomy/reported-appointment.ts";
 import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
@@ -21,6 +20,7 @@ function fixture(options = {}) {
   const now = options.now ? Date.parse(options.now) : Date.now();
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const unit = options.unit || "SBC";
+  const phone = options.phone || "5511999999999";
   const instanceId = unit === "Osasco" ? weekend.LEADS_OSASCO_INSTANCE_ID : autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID;
   const configKey = unit === "Osasco" ? weekend.OSASCO_WEEKEND_CONFIG_KEY : autonomyPolicy.ALICE_AUTONOMY_CONFIG_KEY;
   const slot = options.slot || buildSbcEvaluationOptions(new Date(now))[0];
@@ -29,7 +29,7 @@ function fixture(options = {}) {
   const [hour, minute] = time.split(":");
   const activation = JSON.stringify({ enabled: true, activatedAt: new Date(now - 60_000).toISOString() });
   const offer = { id: "offer", body: options.offerBody || `Podemos agendar em ${day}/${month}/${year} às ${hour}h${minute}?`, fromMe: true, status: "delivered", respondedByName: 'Alice', respondedBy: null, timestamp: new Date(now - 30_000), createdAt: new Date(now - 30_000) };
-  const reply = { id: "reply", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000) };
+  const reply = { id: options.replyId || "reply", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000) };
   const extraReplies = (options.beforeReply || []).map((body, index) => ({ ...reply, id: `part-${index}`, body, timestamp: new Date(now - 20_000 + index) }));
   const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, ...message, id: `continuation-${index}`,
     timestamp: new Date(now - 25_000 + index), ...(message.fromMe ? { respondedByName: 'Alice' } : {}) }));
@@ -49,8 +49,8 @@ function fixture(options = {}) {
         return options.expiredLease ? [] : [{ id: "turn" }];
       }
       if (query.includes('"WhatsAppInstance"')) return [{ unit }];
-      if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit, name: options.lockedContactName ?? options.contactName }];
-      if (query.includes('"Client"')) return [{ name: options.clientName ?? "Cliente Teste", phone: "5511999999999", unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
+      if (query.includes('"WhatsAppContact"')) return [{ phone, unit, name: options.lockedContactName ?? options.contactName }];
+      if (query.includes('"Client"')) return [{ name: options.clientName ?? "Cliente Teste", phone, unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
       if (query.includes('"AppSetting"') && query.includes('"key", "value"')) return [
         { key: configKey, value: JSON.stringify({ enabled: !options.pausedAutonomy, instanceId, activatedAt: new Date(now - 60_000).toISOString() }) },
         { key: assistantPolicy.AI_ASSISTANT_CONFIG_KEY, value: JSON.stringify({ enabled: !options.pausedAssistant }) },
@@ -70,7 +70,7 @@ function fixture(options = {}) {
     },
     aliceAutonomousTurn: { updateMany: async ({ data }) => { state.turnPatch = data; return { count: options.changedClaimAtBooking ? 0 : 1 }; } },
     $executeRaw: async () => {},
-    agendamento: { findMany: async ({where}) => { assert.equal(where.unit, unit); return options.occupied || []; }, findFirst: async ({ where }) => {
+    agendamento: { findMany: async ({where}) => { assert.equal(where.unit, "Osasco", "SBC não consulta ocupação de terceiros"); return options.occupied || []; }, findFirst: async ({ where }) => {
       assert.equal(where.notes.contains, '[pipelineDealId:deal]', 'consulta não bloqueia o horário ocupado por outra cliente');
       return options.existingAppointment || state.appointment;
     } },
@@ -83,7 +83,7 @@ function fixture(options = {}) {
     whatsAppInstance: { findUnique: async () => ({ defaultAssigneeId: "osasco-owner" }) },
     serviceCatalog: { findFirst: async ({where}) => where.name.equals === "Botox" ? { name: "Botox" } : null },
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
-    client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: options.clientName ?? "Cliente Teste", phone: "5511999999999", campaignName: options.campaignName || null }] },
+    client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: options.clientName ?? "Cliente Teste", phone, campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
     pipeline: {
       findUnique: async ({ where }) => {
@@ -118,7 +118,6 @@ function fixture(options = {}) {
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
     "@/lib/ai-assistant/autonomy/unit-window": weekend,
     "@/lib/ai-assistant/autonomy/osasco-agenda": localAgenda,
-    "@/lib/ai-assistant/autonomy/reported-appointment": reportedAppointment,
     "@/lib/ai-assistant/autonomy/policy": autonomyPolicy,
     "@/lib/ai-assistant/policy": assistantPolicy,
     "@/lib/ai-assistant/autonomy/booking-authorization": { validateAliceBookingClaim: async () => options.claimValid !== false },
@@ -153,7 +152,7 @@ function fixture(options = {}) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports, Date: Clock, console, require: (id) => { assert.ok(modules[id], `dependência não simulada: ${id}`); return modules[id]; } });
-  const params = { req: {}, unit, contactName: options.contactName, availableSlots: [slot], instanceId: options.autonomy ? instanceId : "sbc-instance", instanceUnit: unit, contactUnit: unit, conversationId: "conversation", phone: "5511999999999", targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
+  const params = { req: {}, unit, contactName: options.contactName, availableSlots: [slot], instanceId: options.autonomy ? instanceId : "sbc-instance", instanceUnit: unit, contactUnit: unit, conversationId: "conversation", phone, targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
     ...(options.autonomy ? { autonomyClaim: { turnId: "turn", claimToken: "claim", sourceMessageId: reply.id } } : {}) };
   return { run: (changes = {}) => exports.tryAliceAutoSchedule({ ...params, ...changes }), state, offer, reply };
 }
@@ -643,14 +642,24 @@ test("SBC não registra telefone, nome de terceiro ou contato alterado durante a
   assert.equal(changed.state.sent, 0);
 });
 
-test("SBC registra a oferta das 14h só após aceite e revalidação da vaga", async () => {
+test("SBC permite outros clientes no mesmo horário e mantém a idempotência da própria reserva", async () => {
   const sample = { now: "2026-12-07T18:45:00Z", autonomy: true,
     offerBody: "Para quarta-feira, 09/12/2026, há vaga para avaliação às 14h. Quer que eu agende?", replyBody: "Sim" };
-  const open = fixture(sample);
-  assert.equal((await open.run()).status, "booked");
-  assert.equal(open.state.appointment.startTime.toISOString(), "2026-12-09T17:00:00.000Z");
-  const busy = fixture({ ...sample, occupied: [{ startTime: new Date("2026-12-09T17:00:00Z") }] });
-  assert.equal((await busy.run()).status, "review");
-  assert.equal(busy.state.appointment, null);
-  assert.equal(busy.state.sent, 0);
+  const bookings = [];
+  for (const [index, clientName] of ["Ana", "Bia", "Clara", "Dora"].entries()) {
+    const phone = "551100000000" + index;
+    const f = fixture({ ...sample, clientName, phone, occupied: bookings });
+    assert.equal((await f.run()).status, "booked");
+    assert.equal(f.state.appointmentInput.clientPhone, phone);
+    assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-09T17:00:00.000Z");
+    bookings.push(f.state.appointment);
+    await f.run();
+    assert.equal(f.state.sent, 1);
+    assert.equal(f.state.updates, 1);
+    const secondMessage = fixture({ ...sample, clientName, phone, replyId: "segundo-aceite", existingAppointment: f.state.appointment });
+    assert.equal((await secondMessage.run()).status, "review");
+    assert.equal(secondMessage.state.appointment, null);
+    assert.equal(secondMessage.state.sent, 0);
+  }
+  assert.equal(bookings.length, 4);
 });

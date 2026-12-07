@@ -292,7 +292,7 @@ export async function processAliceAutonomousTurn(
       } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
         const reportedReply = reportedTime && (memoryRuntime || !await currentAliceAppointment({
           conversationId: turn.conversationId, instanceId: turn.instanceId, unidade: "SBC",
-        }, context.conversation.contact.phone, database)) ? await sbcReportedTimeReply(reportedTime, now(), database) : null;
+        }, context.conversation.contact.phone, database)) ? sbcReportedTimeReply(reportedTime, now()) : null;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
           : reportedReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
