@@ -186,3 +186,16 @@ test('bloqueia promessa de registro e horário declarado anotado sem bloquear a 
     assert.equal(guardAliceReply(structuredOutput({resposta:[text]}), context()).status, 'ready', text);
   }
 });
+
+test("a situação de presença segue o registro atual do CRM inclusive quando a frase menciona dia e data", () => {
+  const text = "Que ótimo, Ana! Sua avaliação de terça (08/12) está confirmada 😊\n\nA aplicação no mesmo dia depende da agenda da biomédica.";
+  const proposal = structuredOutput({ resposta: [text] });
+  assert.equal(guardAliceReply(proposal, context()).reason, "unproven_booking");
+  const appointment = { conversationId: scope.conversationId, unidade: "SBC", date: earlier };
+  for (const [state, expected] of [["AGENDADO", "A confirmação de presença está pendente"], ["CONFIRMADO", "Seu comparecimento consta como confirmado"]]) {
+    const result = guardAliceReply(proposal, context({ appointment: { ...appointment, state } }));
+    assert.equal(result.status, "ready");
+    assert.ok(result.proposal.resposta[0].includes(expected));
+    assert.ok(result.proposal.resposta[0].includes("A aplicação no mesmo dia depende da agenda da biomédica."));
+  }
+});

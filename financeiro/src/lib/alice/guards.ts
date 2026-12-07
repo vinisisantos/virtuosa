@@ -11,12 +11,15 @@ export type AliceGuardContext = {
   appointment: AliceRegisteredAppointment | null; priceRequested?: boolean; contactName: string | null; fear?: AliceFearPolicy | null;
 };
 export type AliceGuardFailure = "invalid_context" | "invalid_proposal" | "presentation_not_separable" | "internal_content" | "word_limit" | "price_after_booking" | "human_review" | "unproven_booking" | AliceFearViolation | AliceHumanReviewReason;
-export type AliceGuardEvent = { code: AliceGuardFailure | "presentation_removed" | "markdown_normalized" | "presentation_flag_corrected"; messageIndex?: number };
+export type AliceGuardEvent = { code: AliceGuardFailure | "presentation_removed" | "markdown_normalized" | "appointment_status_aligned" | "presentation_flag_corrected"; messageIndex?: number };
 export type AliceGuardDecision =
   | { status: "ready"; proposal: AliceStructuredOutput; events: AliceGuardEvent[] }
   | { status: "handoff"; reason: AliceGuardFailure; proposal: null; events: AliceGuardEvent[] }
   | { status: "skip"; reason: "empty_after_guard"; proposal: null; events: AliceGuardEvent[] };
 
+// Só substitui declarações sobre o estado da avaliação, preservando perguntas e o restante da resposta.
+const evaluationConfirmation = /(^|(?<=[.!?])\s+|\n+)(?:(?:a )?sua (?:avaliação|presença(?: na avaliação)?)|(?:o )?seu (?:agendamento|comparecimento))([^.!?\n]{0,80}?) (?:já )?(?:está|foi|ficou) confirmad[oa](?=\s*(?:[.!]|\p{Extended_Pictographic}|\n|$))/giu;
+const calendarQualifier = /\b(?:de|do|no|dia|para|às?|segunda|terça|quarta|quinta|sexta|feira|sábado|domingo|amanhã|hoje|\d{1,2}h(?:\d{2})?)\b|[\d\s/():,-]/giu;
 const validDate = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
 
 function validContext(context: AliceGuardContext): boolean {
@@ -56,8 +59,19 @@ export function guardAliceReply(proposal: unknown, context: AliceGuardContext): 
     const filtered = context.presentationAt ? stripRepeatedPresentation(message, context.contactName) : { text: message, removed: false, ambiguous: false };
     if (filtered.ambiguous) return { status: "handoff", reason: "presentation_not_separable", proposal: null, events: [...events, { code: "presentation_not_separable", messageIndex }] };
     if (filtered.removed) events.push({ code: "presentation_removed", messageIndex });
-    const formatted = filtered.text.replace(/\*\*([^*]+)\*\*/gu, "*$1*");
+    let formatted = filtered.text.replace(/\*\*([^*]+)\*\*/gu, "*$1*");
     if (formatted !== filtered.text) events.push({ code: "markdown_normalized", messageIndex });
+    let hasStatusClaim = false;
+    formatted = formatted.replace(evaluationConfirmation, (claim, separator: string, qualifier: string) => {
+      if (qualifier.replace(calendarQualifier, "").trim()) return claim;
+      hasStatusClaim = true;
+      if (!context.appointment) return claim;
+      return separator + (context.appointment.state === "CONFIRMADO" ? "Seu comparecimento consta como confirmado"
+        : "Sua avaliação consta na agenda. A confirmação de presença está pendente");
+    });
+    if (hasStatusClaim && !context.appointment) return { status: "handoff", reason: "unproven_booking", proposal: null,
+      events: [...events, { code: "unproven_booking", messageIndex }] };
+    if (hasStatusClaim) events.push({ code: "appointment_status_aligned", messageIndex });
     if (formatted.trim().split(/\s+/u).length > ALICE_MESSAGE_MAX_WORDS) return { status: "handoff", reason: "word_limit", proposal: null,
       events: [...events, { code: "word_limit", messageIndex }] };
     if (formatted) messages.push(formatted);
