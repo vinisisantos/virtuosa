@@ -17,7 +17,7 @@ import { pausesCommercialCallbacks } from "@/lib/pipeline/commercial-status";
 import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stage-events";
 import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-schedule-confirmation";
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
-import { nameGivenForEvaluation } from "#lib/ai-assistant/evaluation-name-reply";
+import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
 import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
@@ -103,6 +103,7 @@ export async function tryAliceAutoSchedule(params: {
   instanceId: string;
   instanceUnit: string | null;
   contactUnit: string | null;
+  contactName?: string | null;
   phone: string | null;
   targetMessageId: string | null;
   messages: RecentMessage[];
@@ -150,9 +151,16 @@ export async function tryAliceAutoSchedule(params: {
   if (matches.length !== 1) return review("Não foi possível identificar um único cadastro da cliente.");
   const client = matches[0];
   const savedName = normalizeAppointmentClientName(client.name);
-  const suppliedName = exchangeOptions.allowNameReply && !savedName ? nameGivenForEvaluation(params.messages, new Date()) : null;
-  const clientName = savedName || suppliedName;
-  if (savedName && exchange.nameAnswer && savedName.localeCompare(exchange.nameAnswer, "pt-BR", { sensitivity: "base" }) !== 0) {
+  const savedContactName = sbc && autonomy ? normalizeAppointmentClientName(params.contactName) : null;
+  const registeredName = savedName || savedContactName;
+  function nameFromHistory(messages: RecentMessage[]) {
+    if (!autonomy || registeredName) return null;
+    const now = new Date();
+    return nameGivenForEvaluation(messages, now) || (sbc ? recentSelfReportedEvaluationName(messages, now) : null);
+  }
+  const suppliedName = nameFromHistory(params.messages);
+  const clientName = registeredName || suppliedName;
+  if (registeredName && exchange.nameAnswer && registeredName.localeCompare(exchange.nameAnswer, "pt-BR", { sensitivity: "base" }) !== 0) {
     return review("O nome informado diverge do cadastro da avaliação.");
   }
   if (!clientName) return { status: "review", reason: "Informe o nome da cliente antes de agendar.", missingClientName: true };
@@ -288,7 +296,8 @@ export async function tryAliceAutoSchedule(params: {
     const currentClient = currentClients[0];
     if (!currentClient?.isActive || currentClient.unit !== unit || phoneLookupKey(currentClient.phone) !== phoneKey
       || normalizeAppointmentClientName(currentClient.name) !== savedName
-      || (suppliedName && nameGivenForEvaluation(currentMessages, new Date()) !== suppliedName)
+      || (sbc && autonomy && !savedName && normalizeAppointmentClientName(contacts[0].name) !== savedContactName)
+      || (suppliedName && nameFromHistory(currentMessages) !== suppliedName)
       || (!procedureNames.length && currentClient.campaignName !== client.campaignName)) return null;
     if (campaignProcedure) {
       const verified = procedureFromConfirmedCampaign(currentClient.campaignName, currentMessages, currentExchange.offer.id, Boolean(autonomy), unit);
@@ -321,7 +330,7 @@ export async function tryAliceAutoSchedule(params: {
       rejectExistingAppointment: true,
     }, tx);
     await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit, userName: guard?.userName || "Alice" });
-    await tx.client.updateMany({ where: { id: client.id, unit }, data: { stage: "em_andamento", ...(suppliedName && { name: suppliedName }) } });
+    await tx.client.updateMany({ where: { id: client.id, unit }, data: { stage: "em_andamento", ...(!savedName && { name: clientName }) } });
     if (suppliedName && !normalizeAppointmentClientName(contacts[0].name)) {
       await tx.whatsAppContact.updateMany({ where: { id: locked.contactId, name: contacts[0].name }, data: { name: suppliedName } });
     }

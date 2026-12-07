@@ -13,7 +13,7 @@ export async function scheduleAliceAutonomyAppointment(params: {
   return tryAliceAutoSchedule({
     req: params.req, unit: params.turn.unit, conversationId: params.turn.conversationId,
     instanceId: params.turn.instanceId, instanceUnit: params.context.conversation.instance.unit,
-    contactUnit: params.context.conversation.contact.unit,
+    contactUnit: params.context.conversation.contact.unit, contactName: params.context.conversation.contact.name,
     phone: params.context.conversation.contact.phone, targetMessageId: params.turn.sourceMessageId,
     availableSlots: Array.isArray(params.context.prompt.HORARIOS_OSASCO)
       ? params.context.prompt.HORARIOS_OSASCO.filter((slot): slot is string => typeof slot === "string") : undefined,

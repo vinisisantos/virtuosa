@@ -48,7 +48,7 @@ function fixture(options = {}) {
         return options.expiredLease ? [] : [{ id: "turn" }];
       }
       if (query.includes('"WhatsAppInstance"')) return [{ unit }];
-      if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit }];
+      if (query.includes('"WhatsAppContact"')) return [{ phone: "5511999999999", unit, name: options.lockedContactName ?? options.contactName }];
       if (query.includes('"Client"')) return [{ name: options.clientName ?? "Cliente Teste", phone: "5511999999999", unit, isActive: true, campaignName: options.changedCampaign ? "Outra campanha" : options.campaignName || null }];
       if (query.includes('"AppSetting"') && query.includes('"key", "value"')) return [
         { key: configKey, value: JSON.stringify({ enabled: !options.pausedAutonomy, instanceId, activatedAt: new Date(now - 60_000).toISOString() }) },
@@ -151,7 +151,7 @@ function fixture(options = {}) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports, Date: Clock, console, require: (id) => { assert.ok(modules[id], `dependência não simulada: ${id}`); return modules[id]; } });
-  const params = { req: {}, unit, availableSlots: [slot], instanceId: options.autonomy ? instanceId : "sbc-instance", instanceUnit: unit, contactUnit: unit, conversationId: "conversation", phone: "5511999999999", targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
+  const params = { req: {}, unit, contactName: options.contactName, availableSlots: [slot], instanceId: options.autonomy ? instanceId : "sbc-instance", instanceUnit: unit, contactUnit: unit, conversationId: "conversation", phone: "5511999999999", targetMessageId: null, messages: [...prior, offer, ...continuation, ...extraReplies, reply], safetyHold: false,
     ...(options.autonomy ? { autonomyClaim: { turnId: "turn", claimToken: "claim", sourceMessageId: reply.id } } : {}) };
   return { run: (changes = {}) => exports.tryAliceAutoSchedule({ ...params, ...changes }), state, offer, reply };
 }
@@ -613,4 +613,30 @@ test("SBC pergunta o nome quando o cadastro contém o telefone e aproveita o ace
   assert.equal(f.state.contactPatch.name, "Ana Lúcia");
   assert.equal(f.state.appointmentInput.deal.clientName, "Ana Lúcia");
   assert.equal(f.state.sent, 1);
+});
+
+
+test("SBC aproveita o nome identificado no cadastro, no contato ou na apresentação da própria cliente", async () => {
+  const phone = "5511999999999";
+  for (const values of [
+    { clientName: "Bia Lima", contactName: phone },
+    { clientName: phone, contactName: "Bia Lima" },
+    { clientName: phone, contactName: phone, beforeOffer: ["Meu nome é Bia Lima."] },
+  ]) {
+    const f = fixture({ autonomy: true, now: "2026-12-07T15:00:00Z", slot: "2026-12-08T11:00",
+      offerBody: "Você prefere terça, 08/12/2026, às 11h ou às 14h?", replyBody: "Às 11h.", ...values });
+    assert.equal((await f.run()).status, "booked");
+    assert.equal(f.state.appointmentInput.deal.clientName, "Bia Lima");
+    assert.equal(f.state.confirmationInput.clientName, "Bia Lima");
+  }
+});
+
+test("SBC não registra telefone, nome de terceiro ou contato alterado durante a reserva", async () => {
+  const values = { autonomy: true, clientName: "5511999999999", contactName: "5511999999999" };
+  const thirdParty = fixture({ ...values, beforeOffer: ["Minha filha se chama Bia Lima."] });
+  assert.equal((await thirdParty.run()).missingClientName, true);
+  const changed = fixture({ ...values, contactName: "Bia Lima", lockedContactName: "Ana" });
+  assert.equal((await changed.run()).status, "review");
+  assert.equal(changed.state.appointment, null);
+  assert.equal(changed.state.sent, 0);
 });

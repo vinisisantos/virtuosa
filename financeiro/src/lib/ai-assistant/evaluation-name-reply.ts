@@ -34,3 +34,18 @@ export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Da
   if (!explicit && parts.length > 1 && !parts.every(part => namePart.test(part))) return null;
   return normalizeAppointmentClientName(extractLeadName(candidate, { allowBareName: true }));
 }
+
+// Fora de uma pergunta de nome, só a própria apresentação explícita serve de
+// evidência. Uma resposta solta pode ser o nome de outra pessoa ou uma intenção.
+export function recentSelfReportedEvaluationName(messages: readonly NameMessage[], now: Date) {
+  for (const message of messages.slice(-30).reverse()) {
+    if (message.fromMe || message.quotedMessageId || (message.type && message.type !== 'text')
+      || ['deleted', 'error'].includes(message.status) || !message.timestamp
+      || !isInsideLeadNameReplyWindow({ waitingSince: message.timestamp, replyAt: now })) continue;
+    const text = message.body.trim().replace(/[.!]+$/u, '').trim();
+    if (!/^(?:meu nome [eé]|(?:eu )?me chamo)\s+/iu.test(text)) continue;
+    if (/[?,;!\n.]/u.test(text)) return null;
+    return normalizeAppointmentClientName(extractLeadName(text));
+  }
+  return null;
+}

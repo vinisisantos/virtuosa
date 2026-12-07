@@ -45,6 +45,10 @@ export function guardAliceReply(proposal: unknown, context: AliceGuardContext): 
     if (/voce pode responder assim|vale responder|parece que nao entendeu|your trial has ended|upgrade to|\[\s*nota|[{}]/u.test(checked)) {
       return { status: "handoff", reason: "internal_content", proposal: null, events: [{ code: "internal_content", messageIndex }] };
     }
+    // Uma hora seguida de “anotado” também pode soar como reserva, mesmo sem verbo.
+    if (!context.appointment && /\b(?:\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2})\s+anotad[oa]\b/u.test(checked)) {
+      return { status: "handoff", reason: "unproven_booking", proposal: null, events: [{ code: "unproven_booking", messageIndex }] };
+    }
     if (context.appointment && !context.priceRequested && /r\s*\$/u.test(checked)) return { status: "handoff", reason: "price_after_booking", proposal: null,
       events: [{ code: "price_after_booking", messageIndex }] };
   }

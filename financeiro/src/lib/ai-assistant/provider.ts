@@ -158,6 +158,7 @@ export function buildAliceAssistantRequest(input: unknown) {
   const gluteoInstructions = sbcGluteoFlowInstructions(conversationInput);
   const continuityInstructions = aliceContinuityInstructions(conversationInput);
   const fearInstructions = aliceFearInstructions(conversationInput);
+  const autonomousSbc = conversationInput.UNIDADE === "SBC" && conversationInput.ATENDIMENTO_AUTONOMO === true;
 
   return {
     model: AI_ASSISTANT_MODEL,
@@ -194,6 +195,10 @@ export function buildAliceAssistantRequest(input: unknown) {
         SBC_VARIABLE_OFFER_INSTRUCTIONS,
         SBC_OUT_OF_HOURS_INSTRUCTIONS,
       ] : []),
+      ...(autonomousSbc ? [
+        "Para agendar, aproveite o nome identificado no CRM ou já informado pela própria pessoa nesta conversa. Se ele está disponível, não peça o nome outra vez nem peça que ela o confirme. Pergunte somente se a pessoa segue sem identificação, por exemplo quando o campo nome está vazio ou contém apenas o telefone. Se ela já escolheu dia e horário e só falta o nome, use apenas a pergunta de identificação já definida. Preserve a escolha sem repetir a data ou a hora. Responda também a eventuais dúvidas. Antes do registro pelo CRM, evite ‘anotado’, ‘combinado’ ou outra expressão que soe como reserva.",
+        "Se perguntarem sobre aplicar Botox no dia da avaliação, explique que depende de haver horário na agenda da profissional. A especialista e a recepção verificam essa disponibilidade na avaliação. Caso seja necessário outro dia, a recepção combina a data com a cliente. A reserva da avaliação não reserva a aplicação. Evite sugerir agendamento automático, prometer contato ou oferecer pular a avaliação quando a pessoa apenas perguntou sobre o mesmo dia.",
+      ] : []),
       "Se o cliente não perguntar preço, não introduza preço espontaneamente. Se perguntar, use somente o valor explícito na base. Só informe a marca do produto quando o cliente perguntar diretamente.",
       "Responda primeiro ao que a pessoa realmente perguntou. Não introduza espontaneamente detalhes técnicos, lacunas da base ou ressalvas sobre informações que ela não pediu.",
       "Não diagnostique, prometa resultados, determine elegibilidade clínica, dê instruções médicas individuais, invente composição, volume, duração, parcelamento, disponibilidade ou políticas.",
@@ -206,7 +211,7 @@ export function buildAliceAssistantRequest(input: unknown) {
       "<base_privada_aprovada>",
       source,
       "</base_privada_aprovada>",
-    ], conversationInput.UNIDADE === "SBC" && conversationInput.ATENDIMENTO_AUTONOMO === true),
+    ], autonomousSbc),
     input: JSON.stringify(removeConversationIdentifiers(conversationInput)),
     store: false,
     reasoning: "xhigh",
