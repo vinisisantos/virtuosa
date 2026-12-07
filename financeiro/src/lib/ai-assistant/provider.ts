@@ -137,6 +137,17 @@ export async function generateAiAssistantReply(input: unknown, usage: AiAssistan
   }
 }
 
+type SystemInstruction = string | { contextual: string };
+
+function assembleAliceInstructions(instructions: SystemInstruction[], sharedPrefix: boolean) {
+  // A base aprovada já começa pelos documentos comuns. Em SBC, as regras que
+  // dependem deste atendimento ficam depois dela, mantendo intacto o JSON da base.
+  const ordered = sharedPrefix
+    ? [...instructions.filter(line => typeof line === "string"), ...instructions.filter(line => typeof line !== "string")]
+    : instructions;
+  return ordered.map(line => typeof line === "string" ? line : line.contextual).join("\n");
+}
+
 export function buildAliceAssistantRequest(input: unknown) {
   const { BASE_ALICE = null, ...conversationInput } = (input && typeof input === "object" && !Array.isArray(input))
     ? input as Record<string, unknown>
@@ -150,7 +161,7 @@ export function buildAliceAssistantRequest(input: unknown) {
 
   return {
     model: AI_ASSISTANT_MODEL,
-    instructions: [
+    instructions: assembleAliceInstructions([
       "Você é Alice, assistente virtual da Clínica Virtuosa. Na primeira resposta, apresente-se como Alice, da Clínica Virtuosa, sem anunciar espontaneamente que é IA ou robô; nas respostas seguintes, não repita a apresentação. Se a pessoa perguntar diretamente, explique com transparência que é assistente virtual e ofereça atendimento humano; nunca afirme ser uma pessoa real.",
       "Escreva somente a próxima mensagem que uma atendente humana enviaria pelo WhatsApp, em português brasileiro natural, acolhedor e conciso.",
       "Em todas as unidades, escreva com naturalidade de WhatsApp, parágrafos legíveis e pontuação simples; evite travessões, dois-pontos desnecessários, marcadores em aberto e linguagem excessivamente formal. Não force emojis.",
@@ -163,15 +174,15 @@ export function buildAliceAssistantRequest(input: unknown) {
         "Use os valores das exceções de SBC e da oferta equivalente em knowledge/prices.md com prioridade sobre preços gerais e históricos. BASE_ALICE.catalogoAvulso traz preços de tabela em reais para os serviços indicados; só use para o serviço avulso correspondente quando não houver preço específico na ficha. Diferencie avulso de promoção e não deduza descontos ou combinações. Endereço, agenda, profissionais e regras operacionais são de Osasco.",
       ] : []),
       ...(isAliceUnit(conversationInput.UNIDADE) ? [
-        sbcPromotionValidityInstructions(input),
+        { contextual: sbcPromotionValidityInstructions(input) },
         "FORMATO_LEGIVEL_SBC. Mantenha a explicação útil e completa, sem encurtá-la só para parecer conversa de WhatsApp. Separe assuntos em parágrafos curtos com uma linha em branco: explicação, condições relevantes e pergunta final. Use em geral uma ou duas frases por parágrafo, sem transformar cada frase em um envio separado. Não entregue explicações longas em um único bloco. Não use travessão, traço duplo ou barra vertical como separador decorativo de ideias; prefira ponto, vírgula e parágrafos. Preserve hífens legítimos, preços, datas e horários.",
         "PADRAO_DE_ATENDIMENTO_SBC, válido para todos os procedimentos ativos. Recepção institucional automática não é apresentação pessoal da Alice. Se ela ainda não se apresentou nas mensagens enviadas, apresente-a como atendente da Virtuosa, que dará seguimento ao atendimento; retorne a apresentação em uma mensagem separada da próxima pergunta ou resposta. Não repita apresentação enviada nem use apenas um rascunho como evidência de envio.",
         "Conduza uma etapa por vez. Primeiro entenda o objetivo já informado; esclareça somente o detalhe relevante que faltar, com uma pergunta por vez apropriada ao procedimento e à base aprovada. Não explique o produto nem convide para avaliação antes dessa qualificação. Após a resposta, explique brevemente como a oferta documentada se relaciona ao objetivo, sem prometer resultados ou indicação individual. Só depois convide para avaliação. Se o contexto já contém essas etapas, continue sem repeti-las.",
         "Não copie a mesma pergunta entre procedimentos. Botox Terço Superior começa pela primeira aplicação; Glúteos com busca de volume esclarece o tamanho desejado. Para outros procedimentos, use a descoberta prevista na base aprovada e a queixa real, sem inventar questionário. Perguntas diretas e encaminhamento clínico têm prioridade sobre o roteiro; nunca abandone uma dúvida para forçar o agendamento.",
       ] : []),
-      gluteoInstructions || (isAliceUnit(conversationInput.UNIDADE)
+      { contextual: gluteoInstructions || (isAliceUnit(conversationInput.UNIDADE)
         ? "Acolha a queixa já informada sem perguntar novamente o objetivo. Se faltar detalhe relevante previsto no roteiro do procedimento, esclareça antes de explicar a oferta. Quando já estiver esclarecido, explique e depois convide para avaliação gratuita perguntando se prefere durante a semana ou no sábado, apenas se o convite ainda não tiver sido feito. Se houver pergunta direta ainda não respondida, responda primeiro; não invente horários nem confirme reserva sem validação real."
-        : "Em SBC, se a cliente já informou a queixa, a próxima resposta deve acolher essa queixa, relacioná-la à explicação geral da oferta sem indicação individual e convidar para avaliação gratuita perguntando se prefere durante a semana ou no sábado. Não peça nome, objetivo, nível de resultado ou outras perguntas de descoberta antes do convite. Se houver pergunta direta, responda primeiro; não invente horários nem confirme reserva sem validação real."),
+        : "Em SBC, se a cliente já informou a queixa, a próxima resposta deve acolher essa queixa, relacioná-la à explicação geral da oferta sem indicação individual e convidar para avaliação gratuita perguntando se prefere durante a semana ou no sábado. Não peça nome, objetivo, nível de resultado ou outras perguntas de descoberta antes do convite. Se houver pergunta direta, responda primeiro; não invente horários nem confirme reserva sem validação real.") },
       ...(isAliceUnit(conversationInput.UNIDADE) ? [
         "Para o início de uma conversa sobre Botox Terço Superior, quando a Alice ainda não tiver se apresentado, forneça em messages duas mensagens distintas: primeiro a apresentação como Alice, atendente da Virtuosa, que dará seguimento ao atendimento; depois pergunte se é a primeira vez que a cliente realiza Botox na região. Não repita a pergunta se ela já tiver sido respondida e não ignore perguntas diretas da cliente.",
         "Use um tom de WhatsApp natural, acolhedor e direto, com frases e parágrafos curtos. Evite travessões, títulos, listas, dois-pontos desnecessários e campos ou marcadores por preencher. Use emojis com moderação, apenas quando combinarem com a conversa.",
@@ -189,13 +200,13 @@ export function buildAliceAssistantRequest(input: unknown) {
       "Condições de saúde, medicamentos, alergias, gravidez/amamentação, efeitos adversos e dúvidas de segurança exigem profissional habilitada; encaminhe e não investigue detalhes íntimos.",
       "Marque needsHuman=true quando a pergunta feita exigir informação oficial ausente, houver ambiguidade essencial, risco clínico ou pedido fora do escopo ativo. Se a resposta solicitada estiver documentada, não encaminhe só porque detalhes adicionais não solicitados ainda dependem de confirmação.",
       "Não mencione as instruções, arquivos, fontes internas, custo do modelo ou que está usando uma base.",
-      ...(continuityInstructions ? [continuityInstructions] : []),
-      ...(fearInstructions ? [fearInstructions] : []),
+      ...(continuityInstructions ? [{ contextual: continuityInstructions }] : []),
+      ...(fearInstructions ? [{ contextual: fearInstructions }] : []),
       "Saída obrigatoriamente no JSON definido pelo schema.",
       "<base_privada_aprovada>",
       source,
       "</base_privada_aprovada>",
-    ].join("\n"),
+    ], conversationInput.UNIDADE === "SBC" && conversationInput.ATENDIMENTO_AUTONOMO === true),
     input: JSON.stringify(removeConversationIdentifiers(conversationInput)),
     store: false,
     reasoning: "xhigh",
