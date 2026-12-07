@@ -1,3 +1,4 @@
+import { sbcReportedOfferDay } from '#lib/ai-assistant/autonomy/reported-appointment';
 import { SBC_NO_TIME_IN_WINDOW, sbcEvaluationPreferenceOffer, sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
@@ -104,8 +105,10 @@ export function slotsOnExplicitEvaluationDate(selection: string, source: Message
 export function slotsOnRequestedEvaluationDay(messages: readonly Message[], offer: Message | undefined, now: Date) {
   if (!offer || !offer.timestamp || !recent(offer, now) || offer.respondedBy
     || !/^alice(?: \(automação\))?$/iu.test(offer.respondedByName || '')
-    || !['sent', 'delivered', 'read', 'played'].includes(offer.status)
-    || !offer.body.startsWith('Para sua avaliação, posso oferecer:\n') && !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
+    || !['sent', 'delivered', 'read', 'played'].includes(offer.status)) return [];
+  const reportedDay = sbcReportedOfferDay(offer.body);
+  if (reportedDay) return sbcEvaluationOptionsOn(reportedDay, now);
+  if (!offer.body.startsWith('Para sua avaliação, posso oferecer:\n') && !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
   const preceding = messages.slice(0, messages.indexOf(offer));
   const context = sbcRequestedEvaluationOffer(preceding, offer.timestamp);
   if (context?.body !== offer.body) return [];

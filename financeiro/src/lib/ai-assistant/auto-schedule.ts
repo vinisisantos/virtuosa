@@ -1,4 +1,5 @@
 import { aliceMayAttend, autonomousUnit, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
+import { sbcFreeEvaluationSlots, sbcReportedOfferDay } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { osascoEvaluationSlots, OSASCO_EVALUATION_MINUTES } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { after, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
@@ -313,6 +314,11 @@ export async function tryAliceAutoSchedule(params: {
       select: { id: true },
     });
     if (existing) return null;
+    if (sbc && autonomy && sbcReportedOfferDay(currentExchange.offer.body)) {
+      const day = slot.slice(0, 10);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:SBC:" + day}))`;
+      if (!(await sbcFreeEvaluationSlots(day, new Date(), tx)).includes(slot)) return null;
+    }
     if (osasco) {
       const day = slot.slice(0, 10);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:Osasco:" + day}))`;

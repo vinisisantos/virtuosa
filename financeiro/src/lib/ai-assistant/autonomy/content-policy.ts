@@ -1,3 +1,4 @@
+import { isSbcReportedTimeQuestion } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { OSASCO_SATURDAY_CLOSING } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
@@ -40,6 +41,8 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
     return offered.size <= ALICE_MAX_OFFERED_SLOTS;
   };
   for (const message of messages) {
+    // Esta pergunta operacional repete somente a preferência antes de consultar a data.
+    if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
     if (aliceOfferClaimsUnsupportedScarcity(message)) return "unsupported_scarcity";
     let text = withoutSbcAttendanceDescriptions(normalize(message));
     if (osasco) text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");

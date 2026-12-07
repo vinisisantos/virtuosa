@@ -31,6 +31,8 @@ import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
 import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
+import { sbcReportedTimePreference, sbcReportedTimeReply } from "@/lib/ai-assistant/autonomy/reported-appointment";
+import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
@@ -265,7 +267,9 @@ export async function processAliceAutonomousTurn(
     const requestedOffer = !staleScheduling && !context.handoffReason && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
       && !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
       && context.messages.at(-1)?.id === context.source.id ? sbcRequestedEvaluationOffer(context.messages, now(), availableSlots) : null;
-    const requestedDaySlots = requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
+    const reportedTime = !staleScheduling && !bookingFollowup && context.messages.at(-1)?.id === context.source.id
+      ? sbcReportedTimePreference(context, now()) : null;
+    const requestedDaySlots = reportedTime?.day ? sbcEvaluationOptionsOn(reportedTime.day, now()) : requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
       ? requestedOffer.slots : undefined;
     const saveOperationalReply = async (reply: string) => {
       messages = [reply];
@@ -286,9 +290,12 @@ export async function processAliceAutonomousTurn(
         && context.source.id === pending.at(-1)?.id && thanksForQuotedEvaluationAddress(context.messages)) {
         operationalReply = "Por nada! 😊";
       } else if (!context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS) {
+        const reportedReply = reportedTime && (memoryRuntime || !await currentAliceAppointment({
+          conversationId: turn.conversationId, instanceId: turn.instanceId, unidade: "SBC",
+        }, context.conversation.contact.phone, database)) ? await sbcReportedTimeReply(reportedTime, now(), database) : null;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : reportedReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";

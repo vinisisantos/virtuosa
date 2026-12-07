@@ -175,3 +175,52 @@ test('continuidade após rejeição continua sujeita à tomada humana antes do e
     assert.deepEqual(f.state.sends, []);
   } finally { await f.pg.close(); }
 });
+
+test('relato de reserva sem registro guarda as 14h, pergunta só o dia e não agenda', async () => {
+  const f = await fixture();
+  try {
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => {
+      const context = await load(...args);
+      const source = { ...context.source, body: 'Meu horário está marcado pra 14h', timestamp: f.state.clock };
+      return { ...context, source, messages: [{ ...source, id: 'hello', body: 'Bom dia' }, source] };
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.deepEqual(f.state.sends, ['Você mencionou 14h. Para qual dia devo consultar esse horário?']);
+    assert.equal(f.state.generations, 0);
+    assert.equal((await f.readTurn()).appointmentId, null);
+  } finally { await f.pg.close(); }
+});
+
+test('consulta a agenda de SBC no dia informado, preserva o horário e calcula o dia da semana', async () => {
+  const { sbcReportedTimePreference, sbcReportedTimeReply } = await import('../src/lib/ai-assistant/autonomy/reported-appointment.ts');
+  const { ALICE_AUTONOMY_INSTANCE_ID: instanceId } = await import('../src/lib/ai-assistant/autonomy/policy.ts');
+  const now = new Date('2026-12-07T18:45:00Z');
+  const source = body => ({ id: 'choice', fromMe: false, type: 'text', timestamp: now, body });
+  const ctx = (...messages) => ({ conversation: { instance: { id: instanceId } }, prompt: { UNIDADE: 'SBC' },
+    source: messages.at(-1), messages });
+  const askDay = { fromMe: true, body: 'Você mencionou 14h. Para qual dia devo consultar esse horário?',
+    status: 'delivered', respondedByName: 'Alice', timestamp: now };
+  for (const context of [ctx(source('Meu horário está marcado para quarta-feira, dia 09/12, às 14h')),
+    ctx(askDay, source('Quarta, dia 09/12')), ctx(source('quarta, 09/12'),
+      { ...askDay, body: 'Qual horário fica melhor nesse dia?' }, source('Meu horário está marcado pra 14h'))]) {
+    const preference = sbcReportedTimePreference(context, now);
+    assert.deepEqual(preference, { day: '2026-12-09', time: '14:00' });
+    for (const busy of [false, true]) {
+      const db = { agendamento: { findMany: async ({ where }) => {
+        assert.equal(where.unit, 'SBC');
+        return busy ? [{ startTime: new Date('2026-12-09T17:00:00Z') }] : [];
+      } } };
+      const reply = await sbcReportedTimeReply(preference, now, db);
+      assert.match(reply, busy ? /quarta-feira, 09\/12\/2026, há vaga para avaliação às 13h30/ : /quarta-feira, 09\/12\/2026, há vaga para avaliação às 14h/);
+      assert.equal(aliceAutonomySchedulingFailure([reply], now, context.prompt), null);
+      assert.match(reply, /Quer que eu agende\?/u);
+    }
+  }
+  assert.equal(sbcReportedTimePreference(ctx(source('Não tenho horário marcado às 14h')), now), null);
+  assert.equal(sbcReportedTimePreference(ctx(source('Meu horário está marcado às 14h. Quanto fica?')), now), null);
+  assert.deepEqual(sbcReportedTimePreference(ctx(askDay, source('Terça, dia 09/12')), now), { day: null, time: '14:00' });
+  assert.deepEqual(sbcReportedTimePreference(ctx(source('Meu horário está marcado às 14:30')), now), { day: null, time: '14:30' });
+  assert.equal(sbcReportedTimePreference(ctx(source('Prefiro terça às 14h')), now), null);
+  assert.equal(aliceAutonomySchedulingFailure(['Você mencionou 14h. Para qual dia devo consultar esse horário? Está confirmado!'], now, { UNIDADE:'SBC' }), 'clock_requires_date');
+});

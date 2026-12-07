@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import * as weekend from "../src/lib/ai-assistant/autonomy/unit-window.ts";
+import * as reportedAppointment from "../src/lib/ai-assistant/autonomy/reported-appointment.ts";
 import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
@@ -69,7 +70,7 @@ function fixture(options = {}) {
     },
     aliceAutonomousTurn: { updateMany: async ({ data }) => { state.turnPatch = data; return { count: options.changedClaimAtBooking ? 0 : 1 }; } },
     $executeRaw: async () => {},
-    agendamento: { findMany: async ({where}) => { assert.equal(where.unit, "Osasco"); return options.occupied || []; }, findFirst: async ({ where }) => {
+    agendamento: { findMany: async ({where}) => { assert.equal(where.unit, unit); return options.occupied || []; }, findFirst: async ({ where }) => {
       assert.equal(where.notes.contains, '[pipelineDealId:deal]', 'consulta não bloqueia o horário ocupado por outra cliente');
       return options.existingAppointment || state.appointment;
     } },
@@ -117,6 +118,7 @@ function fixture(options = {}) {
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
     "@/lib/ai-assistant/autonomy/unit-window": weekend,
     "@/lib/ai-assistant/autonomy/osasco-agenda": localAgenda,
+    "@/lib/ai-assistant/autonomy/reported-appointment": reportedAppointment,
     "@/lib/ai-assistant/autonomy/policy": autonomyPolicy,
     "@/lib/ai-assistant/policy": assistantPolicy,
     "@/lib/ai-assistant/autonomy/booking-authorization": { validateAliceBookingClaim: async () => options.claimValid !== false },
@@ -639,4 +641,16 @@ test("SBC não registra telefone, nome de terceiro ou contato alterado durante a
   assert.equal((await changed.run()).status, "review");
   assert.equal(changed.state.appointment, null);
   assert.equal(changed.state.sent, 0);
+});
+
+test("SBC registra a oferta das 14h só após aceite e revalidação da vaga", async () => {
+  const sample = { now: "2026-12-07T18:45:00Z", autonomy: true,
+    offerBody: "Para quarta-feira, 09/12/2026, há vaga para avaliação às 14h. Quer que eu agende?", replyBody: "Sim" };
+  const open = fixture(sample);
+  assert.equal((await open.run()).status, "booked");
+  assert.equal(open.state.appointment.startTime.toISOString(), "2026-12-09T17:00:00.000Z");
+  const busy = fixture({ ...sample, occupied: [{ startTime: new Date("2026-12-09T17:00:00Z") }] });
+  assert.equal((await busy.run()).status, "review");
+  assert.equal(busy.state.appointment, null);
+  assert.equal(busy.state.sent, 0);
 });
