@@ -1,7 +1,7 @@
 type AliceDocument = { path: string; content: string };
 import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING, type PinkFridaySbcOffer } from "../pink-friday-sbc.ts";
 
-const CORE_DOCUMENTS = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"];
+export const CORE_DOCUMENTS = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"];
 const SBC_MANUAL = "knowledge/manual-atendimento-sbc.md";
 const GENERAL_DOCUMENTS = [
   "knowledge/clinic.md",

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLAUDE_MODEL } from "@/lib/ai-assistant/claude-provider";
+import { CLAUDE_MODEL, serializeAutonomousClaudeRequest } from "@/lib/ai-assistant/claude-provider";
 import { aliceAutonomyCostMicroUsd, aliceAutonomyResponseClaimsBooking, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceStructuredDraftSchema, aliceStructuredOutputSchema, type AliceStructuredOutput } from "@/lib/alice/schema";
 import { splitAliceMessageParts } from "@/lib/alice/message-parts";
@@ -54,7 +54,7 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
 
   let payloads: string[];
   try {
-    payloads = [false, true].map((repair) => JSON.stringify(buildAliceStructuredRequest(context, repair)));
+    payloads = [false, true].map((repair) => serializeAutonomousClaudeRequest(buildAliceStructuredRequest(context, repair), context.prompt));
   } catch (error) {
     if (error instanceof AliceStructuredRequestError) return handoff(error.code);
     throw error;

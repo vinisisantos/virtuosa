@@ -1,3 +1,4 @@
+import { CORE_DOCUMENTS } from "@/lib/ai-assistant/alice-knowledge-selection";
 import { AiAssistantError } from "@/lib/ai-assistant/policy";
 import { buildAliceAssistantRequest, parseGeneration, type AiAssistantUsage } from "@/lib/ai-assistant/provider";
 
@@ -20,6 +21,29 @@ export function buildClaudeRequest(input: unknown) {
       required: ["response", "messages", "confidence", "needsHuman", "usedKnowledge"],
     } } },
   };
+}
+
+/** Marca somente o prefixo comum da base de SBC. Os dados da conversa ficam na parte variável. */
+export function serializeAutonomousClaudeRequest(request: { system: string }, input: unknown) {
+  const plain = JSON.stringify(request);
+  const prompt = input as { UNIDADE?: string; ATENDIMENTO_AUTONOMO?: boolean;
+    BASE_ALICE?: { documents?: { source?: string; content?: string }[] } } | null;
+  if (prompt?.UNIDADE !== "SBC" || prompt.ATENDIMENTO_AUTONOMO !== true) return plain;
+  const docs = prompt.BASE_ALICE?.documents;
+  if (!Array.isArray(docs) || !CORE_DOCUMENTS.every((path, i) => docs[i]?.source === path && typeof docs[i].content === "string")) return plain;
+  const marker = "\n<base_privada_aprovada>\n";
+  const knowledgeAt = request.system.indexOf(marker);
+  if (knowledgeAt < 0) return plain;
+  // Procura o conjunto completo serializado para jamais marcar um documento variável por engano.
+  const group = JSON.stringify(docs.slice(0, CORE_DOCUMENTS.length)).slice(1, -1);
+  const coreAt = request.system.indexOf(group, knowledgeAt + marker.length);
+  if (coreAt < 0) return plain;
+  const end = coreAt + group.length;
+  const body = JSON.stringify({ ...request, system: [
+    { type: "text", text: request.system.slice(0, end), cache_control: { type: "ephemeral" } },
+    { type: "text", text: request.system.slice(end) },
+  ] });
+  return Buffer.byteLength(body, "utf8") <= 80_000 ? body : plain;
 }
 
 export async function generateClaudeReply(input: unknown, usage: AiAssistantUsage) {

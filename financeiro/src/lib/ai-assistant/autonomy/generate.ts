@@ -1,4 +1,4 @@
-import { buildClaudeRequest } from "@/lib/ai-assistant/claude-provider";
+import { buildClaudeRequest, serializeAutonomousClaudeRequest } from "@/lib/ai-assistant/claude-provider";
 import { parseGeneration, normalizeAiAssistantMessageLayout } from "@/lib/ai-assistant/provider";
 import { personalizeAiAssistantResponse } from "@/lib/ai-assistant/privacy";
 import { isSbcOpeningSequenceContext } from "@/lib/ai-assistant/message-sequence";
@@ -56,7 +56,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
       ? questions.map((question) => question && typeof question === "object" && "text" in question ? question.text : "").join("\n") : "" }] });
     if (fear) request.system += `\n${fear}`;
   }
-  const body = JSON.stringify(request);
+  const body = serializeAutonomousClaudeRequest(request, context.prompt);
   if (Buffer.byteLength(body, "utf8") > 80_000) throw new Error("context_too_large");
   const startedAt = Date.now();
   const response = await fetcher("https://api.anthropic.com/v1/messages", {
