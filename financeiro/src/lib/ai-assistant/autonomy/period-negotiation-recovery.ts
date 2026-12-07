@@ -47,12 +47,12 @@ function prepareContinuation(history: Message[], now: Date) {
 /** Somente ativação individual autenticada: acrescenta uma saída, sem apagar o envio aceito nem reiniciar geração. */
 export async function recoverAlicePeriodNegotiation(conversationId: string, operator: string,
   database: Prisma.TransactionClient, now: Date) {
-  if (!operator) return false;
+  if (!operator) return null;
   const history = await database.whatsAppMessage.findMany({ where: { conversationId, status: { not: "deleted" } },
     select: { id: true, messageId: true, body: true, fromMe: true, type: true, status: true, respondedBy: true,
       respondedByName: true, timestamp: true, createdAt: true }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 3 });
   const prepared = prepareContinuation(history.reverse(), now);
-  if (!prepared) return false;
+  if (!prepared) return null;
   const { offer, source, previous, response, period } = prepared;
   const [turn, memory, conversation] = await Promise.all([
     database.aliceAutonomousTurn.findUnique({ where: { conversationId_sourceMessageId: { conversationId, sourceMessageId: source.id } } }),
@@ -64,9 +64,9 @@ export async function recoverAlicePeriodNegotiation(conversationId: string, oper
     || turn.error || turn.attempts !== 1 || turn.nextMessageIndex !== 1 || turn.appointmentId || turn.claimToken
     || turn.messagesJson !== null || +turn.firstSentAt! !== +previous.timestamp
     || JSON.stringify(turn.providerMessageIds) !== JSON.stringify([previous.messageId])
-    || memory?.escalarHumano || memory?.saudeObservacoes || !conversation?.contact.phone) return false;
+    || memory?.escalarHumano || memory?.saudeObservacoes || !conversation?.contact.phone) return null;
   if (await currentAliceAppointment({ conversationId, instanceId: ALICE_AUTONOMY_INSTANCE_ID, unidade: "SBC" },
-    conversation.contact.phone, database)) return false;
+    conversation.contact.phone, database)) return null;
   // O lock da ativação serializa retomadas; a condição final protege também eventos que chegaram durante as leituras.
   const count = await database.$executeRaw`
     UPDATE "AliceAutonomousTurn" t SET status='queued',"availableAt"=${now},"completedAt"=NULL,
@@ -92,9 +92,9 @@ export async function recoverAlicePeriodNegotiation(conversationId: string, oper
       AND NOT EXISTS (SELECT 1 FROM "AliceAutonomousTurn" WHERE "conversationId"=${conversationId} AND status IN ('queued','processing','sending'))
       AND NOT EXISTS (SELECT 1 FROM "LeadMemory" WHERE "conversationId"=${conversationId}
         AND ("escalarHumano" OR "saudeObservacoes" IS NOT NULL))`;
-  if (!count) return false;
+  if (!count) return null;
   await database.auditLog.create({ data: { userName: "Operador do CRM", unit: "SBC",
     action: "alice_period_negotiation_recovery", entity: "AliceAutonomousTurn", entityId: turn.id,
     details: JSON.stringify({ reason: "period_question_misclassified", operatorId: operator, period, continuationIndex: 1 }) } });
-  return true;
+  return turn.id;
 }

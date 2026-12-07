@@ -393,6 +393,28 @@ test("claim só assume uma entrada vencida da caixa autorizada e bloqueia outro 
   } finally { await pg.close(); }
 });
 
+test("ativação manual assume a fonte exata, respeita o intervalo de falha e divide a trava com o cron", async () => {
+  const { pg, adapter } = await database();
+  const scope = { instanceId: ALICE_AUTONOMY_INSTANCE_ID };
+  const target = { id: "activated", from: "activation" };
+  try {
+    await insertTurn(pg, { ...scope, id: "older", sourceMessageId: "older", conversationId: "earlier-chat" });
+    await insertTurn(pg, { ...scope, id: target.id, sourceMessageId: "current" });
+    await pg.query(`INSERT INTO "AppSetting" (id, key, value) VALUES ('cooldown','alice_autonomous_sbc_worker_state_v1',$1)`,
+      [JSON.stringify({ blockedUntil: new Date(Date.now() + 60_000).toISOString() })]);
+    assert.equal(await claimAliceAutonomousTurn(adapter, target), null);
+    await pg.query(`UPDATE "AppSetting" SET value='{}' WHERE id='cooldown'`);
+    assert.equal(await claimAliceAutonomousTurn(adapter, { ...target, from: "continuation" }), null);
+    const claim = await claimAliceAutonomousTurn(adapter, target);
+    assert.equal(claim.turn.id, target.id);
+    assert.equal(claim.turn.attempts, 1);
+    assert.equal(await claimAliceAutonomousTurn(adapter, target), null);
+    assert.equal(await claimAliceAutonomousTurn(adapter), null);
+    await pg.query(`UPDATE "AliceAutonomousTurn" SET status='sent' WHERE id='activated'`);
+    assert.equal((await claimAliceAutonomousTurn(adapter)).turn.id, "older");
+  } finally { await pg.close(); }
+});
+
 test("retomada recente de horário sem escolha exata não repete reserva nem ultrapassa 100 horas", async () => {
   const now = new Date("2026-11-10T18:00:00.000Z");
   const { pg, adapter } = await database({ memory: true });

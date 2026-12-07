@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { getUserFromHeaders } from "@/lib/auth";
 import { requireAliceAuthorizedUser } from "@/lib/ai-assistant/access";
 import { prisma } from "@/lib/db";
@@ -14,6 +14,7 @@ import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-as
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { pauseAliceForHuman } from "@/lib/ai-assistant/autonomy/queue";
 import { activateAliceConversation } from "@/lib/ai-assistant/autonomy/activate";
+import { dispatchActivatedAliceTurn } from "@/lib/ai-assistant/autonomy/worker";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -133,8 +134,9 @@ export async function PATCH(req: NextRequest) {
         if (!config.enabled || !config.activatedAt || !aliceAutonomyRuntimeStatus().ready) {
           throw new AiAssistantError("O atendimento autônomo precisa estar ativo e disponível no painel da Alice.", 409);
         }
-        await activateAliceConversation(conversationId, accessibleConversation, user.userId, new Date(config.activatedAt),
+        const turnId = await activateAliceConversation(conversationId, accessibleConversation, user.userId, new Date(config.activatedAt),
           targetMessageIdFrom(input.expectedSourceMessageId));
+        if (turnId) after(() => dispatchActivatedAliceTurn(req, turnId));
         return NextResponse.json({ mode });
       } else if (accessibleConversation.aiMode === "agent") {
         await pauseAliceForHuman(conversationId, prisma, accessibleConversation.instanceId);

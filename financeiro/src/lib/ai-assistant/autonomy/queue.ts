@@ -13,6 +13,7 @@ import { phoneLookupKey } from "@/lib/phone";
 import { manualOnlyPhoneKey } from "@/lib/manual-only-contact";
 import { selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
+import { ALICE_AUTONOMY_WORKER_STATE_KEY } from "@/lib/ai-assistant/autonomy/scheduler";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_LEASE_MS, aliceAutonomyAvailableAt,
   ALICE_AUTONOMY_RECOVERY_WINDOW_MS, aliceAutonomyConversationEligible, aliceCanContinueAfterSoftHandoff, aliceRetryAttemptLimit } from "@/lib/ai-assistant/autonomy/policy";
 
@@ -419,7 +420,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     return { queued: turn.status === "queued", turnId: turn.id, reason: turn.status };
 }
 
-export async function claimAliceAutonomousTurn(database = prisma, turnId?: string) {
+export async function claimAliceAutonomousTurn(database = prisma, target?: { id: string; from: "activation" | "continuation" }) {
   const token = randomUUID();
   return database.$transaction(async (tx) => {
     const gate = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "AppSetting" WHERE key = ${ALICE_AUTONOMY_CONFIG_KEY} FOR UPDATE SKIP LOCKED`);
@@ -431,7 +432,11 @@ export async function claimAliceAutonomousTurn(database = prisma, turnId?: strin
       WHERE q.status = 'queued' AND q."availableAt" <= NOW() AND (q."instanceId" = ${ALICE_AUTONOMY_INSTANCE_ID} OR
         (q."instanceId" = ${LEADS_OSASCO_INSTANCE_ID} AND q.unit='Osasco' AND q.origin='inbound'
          AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
-        ${turnId ? Prisma.sql`AND q.id=${turnId} AND q."nextMessageIndex">0` : Prisma.empty}
+        ${target ? Prisma.sql`AND q.id=${target.id}` : Prisma.empty}
+        ${target?.from === "continuation" ? Prisma.sql`AND q."nextMessageIndex">0` : Prisma.empty}
+        ${target?.from === "activation" ? Prisma.sql`AND q."instanceId"=${ALICE_AUTONOMY_INSTANCE_ID} AND q.unit='SBC'
+          AND NOT EXISTS (SELECT 1 FROM "AppSetting" WHERE key=${ALICE_AUTONOMY_WORKER_STATE_KEY}
+            AND NULLIF(value::jsonb->>'blockedUntil','')::timestamptz>NOW())` : Prisma.empty}
         AND ${Prisma.raw(aliceWorkerCapacitySql("q"))}
       ORDER BY CASE WHEN q."nextMessageIndex">0 THEN 0 WHEN q.origin='inbound' THEN 1 ELSE 2 END,
         q."availableAt", q."createdAt", q.id FOR UPDATE SKIP LOCKED LIMIT 1

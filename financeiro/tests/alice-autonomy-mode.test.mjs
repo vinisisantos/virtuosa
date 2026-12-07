@@ -6,7 +6,8 @@ import { ALICE_AUTONOMY_INSTANCE_ID } from "../src/lib/ai-assistant/autonomy/pol
 
 const state = globalThis.aliceModeTest = {};
 const replacements = {
-  "next/server": `export {NextRequest,NextResponse} from ${JSON.stringify(import.meta.resolve("next/server.js"))};`,
+  "next/server": `export {NextRequest,NextResponse} from ${JSON.stringify(import.meta.resolve("next/server.js"))};
+    export const after=(task)=>globalThis.aliceModeTest.after.push(task);`,
   "@/lib/db": "export const prisma=globalThis.aliceModeTest.db;",
   "@/lib/auth": "export const getUserFromHeaders=()=>globalThis.aliceModeTest.user;",
   "@/lib/ai-assistant/access": "export function requireAliceAuthorizedUser(){}",
@@ -15,6 +16,7 @@ const replacements = {
   "@/lib/ai-assistant/runtime": "export function requireAliceLiveRuntime(){}",
   "@/lib/ai-assistant/autonomy/config": "export async function loadAliceAutonomyConfig(){return {enabled:globalThis.aliceModeTest.enabled,activatedAt:new Date().toISOString()};} export const aliceAutonomyRuntimeStatus=()=>({ready:globalThis.aliceModeTest.ready});",
   "@/lib/ai-assistant/autonomy/queue": "const s=globalThis.aliceModeTest; export async function pauseAliceForHuman(){s.events.push('pause');} export async function lockAliceQueue(){} export async function enqueueAliceTurnInTransaction(input){s.events.push(input);return s.enqueueResult;} export const enqueueAliceAutonomousTurn=enqueueAliceTurnInTransaction;",
+  "@/lib/ai-assistant/autonomy/worker": "export async function dispatchActivatedAliceTurn(_req,id){globalThis.aliceModeTest.dispatched.push(id);}",
 };
 registerHooks({ resolve(specifier, context, next) {
   if (replacements[specifier]) return { url: `data:text/javascript,${encodeURIComponent(replacements[specifier])}`, shortCircuit: true };
@@ -30,14 +32,15 @@ state.db = {
     updateMany: async ({ data }) => { state.events.push(`mode:${data.aiMode}`); return { count: 1 }; },
   },
   whatsAppMessage: { findFirst: async () => state.latest },
-  aliceAutonomousTurn: { findUnique: async () => null },
+  aliceAutonomousTurn: { findUnique: async () => null, updateMany: async (input) => { state.released.push(input); return { count: 1 }; } },
 };
 const { PATCH } = await import("../src/app/api/crm/ai-assistant/suggestions/route.ts");
 beforeEach(() => {
   state.user = { userId: "operator" }; state.enabled = true; state.ready = true; state.events = [];
   state.access = { unit: "SBC", conversation: { instanceId: ALICE_AUTONOMY_INSTANCE_ID, aiMode: "suggestions" } };
   state.latest = { id: "internal-message", timestamp: new Date(), fromMe: false };
-  state.enqueueResult = { queued: true, reason: "queued" };
+  state.enqueueResult = { queued: true, reason: "queued", turnId: "pending-turn" };
+  state.after = []; state.released = []; state.dispatched = [];
 });
 const mode = (value, pin) => PATCH(new NextRequest("https://example.test/api/crm/ai-assistant/suggestions", {
   method: "PATCH", body: JSON.stringify({ conversationId: "conversation", action: "mode", mode: value, expectedSourceMessageId: pin }),
@@ -59,6 +62,30 @@ test("PATCH exige usuário e ativação explícita enfileira só a fonte interna
   assert.equal(state.events[0], "mode:agent");
   assert.equal(state.events[1].sourceMessageId, "internal-message");
   assert.equal(state.events[1].instanceId, ALICE_AUTONOMY_INSTANCE_ID);
+});
+
+test("ativação de SBC libera o turno na transação e tenta processá-lo sem aguardar o cron", async () => {
+  const clickedAt = new Date();
+  assert.equal((await mode("agent", "internal-message")).status, 200);
+  assert.equal(state.released.length, 1);
+  assert.equal(state.released[0].where.id, "pending-turn");
+  assert.equal(state.released[0].where.status, "queued");
+  const readyAt = state.released[0].data.availableAt;
+  assert.ok(readyAt >= clickedAt && readyAt <= new Date());
+  assert.equal(state.after.length, 1);
+  assert.deepEqual(state.dispatched, []);
+  await state.after[0]();
+  assert.deepEqual(state.dispatched, ["pending-turn"]);
+});
+
+test("ativação não dispara respostas quando a equipe já respondeu ou o turno já está processando", async () => {
+  state.latest.fromMe = true;
+  assert.equal((await mode("agent")).status, 200);
+  state.latest.fromMe = false;
+  state.enqueueResult = { queued: false, reason: "processing", turnId: "pending-turn" };
+  assert.equal((await mode("agent")).status, 200);
+  assert.deepEqual(state.released, []);
+  assert.deepEqual(state.after, []);
 });
 
 test("PATCH para assumir atendimento cancela pendências antes de mudar o modo", async () => {

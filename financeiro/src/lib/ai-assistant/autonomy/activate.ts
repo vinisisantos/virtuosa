@@ -41,8 +41,9 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
           throw new AiAssistantError("Confira a mensagem pendente e o acompanhamento da conversa antes de retomar.", 409);
         }
       }
-      return;
+      return null;
     }
+    let pendingTurnId: string | null = null;
     if (latest && !latest.fromMe) {
       const existing = await tx.aliceAutonomousTurn.findUnique({
         where: { conversationId_sourceMessageId: { conversationId, sourceMessageId: latest.id } },
@@ -96,12 +97,20 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
           ? "A Alice não retomou a mensagem. Confira o agendamento vinculado à conversa antes de responder."
           : "A Alice não retomou a mensagem pendente. Confira o histórico e o acompanhamento antes de responder.", 409);
       }
+      if (turn.queued && turn.turnId) {
+        await tx.aliceAutonomousTurn.updateMany({
+          where: { id: turn.turnId, conversationId, instanceId: prior.instanceId, status: "queued", availableAt: { gt: now } },
+          data: { availableAt: now },
+        });
+        pendingTurnId = turn.turnId;
+      }
     }
     if (prior.aiMode === "manual" && prior.aiModeUpdatedBy === operator && latest?.fromMe
       && !latest.respondedBy && latest.respondedByName === "Alice" && isSbcBookingChoiceClarification(latest.body)) {
-      await recoverAlicePeriodNegotiation(conversationId, operator, tx, now);
+      pendingTurnId = await recoverAlicePeriodNegotiation(conversationId, operator, tx, now);
     }
     // A alteração do modo e a retomada são atômicas. Em caso de bloqueio, preservamos também a pausa da memória.
     await clearAliceEscalationOnResume({ conversationId, instanceId: prior.instanceId, unidade: "SBC" }, tx);
+    return pendingTurnId;
   }, { timeout: 10_000 });
 }
