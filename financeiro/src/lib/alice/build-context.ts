@@ -1,7 +1,7 @@
 import { Prisma, type LeadMemory } from "@prisma/client";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { containsPersonalPresentation } from "@/lib/alice/presentation-filter";
-import { resolveAiAssistantContactName } from "@/lib/ai-assistant/privacy";
+import { resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
 import { aliceContinuityQuestionKeys, type AliceContinuityControls } from "@/lib/alice/context-controls";
 import type { AliceMemoryScope } from "@/lib/alice/memory-input";
 import { isEmptySecretEncryptedEnvelope } from "@/lib/whatsapp/message-content";
@@ -60,10 +60,11 @@ function orderedHistory(input: AliceContextInput): AliceContextMessage[] {
 function memoryData(memory: LeadMemory | null): Prisma.InputJsonObject {
   if (!memory) return {};
   const data: Record<string, Prisma.InputJsonValue | null> = {};
-  for (const key of ["nome", "campanhaOrigem", "procedimentoInteresse", "queixaPrincipal", "saudeObservacoes", "precoInformado", "resumo", "motivoEscalonamento"] as const) {
+  if (resolveSbcAliceContactName(memory.nome)) data.nome = memory.nome;
+  for (const key of ["campanhaOrigem", "procedimentoInteresse", "queixaPrincipal", "saudeObservacoes", "precoInformado", "resumo", "motivoEscalonamento"] as const) {
     if (memory[key]?.trim()) data[key] = memory[key];
   }
-  data.nomeConfirmado = memory.nomeConfirmado;
+  data.nomeConfirmado = Boolean(data.nome && memory.nomeConfirmado);
   data.precoPerguntado = memory.precoPerguntado;
   data.escalarHumano = memory.escalarHumano;
   if (memory.primeiraVez !== null) data.primeiraVez = memory.primeiraVez;
@@ -111,7 +112,7 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
   const appointment = input.appointment;
   if (appointment && (appointment.conversationId !== input.scope.conversationId || appointment.unidade !== "SBC"
     || !["AGENDADO", "CONFIRMADO"].includes(appointment.state) || !validDate(appointment.date))) throw new AliceContextError("invalid_appointment");
-  const name = [input.contactName, memory?.nome].find((value) => resolveAiAssistantContactName(value))?.trim() || null;
+  const name = [input.contactName, memory?.nome].find((value) => resolveSbcAliceContactName(value))?.trim() || null;
   const controls: AliceContinuityControls = {
     version: 1, presentationAt: presentationAt?.toISOString() || null, nameKnown: Boolean(name),
     complaintKnown: Boolean(memory?.queixaPrincipal?.trim()), firstTimeKnown: memory?.primeiraVez != null,

@@ -603,11 +603,11 @@ test("Osasco conclui uma única avaliação na agenda e na caixa locais durante 
 test("SBC pergunta o nome quando o cadastro contém o telefone e aproveita o aceite ao receber o nome", async () => {
   const options = { autonomy: true, clientName: "5511999999999", now: "2026-12-02T15:00:00Z",
     slot: "2026-12-03T15:00", offerBody: "Na quinta, 03/12, temos 15h. Pode ser?", replyBody: "Pode sim" };
-  const first = fixture(options);
+  const first = fixture({ ...options, contactName: "+55 (11) 99999-9999" });
   assert.equal((await first.run()).missingClientName, true);
   assert.equal(first.state.appointment, null);
   const f = fixture({...options, afterOffer: [{fromMe:false, body:"Pode sim"},
-    {fromMe:true, body:nameReply.SBC_EVALUATION_NAME_QUESTION}], replyBody:"Meu nome é Ana Lúcia"});
+    {fromMe:true, body:nameReply.SBC_PENDING_NAME_QUESTION}], replyBody:"Meu nome é Ana Lúcia"});
   assert.equal((await f.run()).status, "booked");
   assert.equal(f.state.clientPatch.name, "Ana Lúcia");
   assert.equal(f.state.contactPatch.name, "Ana Lúcia");

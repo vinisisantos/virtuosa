@@ -139,3 +139,43 @@ test("recuperação orienta períodos reais e continuidade pela própria Alice n
   });
   assert.equal(called,true);
 });
+
+test("SBC oferece alternativas no dia e período pedidos antes de usar o modelo ou reservar", async () => {
+  const { buildSbcEvaluationOptions, deriveSbcEvaluationChoice } = await import("../src/lib/ai-assistant/sbc-scheduling-policy.ts");
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const grid = buildSbcEvaluationOptions(f.state.clock);
+    const first = grid.find(slot => slot.endsWith("T10:00") && new Date(slot.slice(0, 10) + "T12:00:00Z").getUTCDay() !== 6);
+    const key = first.slice(0, 10);
+    const date = key.split("-").reverse().join("/");
+    const source = { ...context(`Em ${date}, consigo ir às 9h. Se ainda estiver fechado, que horários de manhã vocês têm?`).source,
+      id: f.claim.turn.sourceMessageId, timestamp: f.state.clock };
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await load(...args), source, messages: [source],
+      prompt: { UNIDADE: "SBC", HORARIOS_SBC: grid } });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.equal(f.state.sends.length, 1);
+    const [reply] = f.state.sends;
+    assert.ok(reply.includes(date), reply);
+    assert.match(reply, /10h ou 10h30/u);
+    assert.doesNotMatch(reply, /qual per[ií]odo|confirmad|reservad/iu);
+    assert.equal(deriveSbcEvaluationChoice({ offer: {body:reply, fromMe:true, status:"sent"},
+      reply: {body:"Às 10h30", fromMe:false, status:"received"}, now:f.state.clock }), key + "T10:30");
+    assert.equal(f.state.generations, 0);
+    assert.equal((await f.readTurn()).appointmentId, null);
+  } finally { await f.pg.close(); }
+});
+
+test("a oferta respeita a grade, a unidade e dúvidas adicionais no mesmo pedido", () => {
+  const at = new Date("2026-12-07T15:00:00Z");
+  const c = context("Na terça, 08/12, consigo ir às 9h. Se ainda estiver fechado, que horários de manhã vocês têm?", "Sou a Alice.");
+  c.source.timestamp = at;
+  c.prompt.HORARIOS_SBC = ["2026-12-08T10:30", "2026-12-08T14:00"];
+  const reply = sbcOutOfHoursReply(c, at);
+  assert.match(reply, /08\/12\/2026.*10h30/u);
+  assert.doesNotMatch(reply, /14h|qual per[ií]odo/iu);
+  assert.ok(aliceAutonomySchedulingTextValid([reply], at, c.prompt));
+  assert.equal(sbcOutOfHoursReply({ ...c, prompt: { ...c.prompt, UNIDADE: "Osasco" } }, at), null);
+  c.source.body += " E qual é o preço?";
+  assert.equal(sbcOutOfHoursReply(c, at), null);
+});

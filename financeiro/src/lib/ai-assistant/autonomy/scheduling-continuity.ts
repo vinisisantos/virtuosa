@@ -1,4 +1,5 @@
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
+import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
@@ -6,7 +7,7 @@ const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic
 export const asksAboutPriceOrPayment = /\b(?:precos?|valor(?:es)?|orcamento|quanto (?:custa|fica|sai|e|que e)|parcel\w*|cartao|pagamento|pix|boleto|juros|desconto|(?:quantas|qtas) vezes|passar o calor)\b/u;
 
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */
-export function sbcSchedulingContinuityReply(context: AliceAutonomousContext) {
+export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, now = new Date()) {
   if (context.prompt.UNIDADE !== "SBC" || context.conversation.instance.id !== ALICE_AUTONOMY_INSTANCE_ID
     || context.handoffReason || context.bookingFollowup || context.memoryRuntime?.guard.fear
     || context.memoryRuntime?.guard.appointment || context.prompt.DADOS_AGENDA_ATUAIS) return null;
@@ -21,6 +22,14 @@ export function sbcSchedulingContinuityReply(context: AliceAutonomousContext) {
   const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
   if (!clinic) return null;
   const wantsAddress = /\b(?:endereco|localizacao|onde fica|(?:fica|ficam) (?:onde|aonde))\b/u.test(text);
+  const periods = aliceEvaluationAllowedPeriods(context.prompt, now);
+  if (periods.size === 1) {
+    const when = periods.has("morning") ? "de manhã" : periods.has("afternoon") ? "à tarde" : "à noite";
+    const hasDay = /\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|\d{1,2}\/\d{1,2})\b/u.test(text)
+      && !/\bsegunda a sexta\b/u.test(text);
+    const question = hasDay ? `Qual horário ${when} funciona para você nesse dia?` : `Qual dia funciona para você fazer a avaliação ${when}?`;
+    return wantsAddress ? `Ficamos na ${clinic.address}.\n\n${question}` : question;
+  }
   const question = /\b(?:durante a semana|dias uteis|segunda a sexta)\b/u.test(text)
     ? "Qual dia da semana e período ficam melhores para você fazer sua avaliação?"
     : /\bsabado\b/u.test(text) ? "Qual período do sábado fica melhor para você fazer sua avaliação?"

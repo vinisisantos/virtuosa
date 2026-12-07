@@ -1,5 +1,5 @@
 import { saoPauloDateKey } from "#lib/date-filter";
-import { SBC_EVALUATION_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
+import { SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
 import { prepareSbcAttendanceReply } from "@/lib/ai-assistant/autonomy/attendance-reply";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import type { NextRequest } from "next/server";
@@ -309,7 +309,7 @@ export async function processAliceAutonomousTurn(
             await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_rejected", entity: "AliceAutonomousTurn",
               entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: booking.reason }) } });
           } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
-          const nameQuestion = SBC_EVALUATION_NAME_QUESTION;
+          const nameQuestion = turn.unit === "SBC" ? SBC_PENDING_NAME_QUESTION : SBC_EVALUATION_NAME_QUESTION;
           const question = booking.missingClientName ? nameQuestion : booking.procedureQuestion;
           if (!question) return human("model_requested", "booking_requires_review");
           if (!await saveOperationalReply(question)) return "skipped";
@@ -403,7 +403,7 @@ export async function processAliceAutonomousTurn(
     if (schedulingFailure) {
       if (bookingFollowup) return human("model_requested", "booking_followup_invalid_content");
       const continuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
-        ? sbcSchedulingContinuityReply(context) : null;
+        ? sbcSchedulingContinuityReply(context, now()) : null;
       await auditSchedulingFailure("initial", schedulingFailure, Boolean(continuation));
       if (continuation) {
         if (!await deps.validate(turn, token, "processing", database)) {

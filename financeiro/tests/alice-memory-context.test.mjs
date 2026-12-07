@@ -66,9 +66,15 @@ test("nome atual do cadastro prevalece sobre memória antiga e telefone não vir
   const prompt = buildAliceContext(contextInput({ contactName: "Nome Atual 🍀", memory: memory({ nome: "Nome Antigo" }) }));
   assert.equal(prompt.CONTATO.nome, "Nome Atual 🍀");
   assert.equal(prompt.MEMORIA_CLIENTE.nome, "Nome Antigo");
-  const unknown = buildAliceContext(contextInput({ contactName: "5511900000000" }));
-  assert.equal(readAliceContinuityControls(unknown).nameKnown, false);
-  assert.equal(unknown.CONTATO.nome, null);
+  for (const phone of ["5511900000000", "+55 (11) 90000-0000", "Lead WhatsApp (11) 9000-0000"]) {
+    const unknown = buildAliceContext(contextInput({ contactName: phone, memory: memory({ nome: phone, nomeConfirmado: true }) }));
+    assert.equal(readAliceContinuityControls(unknown).nameKnown, false);
+    assert.equal(unknown.CONTATO.nome, null);
+    assert.equal(unknown.MEMORIA_CLIENTE.nome, undefined);
+    assert.equal(unknown.MEMORIA_CLIENTE.nomeConfirmado, false);
+  }
+  const known = buildAliceContext(contextInput({ contactName: "5511900000000", memory: memory({ nome: "Bia Lima", nomeConfirmado: true }) }));
+  assert.equal(known.CONTATO.nome, "Bia Lima");
 });
 
 test("recepção genérica e apresentação escrita pela cliente não comprovam apresentação da equipe", () => {

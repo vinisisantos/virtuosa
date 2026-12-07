@@ -16,6 +16,12 @@ export function resolveAiAssistantContactName(value: string | null | undefined) 
   return firstName.length >= 2 ? firstName : null;
 }
 
+export function resolveSbcAliceContactName(value: string | null | undefined) {
+  // O CRM legado também usa “Lead WhatsApp” antes de um número formatado.
+  if (value && value.replace(/\D/gu, "").length >= 8) return null;
+  return resolveAiAssistantContactName(value);
+}
+
 export function personalizeAiAssistantResponse(value: string, savedContactName?: string | null) {
   const contactName = resolveAiAssistantContactName(savedContactName);
   let personalized = value.normalize("NFKC").trim();

@@ -1250,7 +1250,7 @@ test('quando o único cadastro não tem nome, a Alice pergunta e aguarda em modo
       status: 'review', reason: 'Informe o nome da cliente antes de agendar.', missingClientName: true,
     });
     assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
-    assert.deepEqual(f.state.sends, ['Para registrar sua avaliação no seu nome, como você se chama?']);
+    assert.deepEqual(f.state.sends, ['A avaliação ainda não foi agendada. Para registrar sua avaliação no seu nome, como você se chama?']);
     assert.equal(f.state.handoffs.length, 0);
     assert.equal(f.state.generations, 0);
     assert.equal((await f.readChat()).aiMode, 'agent');

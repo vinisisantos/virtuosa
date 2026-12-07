@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { phoneLookupKey } from "@/lib/phone";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
-import { sanitizeAiAssistantText, resolveAiAssistantContactName } from "@/lib/ai-assistant/privacy";
+import { sanitizeAiAssistantText, resolveAiAssistantContactName, resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
@@ -66,7 +66,8 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const arrivedByAdToday = sameDayOpening
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
   const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
-  const contactName = resolveAiAssistantContactName(crmName) || resolveAiAssistantContactName(conversation.contact.name);
+  const resolveName = unit === "SBC" ? resolveSbcAliceContactName : resolveAiAssistantContactName;
+  const contactName = resolveName(crmName) || resolveName(conversation.contact.name);
   const names = [conversation.contact.name || "", crmName || "", ...messages.map((message) => message.respondedByName || "")];
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
   const lastTeam = textMessages.findLastIndex((message) => message.fromMe);

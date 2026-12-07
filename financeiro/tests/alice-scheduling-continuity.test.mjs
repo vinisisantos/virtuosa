@@ -125,6 +125,10 @@ test('continuidade não substitui segurança clínica, agenda existente, unidade
   try {
     const context = await f.deps.loadContext(f.claim.turn);
     assert.ok(sbcSchedulingContinuityReply(context));
+    const morning = { ...context.source, body: "De manhã" };
+    const onlyPeriod = { ...context, source: morning, messages: [morning], prompt: {
+      ...context.prompt, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: morning.body }] } };
+    assert.equal(sbcSchedulingContinuityReply(onlyPeriod, f.state.clock), "Qual dia funciona para você fazer a avaliação de manhã?");
     for (const changed of [
       { handoffReason: 'clinical_safety' }, { bookingFollowup: true },
       { prompt: { UNIDADE: 'Osasco' } },

@@ -3,6 +3,8 @@ import { normalizeAppointmentClientName } from '#lib/appointment-client-name';
 
 export const SBC_EVALUATION_NAME_QUESTION = 'Para registrar sua avaliação no seu nome, como você se chama?';
 
+export const SBC_PENDING_NAME_QUESTION = `A avaliação ainda não foi agendada. ${SBC_EVALUATION_NAME_QUESTION}`;
+
 type NameMessage = {
   body: string; fromMe: boolean; status: string; type?: string; timestamp?: Date;
   messageId?: string; quotedMessageId?: string | null;

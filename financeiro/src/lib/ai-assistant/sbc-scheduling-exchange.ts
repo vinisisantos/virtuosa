@@ -1,4 +1,4 @@
-import { nameGivenForEvaluation, SBC_EVALUATION_NAME_QUESTION } from '#lib/ai-assistant/evaluation-name-reply';
+import { nameGivenForEvaluation, SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from '#lib/ai-assistant/evaluation-name-reply';
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
 import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
@@ -100,7 +100,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   while (options.allowDirectRequest) {
     const question = history.at(-2), answer = history.at(-1);
     if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION
-      || options.allowNameReply && question.body === SBC_EVALUATION_NAME_QUESTION)) break;
+      || options.allowNameReply && (question.body === SBC_EVALUATION_NAME_QUESTION || question.body === SBC_PENDING_NAME_QUESTION))) break;
     if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
       || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
