@@ -41,6 +41,26 @@ const { loadAliceAutonomousContext } = await import("../src/lib/ai-assistant/aut
 const { processAliceAutonomousTurn, runAliceAutonomousBatch } = await import("../src/lib/ai-assistant/autonomy/runner.ts");
 const { sbcPumpTablePrice } = await import("../src/lib/ai-assistant/autonomy/gluteos-price-reply.ts");
 
+test("responde ao pedido de endereço de SBC após atendimento manual sem chamar o modelo ou reservar", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => {
+      const context = await load(...args);
+      const source = { ...context.source, type: "text", body: "Aonde vcs estão localizados" };
+      const team = { ...source, id: "operator-message", fromMe: true, body: "A equipe explicou as condições." };
+      return { ...context, source, messages: [team, source], handoffReason: null, prompt: { ...context.prompt, UNIDADE: "SBC" } };
+    };
+    f.deps.schedule = async () => assert.fail("perguntar o endereço não autoriza reservar");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Avenida das Nações Unidas, 30/u);
+    assert.match(f.state.sends[0], /maps\/search/u);
+    assert.equal((await f.readTurn()).appointmentId, null);
+  } finally { await f.pg.close(); }
+});
+
 test("diz o primeiro horário do dia pedido fora da semana sem gerar resposta pelo modelo nem reservar", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {

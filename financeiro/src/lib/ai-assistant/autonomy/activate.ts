@@ -84,6 +84,7 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
       }
       const turn = await enqueueAliceTurnInTransaction({
         conversationId, instanceId: prior.instanceId, sourceMessageId: latest.id, timestamp: latest.timestamp, origin,
+        resumeHumanPauseBy: prior.aiMode === "manual" && prior.aiModeUpdatedBy === "human-takeover" ? operator : undefined,
         resumeBookingBy: prior.aiMode === "manual" && prior.aiModeUpdatedBy === "alice-handoff" ? operator : undefined,
         resumeHistoricalPriceBy: operator,
         resumeScheduleBy: operator,

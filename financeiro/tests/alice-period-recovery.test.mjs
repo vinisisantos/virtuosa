@@ -93,3 +93,50 @@ test('recuperação não reabre respostas gerais, intervenção, outras fontes, 
     } finally { await f.pg.close(); }
   }
 });
+
+test('clique em Autônomo no SBC retoma a pergunta nova registrada depois do atendimento manual', async () => {
+  const f = await fixture();
+  try {
+    await f.pg.query(`UPDATE "WhatsAppMessage" SET body='Aonde vcs estão localizados',timestamp=$1,"createdAt"=$1 WHERE id='source-a'`,
+      [new Date(+now - 10_000)]);
+    await f.pg.exec(`
+      UPDATE "WhatsAppMessage" SET body='A equipe explicou as condições.', "respondedBy"='operator', "respondedByName"='Equipe' WHERE id='old-reply';
+      UPDATE "WhatsAppConversation" SET "aiModeUpdatedBy"='human-takeover' WHERE id='conversation-a';
+      UPDATE "AliceAutonomousTurn" SET status='skipped', error='human_takeover', attempts=0, "nextMessageIndex"=0,
+        "firstSentAt"=NULL, "providerMessageIds"='[]', "replyDueAt"=NOW()+interval '3 hours' WHERE id='turn-a';
+    `);
+    assert.equal(await f.activate(), 'turn-a');
+    const turn = await f.turn();
+    assert.equal(turn.status, 'queued');
+    assert.equal(turn.error, null);
+    assert.equal(turn.replyDueAt, null);
+    assert.equal(turn.availableAt.getTime(), +now);
+
+    await f.activate();
+    assert.equal((await f.pg.query(`SELECT count(*)::int AS count FROM "AliceAutonomousTurn"`)).rows[0].count, 1);
+    assert.equal((await f.turn()).attempts, 0);
+  } finally { await f.pg.close(); }
+});
+
+test('retomada de mensagem em Manual preserva a pausa quando já houve tentativa ou revisão clínica', async () => {
+  for (const protectedState of [
+    `UPDATE "AliceAutonomousTurn" SET attempts=1, "generationStartedAt"=NOW() WHERE id='turn-a'`,
+    `INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt") VALUES ('review','conversation-a','SBC',true,NOW())`,
+  ]) {
+    const f = await fixture();
+    try {
+      await f.pg.query(`UPDATE "WhatsAppMessage" SET body='Aonde vcs estão localizados',timestamp=$1,"createdAt"=$1 WHERE id='source-a'`,
+        [new Date(+now - 10_000)]);
+      await f.pg.exec(`
+        UPDATE "WhatsAppConversation" SET "aiModeUpdatedBy"='human-takeover' WHERE id='conversation-a';
+        UPDATE "AliceAutonomousTurn" SET status='skipped', error='human_takeover', attempts=0, "nextMessageIndex"=0,
+          "firstSentAt"=NULL, "providerMessageIds"='[]' WHERE id='turn-a';
+        ${protectedState};
+      `);
+      await assert.rejects(f.activate(), error => error.status === 409);
+      const { rows: [thread] } = await f.pg.query(`SELECT "aiMode" FROM "WhatsAppConversation" WHERE id='conversation-a'`);
+      assert.equal(thread.aiMode, 'manual');
+      assert.equal((await f.turn()).status, 'skipped');
+    } finally { await f.pg.close(); }
+  }
+});

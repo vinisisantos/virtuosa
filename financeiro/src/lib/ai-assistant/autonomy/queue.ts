@@ -185,21 +185,31 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
     });
     if (params.trackUnanswered) await trackUnansweredSource(tx, params, source.timestamp);
+    const sourceCutoff = new Date(now.getTime() - ALICE_AUTONOMY_RECOVERY_WINDOW_MS);
+    const recentSource = source.timestamp >= sourceCutoff && source.createdAt >= sourceCutoff;
+    const canResumeHumanPause = unit === "Osasco" || (params.origin === "inbound" && recentSource
+      && source.type === "text" && Boolean(source.body.trim()));
+    if (canResumeHumanPause && params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
+      && turn.status === "skipped" && turn.error === "human_takeover") {
+      // Um clique explícito recupera só uma entrada que a pausa impediu de processar.
+      const resumed = await tx.$executeRaw`
+        UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
+          "availableAt"=${aliceAutonomyAvailableAt(source.createdAt, now)},"updatedAt"=${now}
+          ${unit === "SBC" ? Prisma.sql`, "replyDueAt"=NULL` : Prisma.empty}
+        WHERE t.id=${turn.id} AND t."instanceId"=${params.instanceId}
+          AND t.status='skipped' AND t.error='human_takeover' AND t.origin='inbound'
+          AND t.attempts=0 AND t."generationStartedAt" IS NULL AND t."claimToken" IS NULL
+          AND t."firstSentAt" IS NULL AND t."nextMessageIndex"=0 AND t."providerMessageIds"='[]'::jsonb
+          AND t."appointmentId" IS NULL AND (t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
+          ${unit === "SBC" ? Prisma.sql`AND t."sourceMessageId"=(SELECT id FROM "WhatsAppMessage"
+            WHERE "conversationId"=t."conversationId" AND status<>'deleted'
+              AND NOT (type='secretEncryptedMessage' AND btrim(body)='')
+            ORDER BY timestamp DESC,id DESC LIMIT 1)` : Prisma.empty}
+          AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")
+          AND NOT EXISTS (SELECT 1 FROM "LeadMemory" m WHERE m."conversationId"=t."conversationId" AND m.unidade=${unit} AND m."escalarHumano")`;
+      if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
+    }
     if (unit === "Osasco") {
-      if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
-        && turn.status === "skipped" && turn.error === "human_takeover") {
-        // O clique pode devolver a mesma entrada se a equipe pausou a fila antes da primeira tentativa.
-        const resumed = await tx.$executeRaw`
-          UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
-            "availableAt"=${aliceAutonomyAvailableAt(source.createdAt, now)},"updatedAt"=${now}
-          WHERE t.id=${turn.id} AND t.status='skipped' AND t.error='human_takeover' AND t.origin='inbound'
-            AND t.attempts=0 AND t."generationStartedAt" IS NULL AND t."claimToken" IS NULL
-            AND t."firstSentAt" IS NULL AND t."nextMessageIndex"=0 AND t."providerMessageIds"='[]'::jsonb
-            AND t."appointmentId" IS NULL AND (t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
-            AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")
-            AND NOT EXISTS (SELECT 1 FROM "LeadMemory" m WHERE m."conversationId"=t."conversationId" AND m.unidade='Osasco' AND m."escalarHumano")`;
-        if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
-      }
       if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
         && source.type === "text" && turn.origin === "inbound" && ["needs_human","failed"].includes(turn.status)
         && ["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")) {
@@ -259,8 +269,6 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     const resumeClinicalFear = turn.error === "clinical_safety" && params.resumeClinicalFearBy;
     const resumeEmptyEnvelope = turn.error === "new_customer_message" ? params.resumeEmptyEnvelopeBy : undefined;
     const operator = resumeBooking || resumePrice || resumeSchedule || resumeSoftFailure || resumeClinicalFear || resumeEmptyEnvelope;
-    const sourceCutoff = new Date(now.getTime() - ALICE_AUTONOMY_RECOVERY_WINDOW_MS);
-    const recentSource = source.timestamp >= sourceCutoff && source.createdAt >= sourceCutoff;
     let resumeBookingChoice = false;
     if (resumeBooking && params.origin === "inbound" && recentSource && source.type === "text" && source.body.trim()
       && turn.attempts <= 1 && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
