@@ -50,3 +50,22 @@ test("não barra oferta, pergunta nem endereço", () => {
   assert.equal(aliceAutonomyResponseClaimsBooking(["Assim que estiver confirmado eu te aviso"]), false);
   assert.equal(aliceAutonomyResponseClaimsBooking(["Para ficar confirmado, me diga o horário"]), false);
 });
+
+test("a segmentação da resposta usa o mesmo leitor de hora", async () => {
+  const { evaluationTemporalReference, splitDirectEvaluationReplies } =
+    await import("#lib/ai-assistant/evaluation-reply-segments");
+
+  // Grafias reais que um leitor próprio aqui não reconhecia.
+  for (const texto of ["as 10:00hs", "11.30h", "11h30min", "10h", "as 10 horas", "dia 10/12", "terca-feira"]) {
+    assert.equal(evaluationTemporalReference.test(texto), true, texto);
+  }
+  // Número que não é hora continua fora.
+  for (const texto of ["10.12", "mede 1.80", "sao 30 reais", "nada aqui"]) {
+    assert.equal(evaluationTemporalReference.test(texto), false, texto);
+  }
+
+  // Escolha legítima deixava de ser escolha e bloqueava a reserva.
+  const escolha = splitDirectEvaluationReplies(["As 10:00hs"]);
+  assert.equal(escolha.blocked, false);
+  assert.deepEqual(escolha.selections, ["As 10:00hs"]);
+});

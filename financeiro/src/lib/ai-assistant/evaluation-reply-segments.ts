@@ -1,10 +1,18 @@
 import { aliceHealthHistoryRequiresHuman } from '#lib/alice/fear-policy';
 import { evaluationReplyAffirms } from '#lib/ai-assistant/evaluation-confirmation';
+import { clockPattern } from '#lib/ai-assistant/clock-parser';
 
 const normalize = (text: string) => text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   .replace(/\p{Cf}/gu, '').replace(/\s+/gu, ' ').trim();
 
-export const evaluationTemporalReference = /\b\d{1,2}(?:\/\d{1,2}|h(?:\d{2})?|:\d{2}|\s+horas?)\b|\b(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?\b|\b(?:manha|tarde|noite|primeiro horario|hoje|amanha)\b/u;
+// A hora sai do leitor único: "10:00hs" e "11.30h" são referências de horário
+// como "10h", e um leitor próprio aqui já deixou escolha legítima bloqueada.
+export const evaluationTemporalReference = new RegExp([
+  String.raw`\b\d{1,2}\/\d{1,2}\b`,
+  clockPattern.source,
+  String.raw`\b(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?\b`,
+  String.raw`\b(?:manha|tarde|noite|primeiro horario|hoje|amanha)\b`,
+].join('|'), 'u');
 // Resposta curta a uma oferta, como "11" ou "ss, sexta 11"; o horário só vale se coincidir com a oferta.
 const bareHourSelection = /^(?:(?:ss|sim|ok|pode ser|pode)[,\s]+)?(?:(?:(?:na|no)\s+)?(?:segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?[,\s]+)?(?:(?:as|a)\s+)?\d{1,2}$/u;
 const blocker = /\b(?:nao|nunca|talvez|caso|se|depend\w*|preciso|pensar|espera|aguard\w*|deixa|desisti|cancel\w*|mudei|retrata\w*|te aviso|eu aviso|vou ver|vou confirmar|depois (?:eu )?confirmo|outro horario|outro dia)\b/u;
