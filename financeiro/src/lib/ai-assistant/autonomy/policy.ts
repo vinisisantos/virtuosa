@@ -98,7 +98,10 @@ export function aliceAutonomyCostMicroUsd(usage: {
   return Math.ceil(usage.input * 3 + usage.output * 15 + (usage.cacheRead || 0) * 0.3 + (usage.cacheCreation || 0) * 3.75);
 }
 
-const done = "(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa])";
+// Remarcada e reagendada entram aqui: o modelo anunciou "sua avaliação está
+// remarcada para quinta às 19h" sem nenhuma remarcação gravada na agenda.
+const done = "(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa]|remarcad[oa]|reagendad[oa])";
+const booked = "(?:avaliacao|horario|agendamento|reserva)";
 /**
  * Formas que anunciam a reserva sem nomear a avaliação. "Então fica confirmado:
  * quinta-feira, 10/12" saiu para uma cliente sem nenhuma avaliação gravada
@@ -109,13 +112,20 @@ const claimsBookingWithoutSubject = new RegExp(
 
 export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
   const text = messages.join("\n").normalize("NFD").replace(/[\p{Diacritic}\p{Cf}*_~]/gu, "").toLowerCase();
-  if (/\b(?:agendei|agendamos|reservei|reservamos|confirmamos sua (?:avaliacao|presenca)|(?:avaliacao|horario|agendamento|reserva) (?:ja )?(?:esta |foi |ficou |esta tudo )?(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa]))\b/u.test(text)) return true;
+  if (new RegExp(`\\b(?:agendei|agendamos|reservei|reservamos|remarquei|remarcamos|reagendei|reagendamos`
+    + `|confirmamos sua (?:avaliacao|presenca)`
+    + `|${booked} (?:ja )?(?:esta |foi |ficou |esta tudo )?${done})\\b`, "u").test(text)) return true;
   if (claimsBookingWithoutSubject.test(text)) return true;
   // “Posso registrar?” oferece o horário. “Vou registrar” assume a reserva sem recibo.
   return text.split(/(?<=[.!?])\s+|\n+/u).some(clause => {
     if (/^\s*(?:se |quando |assim que )/u.test(clause)) return false;
-    const commitment = /\b(?:(?<!nao )(?:vou|vamos) (?:te )?(?:registrar|agendar|reservar|marcar)|registrei|registramos|marquei|marcamos|anotei) (?:(?:a sua|o seu|sua|seu|a|o|esse|essa|este|esta) )?(?:avaliacao|horario|agendamento|reserva)\b/u;
-    if (commitment.test(clause) && !(clause.includes('?') && /\bvamos (?:te )?(?:registrar|agendar|reservar|marcar)\b/u.test(clause))) return true;
+    const verbs = "(?:registrar|agendar|reservar|marcar|remarcar|reagendar)";
+    const commitment = new RegExp(`\\b(?:(?<!nao )(?:vou|vamos) (?:te )?${verbs}`
+      + `|registrei|registramos|marquei|marcamos|remarquei|remarcamos|reagendei|reagendamos|anotei)`
+      + ` (?:(?:a sua|o seu|sua|seu|a|o|esse|essa|este|esta) )?${booked}\\b`, "u");
+    // "Vamos remarcar sua avaliação?" é pergunta, não anúncio de reserva.
+    if (commitment.test(clause) && !(clause.includes('?')
+      && new RegExp(`\\bvamos (?:te )?${verbs}\\b`, "u").test(clause))) return true;
     return /\b(?:esta|ficou|foi) (?:ja )?anotad[oa]\b/u.test(clause)
       && /\b(?:horario|avaliacao|agendamento|\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2})\b/u.test(clause)
       && !/\bpreferencia\b/u.test(clause);

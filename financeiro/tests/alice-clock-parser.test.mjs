@@ -99,3 +99,27 @@ test("duração é descartada antes de julgar se a hora é possível", async () 
   assert.equal(aliceAutonomySchedulingFailure(["O efeito aparece em 48 horas."], now, sbc), null);
   assert.equal(aliceAutonomySchedulingFailure(["Tenho quinta 10/12 às 25h90."], now, sbc), "invalid_clock");
 });
+
+test("barra a mensagem que anuncia remarcação sem avaliação regravada", () => {
+  // Saiu para uma cliente real em 06/12: a Alice disse que estava remarcada
+  // para as 19h e nenhuma remarcação foi registrada na agenda.
+  for (const texto of ["Perfeito! Sua avaliação está remarcada para quinta-feira, 10/12/2026, às 19h 😊",
+    "Sua avaliação foi remarcada para quinta-feira, 10/12, 19:00",
+    "Remarquei sua avaliação para quinta-feira",
+    "Está reagendada para quinta-feira às 19h",
+    "Vou remarcar sua avaliação para quinta",
+    "Já reagendei seu horário",
+    "Fica remarcada para quinta às 19h"]) {
+    assert.equal(aliceAutonomyResponseClaimsBooking([texto]), true, texto);
+  }
+
+  // Negociar a remarcação continua liberado; só o anúncio é barrado.
+  for (const texto of ["Você prefere desmarcar a avaliação ou escolher um novo horário?",
+    "Vamos remarcar sua avaliação?",
+    "Qual outro dia e horário funciona para você remarcar sua avaliação?",
+    "Para remarcar sua avaliação, tenho quinta-feira, 10/12, 19:00. Qual horário você prefere?",
+    "Posso remarcar para outro dia, se preferir?",
+    "Assim que estiver remarcada eu te aviso"]) {
+    assert.equal(aliceAutonomyResponseClaimsBooking([texto]), false, texto);
+  }
+});
