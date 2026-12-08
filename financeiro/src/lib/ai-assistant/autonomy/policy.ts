@@ -98,9 +98,19 @@ export function aliceAutonomyCostMicroUsd(usage: {
   return Math.ceil(usage.input * 3 + usage.output * 15 + (usage.cacheRead || 0) * 0.3 + (usage.cacheCreation || 0) * 3.75);
 }
 
+const done = "(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa])";
+/**
+ * Formas que anunciam a reserva sem nomear a avaliação. "Então fica confirmado:
+ * quinta-feira, 10/12" saiu para uma cliente sem nenhuma avaliação gravada
+ * porque a lista exigia um substantivo antes do particípio.
+ */
+const claimsBookingWithoutSubject = new RegExp(
+  `\\b(?:(?:fica|ficou|esta|ta|tudo) (?:tudo )?${done}|deixei ${done}|${done} (?:para|pra|no dia|dia)\\b)\\b`, "u");
+
 export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
   const text = messages.join("\n").normalize("NFD").replace(/[\p{Diacritic}\p{Cf}*_~]/gu, "").toLowerCase();
   if (/\b(?:agendei|agendamos|reservei|reservamos|confirmamos sua (?:avaliacao|presenca)|(?:avaliacao|horario|agendamento|reserva) (?:ja )?(?:esta |foi |ficou |esta tudo )?(?:agendad[oa]|reservad[oa]|confirmad[oa]|registrad[oa]|marcad[oa]))\b/u.test(text)) return true;
+  if (claimsBookingWithoutSubject.test(text)) return true;
   // “Posso registrar?” oferece o horário. “Vou registrar” assume a reserva sem recibo.
   return text.split(/(?<=[.!?])\s+|\n+/u).some(clause => {
     if (/^\s*(?:se |quando |assim que )/u.test(clause)) return false;

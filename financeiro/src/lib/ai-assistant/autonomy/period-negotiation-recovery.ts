@@ -4,6 +4,7 @@ import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice } from "@/lib/ai-a
 import { evaluationRequestedPeriod, evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { isSbcBookingChoiceClarification } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { aliceAutonomySchedulingTextValid } from "@/lib/ai-assistant/autonomy/content-policy";
+import { parseClockTokens } from "@/lib/ai-assistant/clock-parser";
 import { ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_RECOVERY_WINDOW_MS } from "@/lib/ai-assistant/autonomy/policy";
 
 type Message = { id: string; messageId: string; body: string; fromMe: boolean; type: string; status: string;
@@ -21,7 +22,8 @@ function prepareContinuation(history: Message[], now: Date) {
     || +source.createdAt > +now || +offer.timestamp >= +source.timestamp || +source.timestamp >= +previous.timestamp
     || +previous.timestamp > +now || +now - +offer.timestamp >= 86_400_000) return null;
   const dates = [...offer.body.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
-  const clock = offer.body.match(/\b\d{1,2}(?:h(?:\d{2})?|:\d{2})(?![\p{L}\p{N}])/iu)?.[0];
+  const [firstClock] = parseClockTokens(offer.body) || [];
+  const clock = firstClock && offer.body.slice(firstClock.index, firstClock.index + firstClock.length);
   if (dates.length !== 1 || !clock) return null;
   const selected = deriveSbcEvaluationChoice({ offer, reply: { ...source, body: clock }, now });
   const grid = buildSbcEvaluationOptions(now);

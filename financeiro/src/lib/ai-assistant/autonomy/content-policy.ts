@@ -1,24 +1,24 @@
 import { isSbcReportedTimeQuestion } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { OSASCO_SATURDAY_CLOSING } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { parseClockTokens, type ClockToken } from "@/lib/ai-assistant/clock-parser";
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { withoutSbcAttendanceDescriptions } from "@/lib/ai-assistant/sbc-attendance-hours";
 import { saoPauloDateKey } from "#lib/date-filter";
 
-type Clock = { index: number; length: number; minute: number; time: string };
+type Clock = ClockToken;
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
 
-function schedulingClocks(text: string): Clock[] {
-  return [...text.matchAll(/\b(\d{1,2})(?:h(?:(\d{2}))?|:(\d{2})|\s+horas?)(?![\p{L}\p{N}])/giu)].filter((match) => {
-    const before = text.slice(Math.max(0, match.index! - 45), match.index);
-    const after = text.slice(match.index! + match[0].length, match.index! + match[0].length + 25);
+/** Horários da oferta, menos os que descrevem duração de procedimento. `null` quando algum horário é inválido. */
+function schedulingClocks(text: string): Clock[] | null {
+  return parseClockTokens(text)?.filter((clock) => {
+    const before = text.slice(Math.max(0, clock.index - 45), clock.index);
+    const after = text.slice(clock.index + clock.length, clock.index + clock.length + 25);
     return !/(?:duracao (?:de )?|dura |leva |demora |durante |cerca de |aproximadamente )$/u.test(before)
       && !/^\s+de (?:duracao|sessao)/u.test(after);
-  }).map((match) => ({ index: match.index!, length: match[0].length,
-    minute: Number(match[1]) * 60 + Number(match[2] || match[3] || 0),
-    time: `${match[1].padStart(2, "0")}:${match[2] || match[3] || "00"}` }));
+  }) ?? null;
 }
 
 export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots: readonly string[] = []) {
@@ -53,7 +53,9 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
       const year = Number(saoPauloDateKey(now).slice(0, 4));
       text = text.replace(/[^.!?\n]+/gu, sentence => {
         if (!/\b(?:reabr(?:e|imos|ira)|reabertura|tinha escolhido|tentou confirmar)\b/u.test(sentence)
-          || /\b(?:vaga|disponiv\w*|posso (?:marcar|agendar)|tenho horario)\b/u.test(sentence) || schedulingClocks(sentence).length) return sentence;
+          || /\b(?:vaga|disponiv\w*|posso (?:marcar|agendar)|tenho horario)\b/u.test(sentence)
+          // Hora inválida conta como horário presente: a frase não é limpa por engano.
+          || schedulingClocks(sentence)?.length !== 0) return sentence;
         const dates = [...sentence.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
         if (dates.length !== 1) return sentence;
         const [, day, month, explicitYear] = dates[0];
@@ -69,6 +71,8 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
     if (!offeredWeekdaysMatchDates(text, dateKeys)) return "inconsistent_weekday";
     const dates = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
     const times = schedulingClocks(text);
+    // Hora impossível na oferta ("25h90") nunca deve passar como mensagem sem horário.
+    if (!times) return "invalid_clock";
     if (!times.length) continue;
     // A confirmação da agenda usa uma oferta com data explícita. "Amanhã"
     // ou somente "10h" não fornecem uma chave estável para validar o envio.

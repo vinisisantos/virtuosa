@@ -1,24 +1,13 @@
 import { evaluationReplyAffirms } from '#lib/ai-assistant/evaluation-confirmation';
+import { clockPattern, parseClockTokens, type ClockToken } from '#lib/ai-assistant/clock-parser';
 
-type ClockToken = { index: number; length: number; minute: number; time: string };
 const normalize = (text: string) => text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\p{Cf}/gu, '');
 const datePattern = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/gu;
-const clockPattern = /\b(\d{1,2})(?:h(\d{2})?|:(\d{2})|[ \t]+horas?)(?![\p{L}\p{N}])/gu;
 const weekdayPattern = /\b(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?\b/gu;
 const bareNumberPattern = /(?<![\p{L}\p{N}:/])(\d{1,2})(?![\p{L}\p{N}:/])/gu;
 const weekdays = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
 
-function clocks(text: string): ClockToken[] | null {
-  const values: ClockToken[] = [];
-  for (const match of text.matchAll(clockPattern)) {
-    const hour = Number(match[1]);
-    const minute = Number(match[2] || match[3] || 0);
-    if (hour > 23 || minute > 59) return null;
-    values.push({ index: match.index, length: match[0].length, minute: hour * 60 + minute,
-      time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` });
-  }
-  return values;
-}
+const clocks = parseClockTokens;
 
 function dateMatches(key: string, date: RegExpMatchArray): boolean {
   const [year, month, day] = key.split('-');
