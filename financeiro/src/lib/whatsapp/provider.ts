@@ -369,6 +369,7 @@ export async function sendWahaMedia(params: {
   fileName?: string | null;
   mimeType?: string | null;
   replyTo?: string | null;
+  signal?: AbortSignal;
 }) {
   const type = params.type || "document";
   const endpoint =
@@ -394,6 +395,7 @@ export async function sendWahaMedia(params: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: params.signal,
   });
   const data = await readProviderPayload(res);
   return { res, data, body, path: endpoint };

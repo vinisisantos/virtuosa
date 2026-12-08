@@ -7,6 +7,7 @@ process.env.JWT_SECRET='synthetic-welcome-test-key';
 process.env.CRON_SECRET='synthetic-welcome-cron-secret-123456789';
 let record, reads, writes, setting, reply, blocked, providerResponse, sent, messages;
 globalThis.prisma={
+  client:{findFirst:async()=>null},
   automation:{findUnique:async()=>{reads++;return record;},update:async({data})=>{writes++;record={...record,...data};return record;},delete:async()=>{writes++;}},
   whatsAppSavedReply:{findMany:async()=>{reads++;return [reply];}},
   appSetting:{findUnique:async()=>{reads++;return setting;}},

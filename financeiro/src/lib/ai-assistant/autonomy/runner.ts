@@ -5,7 +5,7 @@ import { sbcCommercialReply } from "@/lib/ai-assistant/autonomy/sbc-commercial-r
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { sendAutomationText } from "@/lib/whatsapp/automation-sender";
+import { sendAliceAutomationImage, sendAutomationText } from "@/lib/whatsapp/automation-sender";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import { routeAliceHandoff } from "@/lib/ai-assistant/handoff";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
@@ -40,6 +40,8 @@ import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, classifyAliceHandoff, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
 import { sbcGluteosPriceReply } from "@/lib/ai-assistant/autonomy/gluteos-price-reply";
+import { aliceCatalogCaption, loadAliceCatalogPhotos, prepareAliceCatalogImage, readAliceCatalogPhotos,
+  requestedAliceCatalog } from "@/lib/ai-assistant/autonomy/catalog-photos";
 
 type BookingFollowup = { kind: "booking_followup"; version: 1; questions: string[]; startTime: string;
   payload?: AliceTurnPayload; messages?: string[] };
@@ -82,6 +84,9 @@ export type AliceAutonomyDependencies = {
   prepareAudio: typeof prepareAliceAudioTurn;
   generate: typeof generateAliceAutonomousReply;
   send: typeof sendAutomationText;
+  sendImage: typeof sendAliceAutomationImage;
+  loadCatalogPhotos: typeof loadAliceCatalogPhotos;
+  prepareCatalogImage: typeof prepareAliceCatalogImage;
   handoff: typeof routeAliceHandoff;
   schedule?: (params: { req: NextRequest; turn: AliceAutonomousTurn; context: AliceAutonomousContext; claimToken: string }) => Promise<AliceAutoScheduleResult>;
 };
@@ -89,7 +94,8 @@ export type AliceAutonomyDependencies = {
 const defaults: AliceAutonomyDependencies = {
   database: prisma, now: () => new Date(), runtimeStatus: aliceAutonomyRuntimeStatus, loadConfig: loadAliceAutonomyConfig,
   loadContext: loadAliceAutonomousContext, validate: validateAliceAutonomousTurn, generate: generateAliceAutonomousReply,
-  send: sendAutomationText, handoff: routeAliceHandoff,
+  send: sendAutomationText, sendImage: sendAliceAutomationImage, handoff: routeAliceHandoff,
+  loadCatalogPhotos: loadAliceCatalogPhotos, prepareCatalogImage: prepareAliceCatalogImage,
   prepareAudio: prepareAliceAudioTurn,
 };
 
@@ -157,8 +163,33 @@ export async function processAliceAutonomousTurn(
       cacheCreationInputTokens: turn.cacheCreationInputTokens + generationTotals.cacheCreationInputTokens,
     } });
   };
+  const recordSentProgress = async (sent: AliceHandoffReceipt, conversationStatus: string,
+    nextMessages: Prisma.InputJsonValue | null, otherQuestions = false) => {
+    const ids = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
+    const status = nextMessages ? "queued" : otherQuestions ? "needs_human" : "sent";
+    const recorded = await database.$transaction(async (tx) => {
+      const transition = await tx.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "sending" }, data: {
+        status, claimToken: null, claimedAt: null, nextMessageIndex: turn.nextMessageIndex + 1,
+        providerMessageIds: [...ids, sent.messageId], firstSentAt: turn.firstSentAt || sent.sentAt,
+        availableAt: new Date(sent.sentAt.getTime() + ALICE_AUTONOMY_COMPLEMENT_MS),
+        messagesJson: nextMessages ?? Prisma.JsonNull, completedAt: nextMessages ? null : now(),
+        error: status === "needs_human" ? "catalog_other_questions_require_review" : null,
+      } });
+      if (!transition.count) return false;
+      await tx.whatsAppConversation.updateMany({
+        where: { id: turn.conversationId, instanceId: turn.instanceId, aiMode: "agent", status: conversationStatus },
+        data: { lastOutboundAt: sent.sentAt, ...(conversationStatus === "waiting_response" && status !== "needs_human" ? { status: "open" } : {}) },
+      });
+      if (status === "sent") await markCompletedAliceRepliesRead(tx, [turn.id]);
+      return true;
+    });
+    if (!recorded) return "skipped";
+    if (status === "needs_human") await notifyAliceAutonomousHandoff(turn, "model_requested", deps.handoff);
+    return status;
+  };
   let externalSendStarted = false;
   let clinicalReply: string | null = null;
+  let catalogActive = false;
   try {
     if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed"); return "skipped"; }
     const audio = await deps.prepareAudio(turn, database, now());
@@ -181,6 +212,45 @@ export async function processAliceAutonomousTurn(
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
+    const savedCatalog = readAliceCatalogPhotos(turn.messagesJson);
+    const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo
+      && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
+      && turn.error !== "sbc_recovery_team_review"
+      && (!context.handoffReason || context.handoffReason === "model_requested") && !memoryRuntime?.guard.fear?.requiresHuman
+      ? requestedAliceCatalog(context) : null;
+    catalogActive = Boolean(savedCatalog || catalogRequest);
+    if (catalogActive) {
+      const catalog = savedCatalog || (catalogRequest && await deps.loadCatalogPhotos(catalogRequest));
+      if (!catalog) return human("model_requested", "catalog_photos_unavailable");
+      const ids = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
+      const index = turn.nextMessageIndex;
+      const photo = catalog.photos[index];
+      if (!photo || ids.length !== index || Boolean(turn.firstSentAt) !== (index > 0) || turn.appointmentId) {
+        return human("model_requested", "invalid_catalog_progress");
+      }
+      const image = await deps.prepareCatalogImage(photo);
+      const locked = await database.aliceAutonomousTurn.updateMany({
+        where: { id: turn.id, claimToken: token, status: "processing" },
+        data: { status: "sending", messagesJson: catalog },
+      });
+      if (!locked.count) return "skipped";
+      const sent = await deps.sendImage({
+        dbInstance: context.conversation.instance, conversationId: turn.conversationId,
+        contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid,
+        message: index === 0 ? aliceCatalogCaption(catalog.catalog) : "", image,
+        respondedByName: ALICE_ATTENDANT_NAME, aliceAutonomous: true, requireProviderMessageId: true, providerTimeoutMs: 15_000,
+        beforeSend: async () => {
+          if (memoryRuntime && (await getOrCreateMemory(memoryRuntime.scope, {}, database)).escalarHumano) {
+            throw new AliceAutonomyStopped();
+          }
+          if (!await deps.validate(turn, token, "sending", database) || Date.now() > deadline - 16_000) throw new AliceAutonomyStopped();
+          externalSendStarted = true;
+        },
+      });
+      // A entrega de mídia é comprovada pelo turno. A memória de apresentação exige uma saída de texto.
+      const remaining = index + 1 < catalog.photos.length ? catalog : null;
+      return await recordSentProgress(sent, context.conversation.status, remaining, catalog.hasOtherQuestions);
+    }
     const diabetesReply = context.handoffReason === "clinical_safety" && turn.unit === "SBC" && context.source.type === "text"
       && pending.length && pending.every(m => !m.fromMe && m.type === "text") && pending.at(-1)?.id === turn.sourceMessageId
       ? sbcGlutealDiabetesReply("SBC", pending.map(m => m.body), [...context.messages.map(m => m.body).reverse(), String(context.prompt.CAMPANHA || "")]) : null;
@@ -516,31 +586,19 @@ export async function processAliceAutonomousTurn(
       return human("clinical_safety", "clinical_safety", sent);
     }
 
-    const ids = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
-    const nextIndex = turn.nextMessageIndex + 1;
     const hasComplement = responseIndex + 1 < messages.length;
     if (memoryRuntime && payload) {
       await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
       if (!hasComplement && payload.persistMemory !== false) await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId, payload.proposal.memoria, database);
     }
-    const recorded = await database.$transaction(async (tx) => {
-      const transition = await tx.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "sending" }, data: {
-        status: hasComplement ? "queued" : "sent", claimToken: null, claimedAt: null,
-        nextMessageIndex: nextIndex, providerMessageIds: [...ids, sent.messageId], firstSentAt: turn.firstSentAt || sent.sentAt,
-        availableAt: new Date(sent.sentAt.getTime() + ALICE_AUTONOMY_COMPLEMENT_MS),
-        messagesJson: hasComplement ? (bookingFollowup ? { ...bookingFollowup, ...(payload ? { payload } : { messages }) } : payload || messages)
-          : Prisma.JsonNull, completedAt: hasComplement ? null : now(), error: null,
-      } });
-      if (!transition.count) return false;
-      await tx.whatsAppConversation.updateMany({
-        where: { id: turn.conversationId, instanceId: turn.instanceId, aiMode: "agent", status: context.conversation.status },
-        data: { lastOutboundAt: sent.sentAt, ...(context.conversation.status === "waiting_response" ? { status: "open" } : {}) },
-      });
-      if (!hasComplement) await markCompletedAliceRepliesRead(tx, [turn.id]);
-      return true;
-    });
-    return !recorded ? "skipped" : hasComplement ? "queued" : "sent";
+    const continuation = hasComplement
+      ? bookingFollowup ? { ...bookingFollowup, ...(payload ? { payload } : { messages }) } : payload || messages
+      : null;
+    return await recordSentProgress(sent, context.conversation.status, continuation);
   } catch (error) {
+    if (catalogActive && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) {
+      return human("model_requested", "catalog_photos_unavailable");
+    }
     if (clinicalReply && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) return human("clinical_safety");
 
     if (bookingFollowup && !(error instanceof AliceAutonomyStopped) && !externalSendStarted) {

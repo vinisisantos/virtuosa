@@ -1,15 +1,17 @@
 import { prisma } from "@/lib/db";
 import { isManualOnlyPhone } from "@/lib/manual-only-contact";
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { whatsAppConversationPreview } from "@/lib/whatsapp/message-content";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import {
   extractWahaMessageId,
   getInstanceProvider,
+  sendWahaMedia,
   sendWahaText,
   toWahaChatId,
 } from "@/lib/whatsapp/provider";
 
-export async function sendAutomationText(params: {
+type AutomationTextParams = {
   dbInstance: { name: string; provider?: string | null; id?: string; unit?: string | null };
   conversationId: string;
   contactPhone: string;
@@ -20,7 +22,25 @@ export async function sendAutomationText(params: {
   providerTimeoutMs?: number;
   requireProviderMessageId?: boolean;
   aliceAutonomous?: boolean;
-}) {
+};
+
+type AutomationImage = {
+  url: string;
+  providerReference: string;
+  fileName: string;
+  mimeType: "image/png";
+  sizeBytes: number;
+};
+
+export function sendAutomationText(params: AutomationTextParams) {
+  return sendAutomation(params);
+}
+
+export function sendAliceAutomationImage(params: AutomationTextParams & { image: AutomationImage }) {
+  return sendAutomation({ ...params, aliceAutonomous: true }, params.image);
+}
+
+async function sendAutomation(params: AutomationTextParams, image?: AutomationImage) {
   if (params.aliceAutonomous && (!params.dbInstance.id || !aliceMayAttend(params.dbInstance.id) || params.dbInstance.unit !== autonomousUnit(params.dbInstance.id))) {
     throw new Error("Instância fora do piloto de envio autônomo.");
   }
@@ -42,14 +62,21 @@ export async function sendAutomationText(params: {
   let sendData: any = {};
 
   if (provider === "waha") {
-    const send = await sendWahaText({
+    const signal = params.providerTimeoutMs ? AbortSignal.timeout(params.providerTimeoutMs) : undefined;
+    const send = image ? await sendWahaMedia({
+      sessionName: params.dbInstance.name,
+      chatId: toWahaChatId(params.lastKnownJid || params.contactPhone),
+      type: "image", file: image.providerReference, caption: params.message,
+      fileName: image.fileName, mimeType: image.mimeType, signal,
+    }) : await sendWahaText({
       sessionName: params.dbInstance.name,
       chatId: toWahaChatId(params.contactPhone),
       text: params.message,
-      signal: params.providerTimeoutMs ? AbortSignal.timeout(params.providerTimeoutMs) : undefined,
+      signal,
     });
     sendData = send.data;
     if (!send.res.ok) {
+      if (image) throw new Error(`Envio de imagem pela WAHA retornou HTTP ${send.res.status}.`);
       throw new Error(`Erro ao enviar automação pela WAHA: ${JSON.stringify(sendData).slice(0, 300)}`);
     }
   } else {
@@ -59,14 +86,20 @@ export async function sendAutomationText(params: {
       : params.contactPhone;
     const url = (process.env.EVOLUTION_API_URL || "http://localhost:8080").replace(/\/+$/, "");
     const apiKey = process.env.EVOLUTION_API_KEY || "";
-    const sendRes = await fetch(`${url}/message/sendText/${params.dbInstance.name}`, {
+    const endpoint = image ? "sendMedia" : "sendText";
+    const body = image
+      ? { number: sendTarget, mediatype: "image", media: image.providerReference, caption: params.message,
+        fileName: image.fileName, mimetype: image.mimeType }
+      : { number: sendTarget, text: params.message };
+    const sendRes = await fetch(`${url}/message/${endpoint}/${params.dbInstance.name}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: apiKey },
-      body: JSON.stringify({ number: sendTarget, text: params.message }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
     sendData = await sendRes.json().catch(() => ({}));
     if (!sendRes.ok) {
+      if (image) throw new Error(`Envio de imagem pela Evolution retornou HTTP ${sendRes.status}.`);
       throw new Error(`Erro ao enviar automação: ${JSON.stringify(sendData).slice(0, 300)}`);
     }
   }
@@ -79,12 +112,16 @@ export async function sendAutomationText(params: {
     ? `auto_waha_${params.conversationId}_${Date.now()}` : `auto_${params.conversationId}_${Date.now()}`);
   const sentAt = new Date();
 
+  const imageData = image ? {
+    type: "image", mediaUrl: image.url, mediaMimeType: image.mimeType, mediaFileName: image.fileName, mediaSizeBytes: image.sizeBytes,
+  } : null;
   const savedMessage = await prisma.whatsAppMessage.create({
     data: {
       conversationId: params.conversationId,
       messageId,
       body: params.message,
       type: "text",
+      ...imageData,
       fromMe: true,
       status: "sent",
       timestamp: sentAt,
@@ -100,7 +137,7 @@ export async function sendAutomationText(params: {
         conversationId_messageId: { conversationId: params.conversationId, messageId },
         fromMe: true, respondedBy: null, OR: [{ respondedByName: null }, { respondedByName: ALICE_ATTENDANT_NAME }],
       },
-      data: { respondedByName: ALICE_ATTENDANT_NAME },
+      data: { respondedByName: ALICE_ATTENDANT_NAME, ...imageData },
       select: { id: true, status: true },
     });
   });
@@ -110,7 +147,7 @@ export async function sendAutomationText(params: {
 
   await prisma.whatsAppConversation.update({
     where: { id: params.conversationId },
-    data: { lastMessage: params.message, lastMessageAt: sentAt },
+    data: { lastMessage: image ? whatsAppConversationPreview(params.message, "image") : params.message, lastMessageAt: sentAt },
   });
 
   return { messageId, messageRowId: savedMessage.id, sentAt };

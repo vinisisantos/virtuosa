@@ -1,7 +1,7 @@
 import { head, issueSignedToken, presignUrl, put } from "@vercel/blob";
-import { WHATSAPP_MEDIA_MAX_FILE_BYTES } from "./media-constraints";
-export { shouldDiscardTemporaryEvolutionMediaUrl } from "./inbound-media-policy";
-export { WHATSAPP_MEDIA_MAX_BATCH_FILES, WHATSAPP_MEDIA_MAX_FILE_BYTES } from "./media-constraints";
+import { WHATSAPP_MEDIA_MAX_FILE_BYTES } from "@/lib/whatsapp/media-constraints";
+export { shouldDiscardTemporaryEvolutionMediaUrl } from "@/lib/whatsapp/inbound-media-policy";
+export { WHATSAPP_MEDIA_MAX_BATCH_FILES, WHATSAPP_MEDIA_MAX_FILE_BYTES } from "@/lib/whatsapp/media-constraints";
 
 const PRIVATE_BLOB_HOST_SUFFIX = ".private.blob.vercel-storage.com";
 const SIGNED_TOKEN_TTL_MS = 60 * 60 * 1000;

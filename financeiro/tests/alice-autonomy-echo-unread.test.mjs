@@ -46,6 +46,7 @@ test("eco antes do retorno reutiliza apenas a mesma saída sem trocar ACK nem re
   const sendParams = { dbInstance: instance, aliceAutonomous: true, conversationId: "chat", contactPhone: "5511900001111", message: "Olá!" };
   let status = "read", duplicate = true, requests = 0, links = 0, visibleUpdates = 0, owner = null;
   globalThis.prisma = {
+    client: { findFirst: async () => null },
     whatsAppConversation: { findUnique: async () => ({ blockedAt: null }), update: async () => { visibleUpdates++; } },
     whatsAppMessage: {
       create: async ({ data }) => {

@@ -115,12 +115,12 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
 
 export type LegacyAliceAutonomousContext = NonNullable<Awaited<ReturnType<typeof loadLegacyAliceContext>>>;
 export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRuntime?: AliceMemoryRuntime;
-  schedulingRetry?: boolean; bookingFollowup?: boolean };
+  schedulingRetry?: boolean; bookingFollowup?: boolean; catalogHistory?: LegacyAliceAutonomousContext["messages"] };
 
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,
   now = new Date()): Promise<AliceAutonomousContext | null> {
   const context = await loadLegacyAliceContext(turn, database, now);
   if (!context || context.conversation.instance.unit !== "SBC" || !aliceMemoryEnabled()) return context;
-  const enriched = await loadAliceMemoryContext(context, turn, database, now);
+  const enriched = { ...await loadAliceMemoryContext(context, turn, database, now), catalogHistory: context.messages };
   return turn.replyRecoveryAt ? { ...enriched, prompt: { ...enriched.prompt, RETOMADA_POR_ESPERA: context.prompt.RETOMADA_POR_ESPERA } } : enriched;
 }
