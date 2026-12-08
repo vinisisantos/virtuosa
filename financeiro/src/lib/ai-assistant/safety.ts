@@ -11,6 +11,7 @@ const CLINICAL_SAFETY_PATTERNS = [
 ];
 
 const PROCEDURE_ELIGIBILITY = /\b(?:posso|pode|segur\w*|risc\w*)\b.{0,55}\bprocedimento\b/;
+const EVALUATION_TIMING_QUESTION = /^(?:eu )?(?:nao )?(?:posso|pode|da para|da pra) (?:fazer (?:a )?avaliacao|passar pela avaliacao) e (?:ja )?(?:(?:fazer|realizar) (?:o procedimento|a aplicacao)|aplicar(?: o botox)?)(?: (?:no mesmo dia|logo depois|logo apos))?[?!. ]*$/u;
 const MINOR_ADMINISTRATIVE_CONTEXT = /\b(?:menor(?:es)? de (?:idade|18 anos)|adolescentes?)\b|\b(?:tenho|tem|com|idade de)\s+(?:[1-9]|1[0-7])\s+anos\b/;
 const MINOR_INDIVIDUAL_SAFETY = /\b(?:segur\w*|risc\w*|indicad\w*|indicac\w*|adequad\w*|recomend\w*|contraindic\w*|complicac\w*)\b/;
 // "Posso ter informações" pede uma explicação, não autorização para fazer o
@@ -72,9 +73,12 @@ export function classifyAliceHandoff(params: {
   if (CLINICAL_SAFETY_PATTERNS.some((pattern) => pattern.test(text))) return "clinical_safety";
   if (MINOR_ADMINISTRATIVE_CONTEXT.test(incoming) && MINOR_INDIVIDUAL_SAFETY.test(incoming)) return "clinical_safety";
   const eligibilityText = params.incomingMessages.map((message) => {
-    const normalized = normalizeForSafety(message).replace(INFORMATION_REQUEST_VERB, "");
+    const normalized = normalizeForSafety(message).trim();
+    if (params.unit === "SBC" && EVALUATION_TIMING_QUESTION.test(normalized)
+      && /\b(?:ja|no mesmo dia|logo (?:depois|apos))\b/u.test(normalized)) return "";
+    const eligibility = normalized.replace(INFORMATION_REQUEST_VERB, "");
     // A política aprovada permite informar autorização/termos; a especialista continua decidindo a indicação.
-    return MINOR_ADMINISTRATIVE_CONTEXT.test(normalized) ? normalized.replace(/\b(?:posso|pode)\b/gu, "") : normalized;
+    return MINOR_ADMINISTRATIVE_CONTEXT.test(eligibility) ? eligibility.replace(/\b(?:posso|pode)\b/gu, "") : eligibility;
   }).join(" ");
   if (PROCEDURE_ELIGIBILITY.test(eligibilityText)) return "clinical_safety";
   return null;

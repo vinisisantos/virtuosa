@@ -1357,3 +1357,45 @@ test("retomada de SBC responde a parte comercial conferida e mantém a pergunta 
     assert.equal(turn.nextMessageIndex, 1);
   } finally { await f.pg.close(); }
 });
+
+for (const [message, reason, sendsReply] of [
+  ["Ainda está esse valor?", "clinical_safety", false],
+  ["Gostaria de saber mais sobre essa opção", "model_requested", false],
+  ["Estou grávida. Posso fazer o procedimento?", "clinical_safety", true],
+]) test(`retomada só envia recado clínico referente à pergunta atual (${message})`, async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    Object.assign(f.claim.turn, { replyRecoveryAt: new Date(), error: "sbc_recovery_team_review" });
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => {
+      const context = await load(...args);
+      const source = { ...context.source, body: message, type: "text", fromMe: false };
+      return { ...context, source, handoffReason: reason, prompt: { UNIDADE: "SBC" }, messages: [
+        { id: "old", fromMe: false, type: "text", body: "Posso fazer a avaliação e já fazer o procedimento?" },
+        { id: "answered", fromMe: true, type: "text", body: "A aplicação no dia depende da agenda.", status: "delivered" },
+        source,
+      ] };
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal(f.state.sends.length, sendsReply ? 1 : 0);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.handoffs.length, 1);
+    assert.equal((await f.readTurn()).error, "sbc_unanswered_requires_team");
+  } finally { await f.pg.close(); }
+});
+
+test("retomada sem resposta fundamentada avisa a equipe sem enviar mensagem padrão", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    f.claim.turn.replyRecoveryAt = new Date();
+    const generate = f.deps.generate;
+    f.deps.generate = async (...args) => ({
+      ...await generate(...args), messages: [], needsHuman: true, generationFailure: null,
+    });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal(f.state.generations, 1);
+    assert.deepEqual(f.state.sends, []);
+    assert.equal(f.state.handoffs.length, 1);
+    assert.equal((await f.readTurn()).error, "sbc_unanswered_requires_team");
+  } finally { await f.pg.close(); }
+});

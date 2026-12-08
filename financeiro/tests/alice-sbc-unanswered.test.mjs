@@ -62,3 +62,27 @@ test("lê a sequência pendente, agradecimentos e pedidos expressos de atendimen
   assert.equal(pendingCustomerRequest([msg("Obrigada"),msg("Segue o endereço",true)],"Obrigada"), false);
   assert.equal(pendingCustomerRequest([msg("Prefiro falar com uma pessoa")],"Prefiro falar com uma pessoa"), false);
 });
+
+test("retomada de três horas encerra aceite após resposta da equipe e conserva perguntas reais", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  try {
+    await activateFixture(pg, instanceId, start);
+    await pg.query(`UPDATE "WhatsAppMessage" SET timestamp=$1,"createdAt"=$1,body='Tá bom' WHERE id='source-a'`, [start]);
+    await pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",timestamp,body,status)
+      VALUES ('location','conversation-a','location',true,$1,'Isso mesmo, próximo ao ponto de referência informado.','delivered')`,
+      [new Date(+start - 31_000)]);
+    await trackUnansweredSource(adapter, source, start);
+    assert.equal(await resumeDueSbcReply(adapter, due), false);
+    const { rows: [thread] } = await pg.query(`SELECT "aiMode" FROM "WhatsAppConversation" WHERE id='conversation-a'`);
+    assert.equal(thread.aiMode, "manual");
+    const { rows: [turn] } = await pg.query(`SELECT status,"firstSentAt" FROM "AliceAutonomousTurn" WHERE "sourceMessageId"='source-a'`);
+    assert.deepEqual(turn, { status: "skipped", firstSentAt: null });
+  } finally { await pg.close(); }
+  const msg = (body, fromMe = false) => ({ id: body, body, fromMe, type: "text", respondedByName: null });
+  const location = msg("Isso mesmo, fica perto do local que você mencionou 😊", true);
+  for (const reply of ["Tá bom", "Tá ótimo, obrigada 😊", "Beleza", "Certo, muito obrigado.", "Combinado."]) {
+    assert.equal(pendingCustomerRequest([msg(reply), location], reply), false, reply);
+  }
+  assert.equal(pendingCustomerRequest([msg("Tá bom, qual é o preço?"), location], "Tá bom, qual é o preço?"), true);
+  assert.equal(pendingCustomerRequest([msg("Tá bom"), msg("Pode reservar esse horário?", true)], "Tá bom"), true);
+});

@@ -5,6 +5,10 @@ import { manualOnlyPhoneKey } from "@/lib/manual-only-contact";
 import { ALICE_AUTONOMY_INSTANCE_ID, aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 
 const WAIT_MS = 3 * 60 * 60 * 1000;
+const agreement = "(?:ok(?:ay)?|ta bom|ta otimo|beleza|blz|certo|perfeito|combinado)";
+const acknowledgment = new RegExp(`^(?:(?:${agreement}|entendi|(?:muito )?obrigad[oa]|obg|valeu|de nada|tchau)(?:[\\s,.!]+|$))+$`, "u");
+const startsWithAgreement = new RegExp(`^${agreement}\\b`, "u");
+const questionInvitingAgreement = /\b(?:posso|podemos|pode|quer|gostaria|prefere|consegue|funciona|serve)\b[^.!?]*\?/u;
 
 type Source = { conversationId: string; instanceId: string; sourceMessageId: string };
 /** Sob o lock da conversa. Uma nova mensagem preserva o início da espera se a equipe ainda não respondeu. */
@@ -44,8 +48,9 @@ export function pendingCustomerRequest(messages: Message[], sourceId: string) {
   for (const m of pending) {
     const s = normalize(m.body);
     if (m.type === "reaction" || /^[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!?.,]*$/u.test(s) && m.type === "text") continue;
-    if (/^(?:(?:ok|obrigad[oa]|muito obrigada|valeu|de nada|tchau)[\s,.!💛😊🙏]*)+$/u.test(s)) {
-      if (/^ok\b/u.test(s) && team >= 0 && visible[team].body.includes("?")) return true;
+    const reply = s.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]+/gu, "").trim();
+    if (m.type === "text" && acknowledgment.test(reply)) {
+      if (startsWithAgreement.test(reply) && team >= 0 && questionInvitingAgreement.test(normalize(visible[team].body))) return true;
       continue;
     }
     return true;

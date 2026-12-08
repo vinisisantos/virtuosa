@@ -39,3 +39,14 @@ test("política administrativa do manual obrigatório não é substituída por p
   const other = selectAliceKnowledgeDocuments({documents,unit:"Osasco",campaignName:"",messageText:"Paciente modelo?"});
   assert.ok(other.some(doc=>doc.content.includes("POLITICA_ADMINISTRATIVA_APROVADA_PELA_GESTAO")));
 });
+
+test("fazer avaliação e aplicação na mesma visita é logística, com triagem clínica preservada", () => {
+  for (const text of [
+    "Eu não posso fazer avaliação e já fazer o procedimento?",
+    "Posso fazer a avaliação e fazer o procedimento no mesmo dia?",
+  ]) {
+    assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: [text] }), null, text);
+    assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: [text, "Estou tomando remédio"] }), "clinical_safety");
+  }
+  assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: ["Posso fazer o procedimento?"] }), "clinical_safety");
+});

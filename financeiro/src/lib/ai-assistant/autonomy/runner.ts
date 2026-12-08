@@ -37,7 +37,7 @@ import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy
 import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
-import { aliceLocalHandoffReply, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
+import { aliceLocalHandoffReply, classifyAliceHandoff, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
 import { sbcGluteosPriceReply } from "@/lib/ai-assistant/autonomy/gluteos-price-reply";
 
@@ -184,11 +184,8 @@ export async function processAliceAutonomousTurn(
     const diabetesReply = context.handoffReason === "clinical_safety" && turn.unit === "SBC" && context.source.type === "text"
       && pending.length && pending.every(m => !m.fromMe && m.type === "text") && pending.at(-1)?.id === turn.sourceMessageId
       ? sbcGlutealDiabetesReply("SBC", pending.map(m => m.body), [...context.messages.map(m => m.body).reverse(), String(context.prompt.CAMPANHA || "")]) : null;
-    const sendHandoffReply = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested", error = "sbc_unanswered_requires_team") => {
-      const isMedia = !context.source.body.trim() && context.source.type !== "text";
-      const body = reviewedInfo || diabetesReply || (reason === "clinical_safety" ? aliceLocalHandoffReply(reason)
-        : isMedia ? "Vi que você enviou um arquivo. Pode me dizer por escrito o que gostaria de saber sobre ele?"
-        : "Sua dúvida ficou pendente. Esse detalhe precisa ser conferido pela equipe da unidade para que você receba a informação correta.");
+    const sendHandoffReply = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested",
+      body: string, error = "sbc_unanswered_requires_team") => {
       const locked = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" }, data: { status: "sending" } });
       if (!locked.count) return "skipped";
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
@@ -205,11 +202,18 @@ export async function processAliceAutonomousTurn(
       && !bookingFollowup && turn.nextMessageIndex === 0;
     const commercialReply = turn.error === "sbc_recovery_team_review" ? null : sbcCommercialReply(context);
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
-      return await sendHandoffReply(context.handoffReason || "model_requested");
+      const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
+      const currentClinical = classifyAliceHandoff({ unit: "SBC", incomingMessages: incoming.map(m => m.body) }) === "clinical_safety";
+      const reason = context.handoffReason === "clinical_safety" && !currentClinical
+        ? "model_requested" : context.handoffReason || "model_requested";
+      const unreadMedia = context.source.type !== "text" && !context.source.body.trim();
+      const body = reviewedInfo || diabetesReply || (reason === "clinical_safety" ? aliceLocalHandoffReply(reason)
+        : unreadMedia ? "Vi que você enviou um arquivo. Pode me dizer por escrito o que gostaria de saber sobre ele?" : null);
+      return body ? await sendHandoffReply(reason, body) : human(reason, "sbc_unanswered_requires_team");
     }
     if (diabetesReply && turn.origin === "inbound" && turn.attempts === 1 && turn.messagesJson === null
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup) {
-      return await sendHandoffReply("clinical_safety", "clinical_safety");
+      return await sendHandoffReply("clinical_safety", diabetesReply, "clinical_safety");
     }
     // Uma escolha relativa de ontem deve ser relida com a data original antes de movimentar a agenda.
     const staleScheduling = Boolean(turn.replyRecoveryAt && saoPauloDateKey(context.source.timestamp) !== saoPauloDateKey(now()));
@@ -372,8 +376,9 @@ export async function processAliceAutonomousTurn(
         const { messages: generatedMessages, needsHuman, proposal, generationFailure, ...metrics } = generated;
         // O custo pertence ao turno mesmo quando uma intervenção durante a geração cancela a resposta.
         await recordGenerationMetrics(metrics);
-        if ((needsHuman || !generatedMessages.length) && firstRecoveryReply) return await sendHandoffReply("model_requested");
-        if (needsHuman || !generatedMessages.length) return human("model_requested", generationFailure || "generation_requires_review");
+        if (needsHuman || !generatedMessages.length) {
+          return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
+        }
         messages = generatedMessages;
         if (memoryRuntime) {
           if (!proposal) return human("model_requested", "structured_proposal_missing");
