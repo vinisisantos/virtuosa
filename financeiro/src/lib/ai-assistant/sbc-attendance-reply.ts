@@ -32,7 +32,19 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
   return "question";
 }
 
-export function rescheduleOptions(input: string, previous: readonly string[], now: Date, availableSlots?: readonly string[]) {
+/** Dia e horário que a cliente já informou antes nesta mesma negociação. */
+export type CarriedChoice = { dayKey: string | null; time: string | null };
+type Options = { slots: string[]; chosen: boolean; specified: boolean } & CarriedChoice;
+const dayOf = (slot?: string) => slot ? slot.slice(0, 10) : null;
+const timeOf = (slot?: string) => slot ? slot.slice(11) : null;
+
+/**
+ * Lê a escolha da remarcação somando o que a cliente acabou de dizer ao que ela
+ * já havia dito. "Pode marcar para quinta 10/12" depois de um 19h acordado
+ * perdia o horário e a Alice reofertava a manhã inteira.
+ */
+export function rescheduleOptions(input: string, previous: readonly string[], now: Date,
+  availableSlots?: readonly string[], carried?: CarriedChoice): Options {
   const normalized = normalize(input);
   const text = availableSlots ? normalized : normalized
     .replace(/\b(?:nao|n) (?:vou (?:poder|conseguir)|posso|consigo|poderei|irei|vou) (?:ir|comparecer) (?:hoje|hj)\b/gu, " ")
@@ -48,15 +60,29 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   // e a Alice reenviava a oferta idêntica em vez de fechar a escolha.
   const clocks = parseClockTokens(text);
   // Horário impossível não vira escolha; a Alice volta a perguntar.
-  if (!clocks) return { slots: [], chosen: false, specified: true };
+  if (!clocks) return { slots: [], chosen: false, specified: true, dayKey: null, time: null };
   const bare = text.match(/\bas (\d{1,2})\b(?![:h/])/u);
-  const time = clocks[0]?.time ?? (bare ? bare[1].padStart(2,"0") + ":00" : null);
+  const textTime = clocks[0]?.time ?? (bare ? bare[1].padStart(2,"0") + ":00" : null);
+  const period = /\b(?:de|pela|na parte da) manha\b/u.test(text) ? "manha"
+    : /\b(?:de|a|na parte da) tarde\b/u.test(text) ? "tarde"
+    : /\b(?:de|a) noite\b/u.test(text) ? "noite" : null;
+  const withinPeriod = (value: string) => {
+    const hour = Number(value.slice(0, 2));
+    return period === "manha" ? hour < 12 : period === "tarde" ? hour >= 12 && hour < 18 : hour >= 18;
+  };
+  // Pedir outro período descarta o horário combinado antes: quem pede a tarde
+  // não quer mais as 19h, e carregá-las deixaria a negociação sem saída.
+  const keep = carried?.time && (!period || withinPeriod(carried.time)) ? carried.time : null;
+  const time = textTime ?? keep;
   const ordinal = text.match(/^(?:pode ser )?(?:o |a )?(primeir[oa]|segund[oa]|terceir[oa])(?: opcao| horario)?[.! ]*$/u);
   if (ordinal && previous.length && (ordinal[1] !== "segunda" || text.includes("opcao"))) {
     const index = ordinal[1].startsWith("primeir") ? 0 : ordinal[1].startsWith("segund") ? 1 : 2;
-    return { slots: previous[index] ? [previous[index]] : [], chosen: Boolean(previous[index]), specified: true };
+    return { slots: previous[index] ? [previous[index]] : [], chosen: Boolean(previous[index]), specified: true,
+      dayKey: dayOf(previous[index]), time: timeOf(previous[index]) };
   }
-  if (previous.length === 1 && /^(?:sim|pode ser|esse mesmo|pode)[.! ]*$/u.test(text)) return { slots: [...previous], chosen: true, specified: true };
+  if (previous.length === 1 && /^(?:sim|pode ser|esse mesmo|pode)[.! ]*$/u.test(text)) {
+    return { slots: [...previous], chosen: true, specified: true, dayKey: dayOf(previous[0]), time: timeOf(previous[0]) };
+  }
   const keys = new Set<string>();
   for (const [,d,m,y] of dateParts) {
     let year = Number(y || anchor.getUTCFullYear());
@@ -72,13 +98,17 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
       keys.add(saoPauloDateKey(new Date(+anchor + offset*dayMs)));
     }
   }
+  // O dia dito antes vale enquanto a cliente não indicar outro.
+  const carriedDay = !keys.size && carried?.dayKey && slotsOn(carried.dayKey).length ? carried.dayKey : null;
+  if (carriedDay) keys.add(carriedDay);
+  const hasDay = Boolean(dateParts.length || days.length || carriedDay);
   const bounded = /\b(?:depois|apos|antes|a partir|ate|entre|por volta|umas)\b/u.test(text);
   const exact = !!time && !bounded && clocks.length <= 1;
   const previousDays = new Set(previous.map(slot => slot.slice(0, 10)));
   const uniquePreviousDay = previousDays.size === 1 ? previous[0].slice(0, 10) : null;
-  let slots = dateParts.length || days.length ? [...keys].flatMap(slotsOn)
+  let slots = hasDay ? [...keys].flatMap(slotsOn)
     : !availableSlots && uniquePreviousDay ? slotsOn(uniquePreviousDay) : [...previous];
-  if (!slots.length && !dateParts.length && !days.length && !previous.length) {
+  if (!slots.length && !hasDay && !previous.length) {
     for (let i=0; i<7; i++) slots.push(...slotsOn(saoPauloDateKey(new Date(+anchor+i*dayMs))));
   }
   const inPeriod = (slot: string) => {
@@ -102,7 +132,10 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   const explicitDay = keys.size === 1 || !keys.size && (availableSlots ? previous.length > 0 : Boolean(uniquePreviousDay));
   const delegated = keys.size === 1 && !!time && clocks.length <= 1 && /\b(?:depois|apos|a partir|antes)\b/u.test(text)
     && /\b(?:pode ser|pode (?:me )?(?:remarcar|reagendar)|qualquer horario)\b/u.test(text);
-  return { slots, chosen: !asks && !uncertain && explicitDay && !/\bou\b/u.test(text)
-    && (delegated || slots.length === 1 && exact),
-    specified: Boolean(dateParts.length || days.length || time) };
+  const chosen = !asks && !uncertain && explicitDay && !/\bou\b/u.test(text)
+    && (delegated || slots.length === 1 && exact);
+  const single = keys.size === 1 ? [...keys][0] : null;
+  return { slots, chosen, specified: Boolean(dateParts.length || days.length || textTime),
+    dayKey: chosen ? dayOf(slots[0]) : single ?? uniquePreviousDay,
+    time: chosen ? timeOf(slots[0]) : time };
 }

@@ -18,10 +18,12 @@ const object = (value: Prisma.JsonValue | undefined): Prisma.JsonObject =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
 type Params = { turn: AliceAutonomousTurn; token: string; context: AliceAutonomousContext; now: Date };
 export type AttendanceReply = { body: string; appointmentId: string; status: string; startTime: string; questions: string[] };
+/** Repetir a mesma pergunta não ajuda a cliente: a conversa travada vai para a equipe. */
+export type AttendanceOutcome = { kind: "reply"; reply: AttendanceReply } | { kind: "handoff"; reason: string };
 const display = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo",
   weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 
-export async function prepareSbcAttendanceReply({ turn, token, context, now }: Params): Promise<AttendanceReply | null> {
+export async function prepareSbcAttendanceReply({ turn, token, context, now }: Params): Promise<AttendanceOutcome | null> {
   const instanceId = turn.instanceId;
   const unit = autonomousUnit(instanceId);
   if (!unit || !aliceMayAttend(instanceId, now, context.source.timestamp) || turn.origin !== "inbound" || (context.handoffReason && !(context.handoffReason === "model_requested" && context.source.type === "text")) || context.memoryRuntime?.guard.fear?.requiresHuman
@@ -99,6 +101,13 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && !reschedulingToday
     && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
   const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
+  // Dia e horário que a cliente já informou nesta negociação. Sem isto, "quinta
+  // 10/12" depois de um 19h acordado voltava a ofertar a manhã inteira.
+  const stored = object(prior.intent as Prisma.JsonValue | undefined);
+  const carried = continued ? {
+    dayKey: typeof stored.dayKey === "string" ? stored.dayKey : null,
+    time: typeof stored.time === "string" ? stored.time : null,
+  } : null;
   const result = await withSerializableRetry(async tx => {
     const conversation = await tx.whatsAppConversation.findUnique({ where: { id: turn.conversationId }, select: {
       aiMode: true, status: true, instanceId: true, blockedAt: true, archivedAt: true, commercialPaused: true, commercialHolds: { take: 1, select: { dealId: true } } } });
@@ -115,10 +124,11 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     let slots: string[] = [];
     let noticeId: string | null = null;
     let nextTime: Date | undefined;
+    let choice: { dayKey: string | null; time: string | null } | null = carried;
     if (intent === "reschedule") {
       const grid = context.prompt?.HORARIOS_OSASCO;
       const localGrid = unit === "Osasco" ? (Array.isArray(grid) ? grid.filter((slot): slot is string => typeof slot === "string") : []) : undefined;
-      const options = rescheduleOptions(combined, previousSlots, now, localGrid);
+      const options = rescheduleOptions(combined, previousSlots, now, localGrid, carried ?? undefined);
       const candidates = options.slots.filter(slot => !localGrid || localGrid.includes(slot));
       const duration = +reservation.endTime - +reservation.startTime;
       const wanted = candidates.map(slot => new Date(slot + ":00-03:00")).filter(date => date > now && +date !== +reservation.startTime);
@@ -135,6 +145,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
         const start = +new Date(slot + ":00-03:00");
         return start > +now && start !== +reservation.startTime && !busy.some(row => +row.startTime < start + duration && +row.endTime > start);
       }).slice(0,3);
+      choice = { dayKey: options.dayKey, time: options.time };
       if (options.chosen && slots.length > 0 && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
@@ -159,18 +170,23 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit(unit)!.address + ".";
       questions = [];
     }
+    // Mesma pergunta de novo significa que a Alice não está avançando.
+    if (!nextTime && continued && body && body === prior.prompt) return { repeated: true as const };
     const reply = { body, appointmentId, status: appointment.status, startTime: appointment.startTime.toISOString(), questions };
     const saved = await tx.aliceAutonomousTurn.updateMany({ where: { id: turn.id, conversationId: turn.conversationId, instanceId,
       claimToken: token, status: "processing", sourceMessageId: turn.sourceMessageId }, data: { status: "sending", appointmentId } });
     if (!saved.count) throw new AliceAutonomyStopped();
     await tx.automationLog.update({ where: { id: request.id }, data: { triggerData: { ...data, attendance: {
-      sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(), expectsReply: intent === "clarify" || intent === "reschedule" && !nextTime, awaitingSlot: intent === "reschedule" && !nextTime, slots } } as Prisma.InputJsonObject } });
+      sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(), expectsReply: intent === "clarify" || intent === "reschedule" && !nextTime, awaitingSlot: intent === "reschedule" && !nextTime, slots,
+      // Remarcada, a negociação termina; em curso, a escolha parcial sobrevive ao turno.
+      intent: nextTime ? null : choice } } as Prisma.InputJsonObject } });
     return { reply, noticeId };
   });
+  if (result && "repeated" in result) return { kind: "handoff", reason: "repeated_reschedule_clarification" };
   if (result?.noticeId) {
     const id = result.noticeId;
     try { after(() => dispatchEvaluationGroupNotice(id).then(() => {})); }
     catch { console.error("[Alice] Aviso da avaliação preservado na fila de grupos."); }
   }
-  return result?.reply || null;
+  return result?.reply ? { kind: "reply", reply: result.reply } : null;
 }

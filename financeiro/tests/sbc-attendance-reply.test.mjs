@@ -29,7 +29,8 @@ test("interpreta respostas claras e conserva a reserva diante de dúvidas", () =
   assert.equal(attendanceIntent("quero reagendar",true,false),"reschedule");
 });
 test("reserva a data específica e só vincula uma hora isolada às opções do mesmo diálogo", () => {
-  assert.deepEqual(rescheduleOptions("Pode remarcar para quinta às 15h", [], now),{slots:["2026-12-10T15:00"],chosen:true,specified:true});
+  assert.deepEqual(rescheduleOptions("Pode remarcar para quinta às 15h", [], now),
+    {slots:["2026-12-10T15:00"],chosen:true,specified:true,dayKey:"2026-12-10",time:"15:00"});
   const offered=["2026-12-10T14:00","2026-12-10T15:00"];
   assert.deepEqual(rescheduleOptions("às 15h",offered,now).slots,[offered[1]]);
   assert.equal(rescheduleOptions("às 15h",[],now).chosen,false);
@@ -64,8 +65,10 @@ const {prepareSbcAttendanceReply}=await import("../src/lib/ai-assistant/autonomy
 const outgoing={id:"request",fromMe:true,messageId:requestId,respondedByName:"Automação de agenda",body:"Confirma sua presença?",timestamp:new Date(+now-60_000)};
 async function reply(body, later=[], at=now, grid=[], includeOriginal=true) {
   const source={id:"source",fromMe:false,type:"text",body,timestamp:at};
-  return prepareSbcAttendanceReply({turn:{id:"turn",origin:"inbound",sourceMessageId:source.id,instanceId:state.box,unit:state.unit,conversationId:"chat",messagesJson:null},
+  const outcome = await prepareSbcAttendanceReply({turn:{id:"turn",origin:"inbound",sourceMessageId:source.id,instanceId:state.box,unit:state.unit,conversationId:"chat",messagesJson:null},
     token:"claim",now:at,context:{source,prompt:{HORARIOS_OSASCO:grid, DADOS_AGENDA_ATUAIS:{estado:"AGENDADO"}},messages:[...(includeOriginal ? [{...outgoing,timestamp:new Date(+at-60_000)}] : []),...later,source],conversation:{instance:{unit:state.unit},contact:{phone:"5511999990000"}}}});
+  // Encaminhamento continua visível para os testes que o esperam.
+  return outcome?.kind === "reply" ? outcome.reply : outcome;
 }
 test("aceite, cancelamento e remarcação usam a mesma fila de grupo e gravam a decisão",async()=>{
   for(const [input,status,event] of [["sim","confirmado","confirmed"],["pode cancelar","desmarcou","cancelled"],["quero remarcar para quinta às 15h","pendente","rescheduled"]]){
@@ -166,4 +169,47 @@ test("Osasco acompanha uma reserva já feita no fim de semana e usa a caixa e a 
   assert.equal(+state.appointment.startTime, +start);
   assert.equal(await reply("Pode cancelar", [], now), null);
   assert.equal(state.notices.length, 0);
+});
+
+test("a escolha da remarcação soma o que a cliente já disse", () => {
+  const carried = (dayKey, time) => ({ dayKey, time });
+  // Conversa de 06/12: 19h acordado e, duas mensagens depois, só o dia.
+  // Antes disso a Alice reofertava a manhã inteira e perdia as 19h.
+  const dia = rescheduleOptions("Pode marcar para quinta-feira 10/12", [], now, undefined, carried(null, "19:00"));
+  assert.equal(dia.chosen, true);
+  assert.deepEqual(dia.slots, ["2026-12-10T19:00"]);
+
+  // O inverso: dia acordado antes e agora só a hora.
+  const hora = rescheduleOptions("As 10:00hs", [], now, undefined, carried("2026-12-10", null));
+  assert.equal(hora.chosen, true);
+  assert.deepEqual(hora.slots, ["2026-12-10T10:00"]);
+
+  // Trocar de dia preserva a hora combinada.
+  assert.deepEqual(rescheduleOptions("na verdade sexta 11/12", [], now, undefined, carried("2026-12-10", "19:00")).slots,
+    ["2026-12-11T19:00"]);
+
+  // Pedir outro período descarta a hora combinada em vez de travar.
+  const tarde = rescheduleOptions("quinta de tarde", [], now, undefined, carried(null, "19:00"));
+  assert.equal(tarde.chosen, false);
+  assert.equal(tarde.time, null);
+  assert.ok(tarde.slots.length > 1);
+
+  // Dúvida e incerteza continuam sem fechar escolha.
+  for (const texto of ["Tem quinta de tarde?", "talvez quinta"]) {
+    assert.equal(rescheduleOptions(texto, [], now, undefined, carried(null, "19:00")).chosen, false, texto);
+  }
+});
+
+test("repetir a mesma oferta encaminha para a equipe", async () => {
+  fixture();
+  const offer = await reply("Quero remarcar para quinta");
+  assert.match(offer.body, /Para remarcar sua avaliação/);
+
+  // A cliente responde sem fechar a escolha e a oferta sairia idêntica.
+  const repeated = await reply("quinta", [{ ...outgoing, id: "prompt", messageId: "option",
+    respondedByName: "Alice", body: offer.body }]);
+  assert.equal(repeated.kind, "handoff");
+  assert.equal(repeated.reason, "repeated_reschedule_clarification");
+  // A agenda não se move num encaminhamento.
+  assert.equal(+state.appointment.startTime, +start);
 });

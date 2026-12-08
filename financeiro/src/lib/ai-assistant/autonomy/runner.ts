@@ -288,7 +288,9 @@ export async function processAliceAutonomousTurn(
     }
     // Uma escolha relativa de ontem deve ser relida com a data original antes de movimentar a agenda.
     const staleScheduling = Boolean(turn.replyRecoveryAt && saoPauloDateKey(context.source.timestamp) !== saoPauloDateKey(now()));
-    const attendance = staleScheduling || reviewedInfo ? null : await prepareSbcAttendanceReply({ turn, token, context, now: now() });
+    const outcome = staleScheduling || reviewedInfo ? null : await prepareSbcAttendanceReply({ turn, token, context, now: now() });
+    if (outcome?.kind === "handoff") return human("model_requested", outcome.reason);
+    const attendance = outcome?.reply;
     if (attendance) {
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
         contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid,
