@@ -12,14 +12,8 @@ type Clock = ClockToken;
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
 
 /** Horários da oferta, menos os que descrevem duração de procedimento. `null` quando algum horário é inválido. */
-function schedulingClocks(text: string): Clock[] | null {
-  return parseClockTokens(text)?.filter((clock) => {
-    const before = text.slice(Math.max(0, clock.index - 45), clock.index);
-    const after = text.slice(clock.index + clock.length, clock.index + clock.length + 25);
-    return !/(?:duracao (?:de )?|dura |leva |demora |durante |cerca de |aproximadamente )$/u.test(before)
-      && !/^\s+de (?:duracao|sessao)/u.test(after);
-  }) ?? null;
-}
+// O descarte de duração passou para o leitor único, que todos os caminhos usam.
+const schedulingClocks = (text: string): Clock[] | null => parseClockTokens(text);
 
 export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots: readonly string[] = []) {
   return inspectScheduling(messages, now, prompt, requestedDaySlots).failure;

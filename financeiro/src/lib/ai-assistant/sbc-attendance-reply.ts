@@ -1,5 +1,6 @@
 import { saoPauloDateKey } from "#lib/date-filter";
 import { sbcEvaluationOptionsOn } from "#lib/ai-assistant/sbc-scheduling-policy";
+import { parseClockTokens } from "#lib/ai-assistant/clock-parser";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const weekdays = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
@@ -43,10 +44,13 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   const anchor = new Date(saoPauloDateKey(now) + "T12:00:00Z");
   const dateParts = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
   const days = [...text.matchAll(/\b(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:-feira)?\b/gu)].map(match => match[1]);
-  const clocks = [...text.matchAll(/(?:\bas\s+|\b)(\d{1,2})(?:(?:h|:)(\d{2})?|\s+horas?)\b/gu)];
+  // Leitor único de hora: um regex próprio aqui não lia "11hs" nem "19horas",
+  // e a Alice reenviava a oferta idêntica em vez de fechar a escolha.
+  const clocks = parseClockTokens(text);
+  // Horário impossível não vira escolha; a Alice volta a perguntar.
+  if (!clocks) return { slots: [], chosen: false, specified: true };
   const bare = text.match(/\bas (\d{1,2})\b(?![:h/])/u);
-  const hour = clocks[0]?.[1] ?? bare?.[1];
-  const time = hour ? hour.padStart(2,"0") + ":" + (clocks[0]?.[2] || "00") : null;
+  const time = clocks[0]?.time ?? (bare ? bare[1].padStart(2,"0") + ":00" : null);
   const ordinal = text.match(/^(?:pode ser )?(?:o |a )?(primeir[oa]|segund[oa]|terceir[oa])(?: opcao| horario)?[.! ]*$/u);
   if (ordinal && previous.length && (ordinal[1] !== "segunda" || text.includes("opcao"))) {
     const index = ordinal[1].startsWith("primeir") ? 0 : ordinal[1].startsWith("segund") ? 1 : 2;
