@@ -1592,6 +1592,24 @@ model AliceAutoSchedule {
   @@index([conversationId, createdAt])
 }
 
+/// Oferta vigente e escolha parcial da negociação de agenda, uma linha por conversa.
+/// Evita reconstruir a negociação relendo as mensagens do WhatsApp a cada turno.
+model AliceSchedulingState {
+  conversationId      String    @id
+  instanceId          String
+  offerMessageId      String?
+  offeredSlots        String[]  @default([])
+  offerExpiresAt      DateTime?
+  dayKey              String?
+  period              String?
+  time                String?
+  filledFromMessageId String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([updatedAt])
+}
+
 model AliceAutonomousTurn {
   id                       String    @id @default(uuid())
   conversationId           String

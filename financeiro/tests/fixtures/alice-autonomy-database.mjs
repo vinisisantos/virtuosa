@@ -120,6 +120,7 @@ export async function database({ memory = false } = {}) {
   await pg.exec(migration);
   await pg.exec(await readFile(new URL("../../prisma/migrations/20261206180000_alice_sbc_unanswered/migration.sql", import.meta.url), "utf8"));
   await pg.exec(await readFile(new URL("../../prisma/migrations/20261109180000_alice_audio_transcription/migration.sql", import.meta.url), "utf8"));
+  await pg.exec(await readFile(new URL("../../prisma/migrations/20261208210000_alice_scheduling_state/migration.sql", import.meta.url), "utf8"));
   if (memory) {
     await pg.exec(await readFile(new URL("../../prisma/migrations/20261109100000_alice_conversation_memory/migration.sql", import.meta.url), "utf8"));
     await pg.exec(`CREATE TABLE "Agendamento" (id TEXT, unit TEXT, "clientPhone" TEXT, procedimento TEXT, status TEXT, "startTime" TIMESTAMP, "endTime" TIMESTAMP NOT NULL);

@@ -7,6 +7,7 @@ import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTempo
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
+import { resolveSchedulingSlot, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
   respondedBy?: string | null; respondedByName?: string | null; timestamp?: Date; createdAt?: Date;
@@ -18,8 +19,23 @@ export const SBC_PROCEDURE_QUESTION = 'Já tenho o dia e o horário que você es
 
 export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊';
 
-export function isSbcBookingChoiceClarification(body?: string) {
+// Quando a escolha acumulada já tem um dos campos, repetir o pedido inteiro faz
+// a cliente responder de novo o que acabou de dizer; pergunta-se só o que falta.
+export const SBC_BOOKING_TIME_QUESTION = 'Anotei o dia que você escolheu. Me confirme um único horário para concluir sua avaliação 😊';
+export const SBC_BOOKING_DAY_QUESTION = 'Anotei o horário que você escolheu. Me confirme em qual dia para concluir sua avaliação 😊';
+
+/** O pedido a enviar quando falta escolha: só o campo em branco, ou o pedido inteiro. */
+export function sbcBookingChoiceQuestion(state?: SchedulingState | null) {
+  if (!state?.offeredSlots.length) return SBC_BOOKING_CHOICE_CLARIFICATION;
+  if (state.dayKey && !state.time) return SBC_BOOKING_TIME_QUESTION;
+  if (state.time && !state.dayKey) return SBC_BOOKING_DAY_QUESTION;
+  return SBC_BOOKING_CHOICE_CLARIFICATION;
+}
+
+export function isSbcBookingChoiceClarification(body?: string | null) {
   return body === SBC_BOOKING_CHOICE_CLARIFICATION
+    || body === SBC_BOOKING_TIME_QUESTION
+    || body === SBC_BOOKING_DAY_QUESTION
     || body === 'Para concluir sua avaliação, me confirme o dia e um único horário das opções que te enviei 😊';
 }
 
@@ -83,7 +99,21 @@ export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
     && !message.body.includes('?') && /^(?:(?:ok|certo|entendi|ta bom|tudo bem) )?(?:muito )?(?:obrigad[ao]|obg(?:d[ao]?)?)$|^ok$/u.test(normalize(message.body)));
 }
 
-type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly string[]; allowHumanOffer?: boolean; allowDirectRequest?: boolean };
+type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly string[]; allowHumanOffer?: boolean;
+  allowDirectRequest?: boolean; state?: SchedulingState | null };
+
+/**
+ * Escolha que só existe somada ao que a cliente disse antes: o dia veio em uma
+ * mensagem e o horário em outra, longe demais para `correspondingDateReply`
+ * ligar as duas. Exige que uma mensagem do bloco atual tenha alimentado o
+ * estado, para nunca reservar a partir de uma escolha velha.
+ */
+function slotFromState(options: ExchangeOptions, replies: readonly Message[], permitted: readonly string[], now: Date) {
+  const state = options.state;
+  if (!state?.filledFromMessageId || !replies.some((message) => message.id === state.filledFromMessageId)) return null;
+  const slot = resolveSchedulingSlot(state, permitted, now);
+  return slot && permitted.includes(slot) ? slot : null;
+}
 
 /**
  * Escolha de uma oferta da Alice; sem escolha válida e com `allowDirectRequest`,
@@ -142,7 +172,7 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
   }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
-  return selectDirectRequestExchange(messages, now, offered, options.availableSlots) || offered;
+  return selectDirectRequestExchange(messages, now, offered, options) || offered;
 }
 
 function selectQuotedCustomerChoice<T extends Message>(messages: readonly T[], now: Date) {
@@ -165,7 +195,8 @@ function selectQuotedCustomerChoice<T extends Message>(messages: readonly T[], n
 
 /** A primeira mensagem do pedido ocupa o lugar da oferta na lease e no registro da reserva. */
 function selectDirectRequestExchange<T extends Message>(messages: readonly T[], now: Date,
-  offered: ReturnType<typeof selectOfferedExchange<T>>, availableSlots?: readonly string[]) {
+  offered: ReturnType<typeof selectOfferedExchange<T>>, options: ExchangeOptions) {
+  const availableSlots = options.availableSlots;
   const recent = messages.slice(-30);
   const reply = recent.at(-1);
   if (!reply || reply.fromMe) return null;
@@ -207,6 +238,7 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
       continuationMessages = [dateReply.message, lastTeam];
     }
   }
+  if (!slot) slot = slotFromState(options, replies, permitted, now);
   if (!slot || slot.slice(11) === parsed.rejectedTime) return null;
   return { offer: replies[0], reply, replies, slot, continuationMessages,
     pendingQuestions: parsed.questions, asksEvaluationCost: parsed.asksEvaluationCost };

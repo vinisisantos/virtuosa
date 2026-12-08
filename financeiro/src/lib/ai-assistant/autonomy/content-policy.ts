@@ -22,6 +22,17 @@ function schedulingClocks(text: string): Clock[] | null {
 }
 
 export function aliceAutonomySchedulingFailure(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots: readonly string[] = []) {
+  return inspectScheduling(messages, now, prompt, requestedDaySlots).failure;
+}
+
+/** Horários concretos de uma oferta já validada; vazio quando a mensagem não oferta nada. */
+export function aliceAutonomyOfferedSlots(messages: string[], now = new Date(), prompt?: unknown,
+  requestedDaySlots: readonly string[] = []): string[] {
+  const { failure, offered } = inspectScheduling(messages, now, prompt, requestedDaySlots);
+  return failure ? [] : [...offered].sort();
+}
+
+function inspectScheduling(messages: string[], now: Date, prompt?: unknown, requestedDaySlots: readonly string[] = []) {
   const fields = prompt && typeof prompt === "object" ? prompt as Record<string, unknown> : {};
   const osasco = fields.UNIDADE === "Osasco";
   const proposedGrid = osasco ? fields.HORARIOS_OSASCO : fields.HORARIOS_SBC;
@@ -34,6 +45,7 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
   const dateKeys = [...new Set([...permitted].map((slot) => slot.slice(0, 10)))];
   const periods = aliceEvaluationAllowedPeriods(prompt, now);
   const offered = new Set<string>();
+  const fail = (reason: string) => ({ failure: reason, offered });
   const allow = (key: string, time: string) => {
     const slot = `${key}T${time}`;
     if (!permitted.has(slot) || !periods.has(evaluationSlotPeriod(time))) return false;
@@ -43,7 +55,7 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
   for (const message of messages) {
     // Esta pergunta operacional repete somente a preferência antes de consultar a data.
     if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
-    if (aliceOfferClaimsUnsupportedScarcity(message)) return "unsupported_scarcity";
+    if (aliceOfferClaimsUnsupportedScarcity(message)) return fail("unsupported_scarcity");
     let text = withoutSbcAttendanceDescriptions(normalize(message));
     if (osasco) text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
     if (fields.UNIDADE === "SBC" && fields.RETOMADA_POR_ESPERA) {
@@ -68,22 +80,22 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
         return candidates.length && offeredWeekdaysMatchDates(sentence, [candidates[0]]) ? " " : sentence;
       });
     }
-    if (!offeredWeekdaysMatchDates(text, dateKeys)) return "inconsistent_weekday";
+    if (!offeredWeekdaysMatchDates(text, dateKeys)) return fail("inconsistent_weekday");
     const dates = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
     const times = schedulingClocks(text);
     // Hora impossível na oferta ("25h90") nunca deve passar como mensagem sem horário.
-    if (!times) return "invalid_clock";
+    if (!times) return fail("invalid_clock");
     if (!times.length) continue;
     // A confirmação da agenda usa uma oferta com data explícita. "Amanhã"
     // ou somente "10h" não fornecem uma chave estável para validar o envio.
-    if (!dates.length) return "clock_requires_date";
+    if (!dates.length) return fail("clock_requires_date");
     // Em listas com vários dias a data precede seus horários, conforme o contrato do gerador.
-    if (dates.length > 1 && times.some((time) => time.index < dates[0].index!)) return "clock_before_date";
+    if (dates.length > 1 && times.some((time) => time.index < dates[0].index!)) return fail("clock_before_date");
     for (const [index, date] of dates.entries()) {
       const [, day, month, year] = date;
       const keys = dateKeys.filter((key) => key.slice(5, 10) === `${month.padStart(2, "0")}-${day.padStart(2, "0")}`
         && (!year || key.startsWith(year)));
-      if (keys.length !== 1) return "date_outside_grid";
+      if (keys.length !== 1) return fail("date_outside_grid");
       const scopedTimes = dates.length === 1 ? times : times.filter((time) => time.index >= date.index! + date[0].length
         && time.index < (dates[index + 1]?.index ?? text.length));
       if (scopedTimes.length === 1) {
@@ -91,22 +103,22 @@ export function aliceAutonomySchedulingFailure(messages: string[], now = new Dat
         const before = text.slice(Math.max(0, time.index - 45), time.index);
         const after = text.slice(time.index + time.length, dates[index + 1]?.index ?? text.length);
         if (/\b(?:a partir (?:das?|de)|apos(?: as?)?|depois das?|ate(?: as?)?)\s*$/u.test(before)
-          || /^\s*(?:em diante|ate (?:fechar|o fechamento))/u.test(after)) return "open_range";
+          || /^\s*(?:em diante|ate (?:fechar|o fechamento))/u.test(after)) return fail("open_range");
       }
       const range = readEvaluationOfferRange(text, scopedTimes);
       // Novas ofertas separam funcionamento canônico e opções; o parser mantém compatibilidade com o histórico.
-      if (range === null) return "ambiguous_range";
-      if (range?.options.length) return "mixed_range_and_options";
-      for (const time of scopedTimes) if (!allow(keys[0], time.time)) return "option_outside_policy";
+      if (range === null) return fail("ambiguous_range");
+      if (range?.options.length) return fail("mixed_range_and_options");
+      for (const time of scopedTimes) if (!allow(keys[0], time.time)) return fail("option_outside_policy");
       if (range) {
         for (let minute = range.start.minute; minute <= range.end.minute; minute += 30) {
           const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-          if (!allow(keys[0], time)) return "option_outside_policy";
+          if (!allow(keys[0], time)) return fail("option_outside_policy");
         }
       }
     }
   }
-  return null;
+  return { failure: null as string | null, offered };
 }
 
 export function aliceAutonomySchedulingTextValid(messages: string[], now = new Date(), prompt?: unknown, requestedDaySlots?: readonly string[]) {

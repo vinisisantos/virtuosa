@@ -8,7 +8,8 @@ import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts"
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
 import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-policy";
-import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "#lib/ai-assistant/sbc-scheduling-exchange";
+import { sbcBookingChoiceQuestion, SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange }
+  from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
 import { aliceCampaignOpening } from "../src/lib/pink-friday-sbc.ts";
@@ -148,7 +149,10 @@ function fixture(options = {}) {
       state.confirmationSawIntent = state.turnPatch?.messagesJson?.kind === 'booking_followup';
       return { status: options.sendFails ? "failed" : "sent", receipt: { messageId: 'confirmation-provider', messageRowId: 'confirmation-row', sentAt: new Date(now) } }; } },
     "@/lib/whatsapp/evaluation-group-notice": { dispatchEvaluationGroupNotice: async (id) => { state.groupNotices.push(id); } },
-    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
+    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, sbcBookingChoiceQuestion,
+      selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
+    "@/lib/ai-assistant/scheduling-state-repository": {
+      clearAliceSchedulingState: async (conversationId) => { state.clearedSchedulingState = conversationId; } },
   };
   const source = readFileSync(new URL("../src/lib/ai-assistant/auto-schedule.ts", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;

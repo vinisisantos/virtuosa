@@ -19,13 +19,14 @@ import { claimAliceAutonomousTurn, recoverAliceAutonomousTurns } from "@/lib/ai-
 import { validateAliceAutonomousTurn, AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { finishAliceAutonomousTurn, notifyAliceAutonomousHandoff, type AliceHandoffReceipt } from "@/lib/ai-assistant/autonomy/lifecycle";
 import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership, aliceAutonomyResponseClaimsBooking } from "@/lib/ai-assistant/autonomy/policy";
-import { aliceAutonomySchedulingTextValid, aliceAutonomySchedulingFailure } from "@/lib/ai-assistant/autonomy/content-policy";
+import { aliceAutonomyOfferedSlots, aliceAutonomySchedulingTextValid, aliceAutonomySchedulingFailure } from "@/lib/ai-assistant/autonomy/content-policy";
 import { readAliceTurnPayload, legacyAliceTurnPayload, guardAliceTurn, auditAliceGuardEvents, type AliceTurnPayload } from "@/lib/alice/turn-payload";
 import { getOrCreateMemory, recordAliceSentMessage } from "@/lib/alice/memory";
 import { applyCurrentAliceMemory } from "@/lib/alice/runtime-memory";
 import { currentAliceAppointment, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
 import { prepareAliceAudioTurn } from "@/lib/alice/audio/prepare";
 import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answered-read";
+import { recordAliceSchedulingOffer } from "@/lib/ai-assistant/scheduling-state-repository";
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
@@ -404,7 +405,7 @@ export async function processAliceAutonomousTurn(
           if (isSbcBookingChoiceClarification(context.messages.findLast((message) => message.fromMe)?.body)) {
             return human("model_requested", "repeated_choice_clarification");
           }
-          if (!await saveOperationalReply(SBC_BOOKING_CHOICE_CLARIFICATION)) return "skipped";
+          if (!await saveOperationalReply(booking.choiceQuestion || SBC_BOOKING_CHOICE_CLARIFICATION)) return "skipped";
         }
         if (booking.status === "booked") {
           const ledger = await database.aliceAutoSchedule.findUnique({
@@ -594,7 +595,18 @@ export async function processAliceAutonomousTurn(
     const continuation = hasComplement
       ? bookingFollowup ? { ...bookingFollowup, ...(payload ? { payload } : { messages }) } : payload || messages
       : null;
-    return await recordSentProgress(sent, context.conversation.status, continuation);
+    const progress = await recordSentProgress(sent, context.conversation.status, continuation);
+    // A oferta passa a viver em uma linha própria: os turnos seguintes leem os
+    // horários daqui em vez de reextraí-los do texto já enviado. É dado derivado
+    // e fica fora da transação: a mensagem já saiu, e perder o registro apenas
+    // devolve o turno seguinte ao comportamento antigo.
+    if (progress !== "skipped" && turn.unit === "SBC") {
+      await recordAliceSchedulingOffer({ conversationId: turn.conversationId, instanceId: turn.instanceId,
+        messageId: sent.messageRowId, slots: aliceAutonomyOfferedSlots([message], now(), context.prompt, requestedDaySlots),
+        now: now() }, database)
+        .catch((error) => console.error("[AliceAutonomy] Oferta não pôde ser registrada:", error));
+    }
+    return progress;
   } catch (error) {
     if (catalogActive && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) {
       return human("model_requested", "catalog_photos_unavailable");

@@ -19,7 +19,10 @@ import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stag
 import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-schedule-confirmation";
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
-import { SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { SBC_PROCEDURE_QUESTION, sbcBookingChoiceQuestion,
+  selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
+import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
 import { AI_ASSISTANT_CONFIG_KEY, parseAiAssistantConfig } from "@/lib/ai-assistant/policy";
@@ -29,13 +32,14 @@ type RecentMessage = { id: string; body: string; status: string; fromMe: boolean
   type?: string; respondedByName?: string | null; respondedBy?: string | null; messageId?: string; quotedMessageId?: string | null };
 export type AliceAutoScheduleResult =
   | { status: "not_applicable" }
-  | { status: "choice_required"; reason: string }
+  | { status: "choice_required"; reason: string; choiceQuestion?: string }
   | { status: "review"; reason: string; missingClientName?: true; procedureQuestion?: string }
   | { status: "booked"; confirmation: "submitted" | "uncertain"; startTime: string;
     pendingQuestions?: string[]; confirmationMessage?: { messageId: string; messageRowId: string; sentAt: Date } };
 
 const review = (reason: string): AliceAutoScheduleResult => ({ status: "review", reason });
-const choiceRequired = (reason: string): AliceAutoScheduleResult => ({ status: "choice_required", reason });
+const choiceRequired = (reason: string, choiceQuestion?: string): AliceAutoScheduleResult =>
+  ({ status: "choice_required", reason, ...(choiceQuestion && { choiceQuestion }) });
 const bookingLeaseChanged = new Error("alice_booking_lease_changed_before_confirmation");
 
 function explicitCampaignOpening(text: string, campaign: string) {
@@ -111,6 +115,8 @@ export async function tryAliceAutoSchedule(params: {
   safetyHold: boolean;
   availableSlots?: string[];
   autonomyClaim?: AliceBookingClaim;
+  /** Escolha acumulada da negociação; só o modo autônomo a mantém. */
+  schedulingState?: SchedulingState | null;
 }): Promise<AliceAutoScheduleResult> {
   const unit = params.unit;
   const osasco = unit === "Osasco" && params.instanceUnit === unit && Boolean(params.autonomyClaim)
@@ -120,7 +126,9 @@ export async function tryAliceAutoSchedule(params: {
   const activationKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : "alice_auto_schedule_sbc_v1";
   const autonomyKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
   // Pedido direto da cliente só vale no modo autônomo; nas sugestões a equipe decide.
-  const exchangeOptions = { allowNameReply: Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }), allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim) };
+  const exchangeOptions = { allowNameReply: Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }),
+    allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim),
+    state: params.autonomyClaim ? params.schedulingState ?? null : null };
   const exchange = selectSbcSchedulingExchange(params.messages, new Date(), exchangeOptions);
   if (!exchange || (params.targetMessageId && params.targetMessageId !== exchange.reply.id)) return { status: "not_applicable" };
   const { offer, reply, replies, slot } = exchange;
@@ -132,7 +140,10 @@ export async function tryAliceAutoSchedule(params: {
     if (config.enabled !== true || !Number.isFinite(activatedAt.getTime())
       || [offer, ...replies].some((message) => message.timestamp <= activatedAt || message.createdAt <= activatedAt)) return { status: "not_applicable" };
   } catch { return { status: "not_applicable" }; }
-  if (!slot) return choiceRequired("Peça à cliente que escolha um horário exato antes de agendar.");
+  if (!slot) {
+    return choiceRequired("Peça à cliente que escolha um horário exato antes de agendar.",
+      sbcBookingChoiceQuestion(exchangeOptions.state));
+  }
   if (osasco && !params.availableSlots?.includes(slot)) return { status: "not_applicable" };
   const autonomy = params.autonomyClaim;
   if (autonomy && (autonomy.sourceMessageId !== reply.id || !await validateAliceBookingClaim({
@@ -375,6 +386,8 @@ export async function tryAliceAutoSchedule(params: {
       where: { conversationId: params.conversationId, replyMessageId: reply.id, state: "sending" },
       data: { state: confirmationState },
     });
+    // Reserva feita: a negociação acabou e o estado não deve sobreviver a ela.
+    await clearAliceSchedulingState(params.conversationId).catch(() => {});
     return { status: "booked", confirmation: confirmationState, startTime: booked.appointment.startTime.toISOString(),
       pendingQuestions: exchange.pendingQuestions, confirmationMessage: confirmation.receipt };
   } catch (error) {
