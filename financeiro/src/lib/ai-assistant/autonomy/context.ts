@@ -1,4 +1,5 @@
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { addDaysToDateKey } from "#lib/evaluation-availability";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -101,7 +102,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
         futura: appointment.date > now } } : {}),
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
-      ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
+      ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName), ...(contactName ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}) },
       ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário." } : {}),
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),

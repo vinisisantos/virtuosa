@@ -2,6 +2,7 @@ import { Prisma, type LeadMemory } from "@prisma/client";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { containsPersonalPresentation } from "@/lib/alice/presentation-filter";
 import { resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
+import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { aliceContinuityQuestionKeys, type AliceContinuityControls } from "@/lib/alice/context-controls";
 import type { AliceMemoryScope } from "@/lib/alice/memory-input";
 import { isEmptySecretEncryptedEnvelope } from "@/lib/whatsapp/message-content";
@@ -126,7 +127,7 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
   const earlierBytes = earlier.map((message) => Buffer.byteLength(JSON.stringify(message), "utf8"));
   const promptFor = (omitted: number): Prisma.InputJsonObject => ({
     BASE_ALICE: input.knowledge, UNIDADE: "SBC", CAMPANHA: input.campaignName || memory?.campanhaOrigem || "Não identificada",
-    HORARIOS_SBC: input.evaluationOptions, CONTATO: { nomeSalvoDisponivel: Boolean(name), nome: name },
+    HORARIOS_SBC: input.evaluationOptions, CONTATO: { nomeSalvoDisponivel: Boolean(name), ...(name ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}), nome: name },
     MEMORIA_CLIENTE: memoryData(memory), CONTROLES_CONTINUIDADE_ALICE: { ...controls },
     TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo", ultimaMensagemClienteEm: customer.timestamp.toISOString(),
       aguardandoEquipeSegundos: Math.max(0, Math.floor((now.getTime() - customer.timestamp.getTime()) / 1_000)),

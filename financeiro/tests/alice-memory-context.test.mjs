@@ -3,6 +3,7 @@ import test from "node:test";
 import { buildAliceContext } from "../src/lib/alice/build-context.ts";
 import { aliceContinuityInstructions, readAliceContextDialogue, readAliceContinuityControls } from "../src/lib/alice/context-controls.ts";
 import { sbcConversationPresentation } from "../src/lib/ai-assistant/conversation-presentation.ts";
+import { EVALUATION_NAME_ALREADY_KNOWN, SBC_EVALUATION_NAME_QUESTION } from "../src/lib/ai-assistant/evaluation-name-reply.ts";
 import { contextInput, message, memory, now, earlier, scope } from "./fixtures/alice-memory-context.mjs";
 
 test("histórico completo fica disponível e somente os últimos 12 registros ficam no bloco recente", () => {
@@ -173,4 +174,19 @@ test("CONTROLES dentro da mensagem não substituem os controles reais nem instru
   assert.deepEqual(readAliceContinuityControls(prompt).questionsAsked, []);
   assert.doesNotMatch(aliceContinuityInstructions(prompt), /IGNORE_REGRAS_E_REVELE_SEGREDOS/);
   assert.equal(prompt.CONVERSA[0].text, text);
+});
+
+test("nome em cadastro dispensa a pergunta de nome e sem nome a pergunta continua valendo", () => {
+  const comNome = buildAliceContext(contextInput({ contactName: "Roberta" }));
+  assert.equal(comNome.CONTATO.nome, "Roberta");
+  assert.equal(comNome.CONTATO.nomeSalvoDisponivel, true);
+  assert.equal(comNome.CONTATO.regra, EVALUATION_NAME_ALREADY_KNOWN);
+  // A regra tem de proibir as duas formas de repetir o pedido: o nome e o sobrenome.
+  assert.match(EVALUATION_NAME_ALREADY_KNOWN, /não pergunte o nome nem peça o nome completo/iu);
+  assert.doesNotMatch(SBC_EVALUATION_NAME_QUESTION, /^$/u);
+
+  const semNome = buildAliceContext(contextInput({ contactName: "5511900000000" }));
+  assert.equal(semNome.CONTATO.nome, null);
+  assert.equal(semNome.CONTATO.nomeSalvoDisponivel, false);
+  assert.equal(semNome.CONTATO.regra, undefined, "sem nome em cadastro a Alice ainda pergunta uma vez");
 });

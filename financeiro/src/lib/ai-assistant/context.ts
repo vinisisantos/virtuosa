@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getInstancesForRequest } from "@/lib/whatsapp/instance-resolver";
 import { resolveInboxConversationUnit } from "@/lib/whatsapp/conversation-unit";
 import { loadAiAssistantConfig } from "@/lib/ai-assistant/config";
+import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
@@ -156,7 +157,7 @@ export async function loadAliceSuggestionContext(params: {
     : arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp, unit);
   const sourceFingerprint = aiAssistantDigest({
     clinicalReply,
-    promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-validade-promocional-v7",
+    promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-nome-em-cadastro-v8",
     arrivedByAdToday,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
     targetMessage: targetMessage ? [targetMessage.id, targetMessage.body, targetMessage.timestamp.toISOString()] : null,
@@ -198,7 +199,7 @@ export async function loadAliceSuggestionContext(params: {
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       CAMPANHA: campaignName || "Não identificada",
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
-      CONTATO: { nomeSalvoDisponivel: Boolean(contactName) },
+      CONTATO: { nomeSalvoDisponivel: Boolean(contactName), ...(contactName ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}) },
       MENSAGEM_ALVO: sanitizedTargetMessage,
       ULTIMA_MENSAGEM_CLIENTE: sanitizedLatestCustomerMessage,
       MENSAGENS_RECENTES_SEM_RESPOSTA: pendingMessages,

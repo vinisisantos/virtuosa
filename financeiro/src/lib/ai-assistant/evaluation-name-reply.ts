@@ -5,6 +5,11 @@ export const SBC_EVALUATION_NAME_QUESTION = 'Para registrar sua avaliação no s
 
 export const SBC_PENDING_NAME_QUESTION = `A avaliação ainda não foi agendada. ${SBC_EVALUATION_NAME_QUESTION}`;
 
+// A avaliação é registrada com o nome que já está no cadastro. Perguntar de novo
+// faz a cliente repetir o que ela já informou e, pior, interrompe o agendamento
+// no meio. Sem nome em cadastro a pergunta continua valendo (RULES, regras 7 a 10).
+export const EVALUATION_NAME_ALREADY_KNOWN = 'O nome em cadastro já serve para registrar a avaliação. Não pergunte o nome nem peça o nome completo: siga direto para concluir o agendamento.';
+
 type NameMessage = {
   body: string; fromMe: boolean; status: string; type?: string; timestamp?: Date;
   messageId?: string; quotedMessageId?: string | null;

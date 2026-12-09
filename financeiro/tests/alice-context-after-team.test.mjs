@@ -8,6 +8,7 @@ import { saoPauloDateKey } from "#lib/date-filter";
 import * as promotionValidity from "#lib/ai-assistant/promotion-validity";
 import { classifyAliceHandoff } from "#lib/ai-assistant/safety";
 import { sbcConversationPresentation } from "#lib/ai-assistant/conversation-presentation";
+import { EVALUATION_NAME_ALREADY_KNOWN } from "../src/lib/ai-assistant/evaluation-name-reply.ts";
 
 // Carrega o módulo real com dependências isoladas: sem banco, rede ou dados da clínica.
 function fixture(unit, messages, target = null) {
@@ -29,6 +30,7 @@ function fixture(unit, messages, target = null) {
     "@/lib/ai-assistant/safety": { classifyAliceHandoff },
     "@/lib/ai-assistant/privacy": { resolveAiAssistantContactName: () => null, sanitizeAiAssistantText: (value) => value },
     "@/lib/ai-assistant/sbc-scheduling-policy": { buildSbcEvaluationOptions: () => ["2026-11-09T10:30"] },
+    "@/lib/ai-assistant/evaluation-name-reply": { EVALUATION_NAME_ALREADY_KNOWN },
   };
   const source = readFileSync(new URL("../src/lib/ai-assistant/context.ts", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
