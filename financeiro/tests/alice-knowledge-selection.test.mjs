@@ -85,3 +85,36 @@ test("preços e manual de SBC têm prioridade quando há muitas fichas e pouco e
   assert.ok(selected?.some((document) => document.source === "knowledge/prices.md"));
   assert.ok(selected?.some((document) => document.source === "knowledge/manual-atendimento-sbc.md"));
 });
+
+/**
+ * Tamanhos reais da base privada em 09/12/2026. Uma linha de preço a mais
+ * estourou o teto de 36 mil caracteres e a seleção passou a devolver nulo nas
+ * campanhas de glúteos, o que deixa a Alice muda na conversa inteira — foi o
+ * que aconteceu com a Roberta. O teto precisa caber o conjunto essencial com
+ * folga; se encostar de novo, este teste quebra antes de ir para produção.
+ */
+test("o conjunto essencial de SBC cabe no teto com folga", () => {
+  const texto = (tamanho) => "a".repeat(tamanho);
+  const reais = [
+    ["AGENTS.md", 1_758], ["IDENTITY.md", 2_883], ["RULES.md", 9_291], ["SAFETY.md", 2_789],
+    ["SALES.md", 1_871], ["MEMORY.md", 1_278], ["knowledge/manual-atendimento-sbc.md", 7_705],
+    ["knowledge/gluteos-perfeitos.md", 3_310], ["knowledge/gluteos-perfeitos-120ml.md", 1_046],
+    ["knowledge/prices.md", 5_077], ["knowledge/clinic.md", 2_121], ["knowledge/payments.md", 896],
+    ["knowledge/faq.md", 5_600], ["knowledge/orientacoes-clinicas.md", 3_700],
+  ].map(([path, tamanho]) => ({ path, content: texto(tamanho) }));
+
+  // Glúteos é o procedimento com o documento maior: é a campanha que estoura primeiro.
+  for (const campanha of ["Glúteo Perfeito", "Glúteos Perfeitos 120ml", "Harmonização de Glúteos"]) {
+    const selecionado = selectAliceKnowledgeDocuments({ unit: "SBC", campaignName: campanha,
+      messageText: "qual o valor?", documents: reais });
+    assert.ok(selecionado, `${campanha} ficou sem base`);
+    assert.ok(selecionado.some((documento) => documento.source === "knowledge/prices.md"),
+      `${campanha} ficou sem a tabela de preços`);
+  }
+
+  // Folga: a base ainda pode crescer sem calar a Alice.
+  const folga = reais.map((documento) => documento.path === "knowledge/prices.md"
+    ? { ...documento, content: documento.content + texto(1_500) } : documento);
+  assert.ok(selectAliceKnowledgeDocuments({ unit: "SBC", campaignName: "Glúteo Perfeito",
+    messageText: "qual o valor?", documents: folga }), "não há folga para a base crescer");
+});

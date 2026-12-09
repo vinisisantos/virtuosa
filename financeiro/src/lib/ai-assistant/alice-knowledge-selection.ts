@@ -11,7 +11,12 @@ const GENERAL_DOCUMENTS = [
   "workflows/roteiro-procedimentos.md",
 ];
 const MAX_DOCUMENTS = 14;
-const MAX_CHARS = 36_000;
+// O conjunto essencial de SBC (núcleo + manual + documento do procedimento +
+// preços + clínica) já ocupava 35,8 mil caracteres: uma linha de preço a mais
+// estourava o teto e a seleção devolvia nulo, o que deixa a Alice muda na
+// conversa inteira. O teto existe para limitar o prompt, não para calar o
+// atendimento quando a base cresce.
+const MAX_CHARS = 40_000;
 const PROCEDURE_DOCUMENTS = new Set([
   "knowledge/gluteos-perfeitos.md",
   "knowledge/gluteos-perfeitos-120ml.md",

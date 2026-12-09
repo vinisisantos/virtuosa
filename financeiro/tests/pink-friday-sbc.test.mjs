@@ -112,7 +112,7 @@ test("ficha, preços ou instruções ausentes e contexto excedido falham sem usa
       unit: "SBC", campaignName: offers[0][0], messageText: "Qual o valor?" }), null);
   }
   const oversized = documents.map((document) => document.path === "knowledge/pink-friday-sbc-botox.md"
-    ? { ...document, content: "A".repeat(36_001) } : document);
+    ? { ...document, content: "A".repeat(40_001) } : document);  // acima do teto de contexto
   assert.equal(selectAliceKnowledgeDocuments({ documents: oversized, unit: "SBC", campaignName: offers[0][0], messageText: "Oi" }), null);
   const changedManual = documents.map((document) => document.path === "knowledge/manual-atendimento-sbc.md"
     ? { ...document, content: "# Manual com formato novo\nPreço antigo R$ 699" } : document);
