@@ -75,15 +75,27 @@ export function mergeSchedulingIntent(previous: SchedulingIntent, incoming: Sche
 }
 
 /**
+ * O dia da escolha. Uma oferta de um único dia já carrega o dia: respondendo
+ * "o horário das 18h" a "no dia 14/12 temos 10h, 14h ou 18h", a cliente
+ * escolheu por inteiro e pedir o dia de novo é repetir o que ela respondeu.
+ */
+export function schedulingDayKey(state: Pick<SchedulingState, "dayKey" | "offeredSlots">): string | null {
+  if (state.dayKey) return state.dayKey;
+  const days = new Set(state.offeredSlots.map(slotDay));
+  return days.size === 1 ? [...days][0] : null;
+}
+
+/**
  * Converte a escolha acumulada em um horário da grade. Exige dia e horário:
  * período sozinho continua pedindo esclarecimento, nunca vira reserva.
  */
 export function resolveSchedulingSlot(state: SchedulingState, grid: readonly string[], now: Date): string | null {
   // Sem oferta viva não há negociação em curso: um dia e um horário soltos no
   // histórico não autorizam reserva.
-  if (!state.offeredSlots.length || !state.dayKey || !state.time) return null;
+  const dayKey = schedulingDayKey(state);
+  if (!state.offeredSlots.length || !dayKey || !state.time) return null;
   if (state.offerExpiresAt && state.offerExpiresAt.getTime() <= now.getTime()) return null;
-  const slot = `${state.dayKey}T${state.time}`;
+  const slot = `${dayKey}T${state.time}`;
   // A grade manda sobre a oferta: a cliente pode escolher um dia que ainda não
   // tinha sido ofertado, desde que o horário exista e continue livre.
   return grid.includes(slot) ? slot : null;

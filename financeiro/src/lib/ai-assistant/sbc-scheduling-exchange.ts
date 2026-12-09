@@ -7,7 +7,7 @@ import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTempo
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
-import { resolveSchedulingSlot, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
+import { resolveSchedulingSlot, schedulingDayKey, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
   respondedBy?: string | null; respondedByName?: string | null; timestamp?: Date; createdAt?: Date;
@@ -21,14 +21,17 @@ export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, 
 
 // Quando a escolha acumulada já tem um dos campos, repetir o pedido inteiro faz
 // a cliente responder de novo o que acabou de dizer; pergunta-se só o que falta.
-export const SBC_BOOKING_TIME_QUESTION = 'Anotei o dia que você escolheu. Me confirme um único horário para concluir sua avaliação 😊';
-export const SBC_BOOKING_DAY_QUESTION = 'Anotei o horário que você escolheu. Me confirme em qual dia para concluir sua avaliação 😊';
+// Sem verbo de registro: "anotei o horário" era lido como anúncio de reserva
+// pela trava de agendamento não comprovado, e a resposta nunca saía.
+export const SBC_BOOKING_TIME_QUESTION = 'Certo! Para concluir sua avaliação, me confirme um único horário nesse dia 😊';
+export const SBC_BOOKING_DAY_QUESTION = 'Certo! Para concluir sua avaliação, me confirme em qual dia você prefere esse horário 😊';
 
 /** O pedido a enviar quando falta escolha: só o campo em branco, ou o pedido inteiro. */
 export function sbcBookingChoiceQuestion(state?: SchedulingState | null) {
   if (!state?.offeredSlots.length) return SBC_BOOKING_CHOICE_CLARIFICATION;
-  if (state.dayKey && !state.time) return SBC_BOOKING_TIME_QUESTION;
-  if (state.time && !state.dayKey) return SBC_BOOKING_DAY_QUESTION;
+  const dayKey = schedulingDayKey(state);
+  if (dayKey && !state.time) return SBC_BOOKING_TIME_QUESTION;
+  if (state.time && !dayKey) return SBC_BOOKING_DAY_QUESTION;
   return SBC_BOOKING_CHOICE_CLARIFICATION;
 }
 

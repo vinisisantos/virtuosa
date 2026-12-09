@@ -82,14 +82,18 @@ test("pergunta operacional cobra só o campo que falta", async () => {
   const { sbcBookingChoiceQuestion, isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION,
     SBC_BOOKING_DAY_QUESTION, SBC_BOOKING_TIME_QUESTION } = await import("#lib/ai-assistant/sbc-scheduling-exchange");
   const segunda = grid.filter((slot) => slot.startsWith("2026-12-14T"));
+  // Oferta espalhada por dias: o dia continua sendo uma escolha da cliente.
+  const doisDias = [...segunda.slice(0, 2), ...grid.filter((slot) => slot.startsWith("2026-12-15T")).slice(0, 2)];
 
   // Já sabe o dia: pergunta o horário, não o pedido inteiro.
-  assert.equal(sbcBookingChoiceQuestion({ ...oferta(segunda), dayKey: "2026-12-15" }), SBC_BOOKING_TIME_QUESTION);
+  assert.equal(sbcBookingChoiceQuestion({ ...oferta(doisDias), dayKey: "2026-12-15" }), SBC_BOOKING_TIME_QUESTION);
   // Já sabe o horário: pergunta o dia.
-  assert.equal(sbcBookingChoiceQuestion({ ...oferta(segunda), time: "10:00" }), SBC_BOOKING_DAY_QUESTION);
+  assert.equal(sbcBookingChoiceQuestion({ ...oferta(doisDias), time: "10:00" }), SBC_BOOKING_DAY_QUESTION);
   // Sem nada preenchido, ou sem oferta viva, segue o texto genérico.
-  assert.equal(sbcBookingChoiceQuestion(oferta(segunda)), SBC_BOOKING_CHOICE_CLARIFICATION);
+  assert.equal(sbcBookingChoiceQuestion(oferta(doisDias)), SBC_BOOKING_CHOICE_CLARIFICATION);
   assert.equal(sbcBookingChoiceQuestion(null), SBC_BOOKING_CHOICE_CLARIFICATION);
+  // Oferta de um dia só já carrega o dia: só o horário fica em aberto.
+  assert.equal(sbcBookingChoiceQuestion(oferta(segunda)), SBC_BOOKING_TIME_QUESTION);
 
   // As três contam como repetição, para a segunda seguida ir para a equipe.
   for (const texto of [SBC_BOOKING_CHOICE_CLARIFICATION, SBC_BOOKING_DAY_QUESTION, SBC_BOOKING_TIME_QUESTION]) {
