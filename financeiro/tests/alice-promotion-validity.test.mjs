@@ -117,15 +117,19 @@ test("preserva perguntas adicionais e confirma a Pink Friday após o prazo quand
   assert.match(sameDayAdPromotionReply(expired), /vigente hoje/i);
   assert.match(sameDayAdPromotionReply({ ...expired, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Até quando essa promoção?" }] }),
     /marketing.*costumam ficar ativas por muito tempo/i);
+  // Os anúncios da Pink Friday saíram do ar: quem chegou por um deles mantém a
+  // condição em qualquer dia, não só no da chegada.
   const withoutAd = { ...expired, ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: false };
-  assert.match(normalizeAiAssistantMessageLayout(previousAnswer, true, withoutAd).response, /prazo original.*terminou/i);
+  assert.match(normalizeAiAssistantMessageLayout(previousAnswer, true, withoutAd).response, /vigente hoje/i);
 });
 
 test("resposta de marca do Botox Pink Friday preserva vigência, escopo e dúvidas adicionais", () => {
   const input = withQuestion("Essa promoção ainda tá? E qual é a marca da toxina?", { CAMPANHA: "BOTOX PINK FRIDAY",
     TEMPO_CONVERSA: { agora: "2026-11-30T02:59:59Z" } });
-  assert.match(sameDayAdPromotionReply(input), /válida até 29\/11\/2026.*Dysport/u);
-  assert.match(sameDayAdPromotionReply({ ...input, TEMPO_CONVERSA: { agora: "2026-11-30T03:00:00Z" } }), /terminou.*era Dysport/u);
+  assert.match(sameDayAdPromotionReply(input), /vigente hoje.*é Dysport/u);
+  // Depois do prazo original a oferta segue valendo para esse lead, e a marca
+  // continua no presente.
+  assert.match(sameDayAdPromotionReply({ ...input, TEMPO_CONVERSA: { agora: "2026-11-30T03:00:00Z" } }), /vigente hoje.*é Dysport/u);
   assert.match(sameDayAdPromotionReply({ ...input, UNIDADE: "Osasco" }), /Dysport/u);
   for (const extra of [{ UNIDADE: "SCS" }, { CAMPANHA: "Botox Terço Superior" }, { CAMPANHA: "ENDOLASER PINK FRIDAY" },
     { MENSAGEM_ALVO: { text: "Estou grávida, posso fazer?" } }, { MENSAGEM_ALVO: { text: "Pode me agendar amanhã?" } },

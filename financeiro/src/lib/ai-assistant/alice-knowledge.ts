@@ -5,7 +5,7 @@ import { osascoCatalogMatches, asksAboutPrice } from "@/lib/ai-assistant/osasco-
 import { ALICE_KNOWLEDGE } from "@/generated/alice-knowledge";
 import type { AliceUnit } from "@/lib/ai-assistant/policy";
 import { selectAliceKnowledgeDocuments } from "@/lib/ai-assistant/alice-knowledge-selection";
-import { aliceCampaignOffer, pinkFridaySbcActive } from "@/lib/pink-friday-sbc";
+import { aliceCampaignOffer, pinkFridaySbcConditionActive } from "@/lib/pink-friday-sbc";
 
 export function getAliceKnowledgeStatus() {
   const behavior = ALICE_KNOWLEDGE.behavior;
@@ -44,9 +44,9 @@ export function buildAliceKnowledgeContext(params: {
     unit: params.unit,
     excludedTopics: ALICE_KNOWLEDGE.excludedTopics,
     documents: selected,
-    ...(promotion ? { ofertaExclusiva: { campanha: promotion.name, prazoOriginal: "29/11/2026", unidade: params.unit,
-      vigente: Boolean(params.arrivedByAdToday) || pinkFridaySbcActive(params.now),
-      regra: "Use só as condições desta oferta. A chegada confirmada pelo mesmo anúncio no dia mantém a vigência para esse lead, mesmo após o prazo original. Informe o preço apenas quando perguntarem. Se perguntarem até quando e a chegada foi confirmada, explique que depende do marketing e que essas ofertas não costumam durar muito." } } : {}),
+    ...(promotion ? { ofertaExclusiva: { campanha: promotion.name, unidade: params.unit,
+      vigente: pinkFridaySbcConditionActive(promotion, params.arrivedByAdToday, params.now),
+      regra: "Use só as condições desta oferta. Esses anúncios saíram do ar e não trazem leads novos; quem chegou por um deles mantém a condição, sem prazo de término. Informe o preço apenas quando perguntarem. Se perguntarem até quando, explique que depende do marketing e que essas ofertas não costumam durar muito, sem dar nova data." } } : {}),
   };
 }
 

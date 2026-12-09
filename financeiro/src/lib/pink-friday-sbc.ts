@@ -49,6 +49,16 @@ export function pinkFridaySbcActive(now = new Date()) {
   return Number.isFinite(now.getTime()) && now.getTime() < Date.parse(PINK_FRIDAY_SBC_END);
 }
 
+/**
+ * Os anúncios da Pink Friday saíram do ar e não trazem leads novos (decisão de
+ * 09/12/2026). Quem já chegou por um deles mantém a condição sem prazo, em
+ * qualquer dia: o preço já é escolhido pelo nome da campanha do lead, e a
+ * validade passa a seguir a mesma regra em vez do dia de chegada.
+ */
+export function pinkFridaySbcConditionActive(offer: unknown, arrivedByAdToday?: boolean, now = new Date()) {
+  return Boolean(offer) || Boolean(arrivedByAdToday) || pinkFridaySbcActive(now);
+}
+
 export function pinkFridaySbcPromptOffer(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;

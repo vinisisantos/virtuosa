@@ -126,10 +126,14 @@ test("validade específica cobre o domingo inteiro em São Paulo e não altera r
   const prompt = { UNIDADE: "SBC", CAMPANHA: offers[0][0], TEMPO_CONVERSA: { agora: "2026-11-26T12:00:00-03:00" },
     CONVERSA: [{ role: "cliente", text: "Até quando essa promoção?" }],
     MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Essa promoção vai até quando?" }] };
-  assert.match(sbcPromotionValidityInstructions(prompt), /29\/11\/2026/);
-  assert.match(applySbcPromotionValidity(draft, prompt).response, /29\/11\/2026/);
+  // A instrução não cita mais prazo: os anúncios saíram do ar e quem chegou por
+  // eles mantém a condição sem data de término.
+  assert.match(sbcPromotionValidityInstructions(prompt), /sem prazo de término/);
+  assert.doesNotMatch(sbcPromotionValidityInstructions(prompt), /29\/11\/2026/);
+  assert.match(applySbcPromotionValidity(draft, prompt).response, /marketing/);
   const expired = { ...prompt, TEMPO_CONVERSA: { agora: "2026-11-30T12:00:00-03:00" } };
-  assert.match(applySbcPromotionValidity(draft, expired).response, /terminou/);
+  assert.match(applySbcPromotionValidity(draft, expired).response, /marketing/);
+  assert.doesNotMatch(applySbcPromotionValidity(draft, expired).response, /terminou/);
   const old = { ...prompt, CAMPANHA: "Lipo Laser" };
   assert.match(applySbcPromotionValidity(draft, old).response, /marketing/);
   const clinical = { ...prompt, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Até quando? Estou grávida, posso fazer?" }] };
@@ -149,4 +153,33 @@ test("aberturas de Osasco selecionam a modalidade correta mesmo com a categoria 
     assert.ok(docs.some(doc => doc.source === offer.document));
   }
   assert.equal(aliceCampaignOffer("Osasco", "Combo Premium").key, "combo");
+});
+
+/**
+ * Os anúncios da Pink Friday saíram do ar em 09/12/2026 e não trazem leads
+ * novos. Quem já chegou por um deles mantém a condição sem prazo: antes, a
+ * pergunta de validade feita num dia diferente do da chegada recebia que o
+ * prazo havia terminado, enquanto a mesma conversa cotava o preço promocional.
+ */
+test("lead da Pink Friday mantém a condição em qualquer dia, e a campanha antiga não herda nada", () => {
+  const draft = { response: "Vou confirmar", messages: ["Vou confirmar"], needsHuman: true, confidence: "high", usedKnowledge: [] };
+  const perguntas = { CONVERSA: [{ role: "cliente", text: "Ainda está valendo?" }],
+    MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Essa promoção ainda está valendo?" }] };
+
+  for (const [campanha] of offers) {
+    // Chegou em 03/12 e pergunta em 09/12, sem confirmação de anúncio no dia.
+    const lead = { UNIDADE: "SBC", CAMPANHA: campanha, ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: false,
+      TEMPO_CONVERSA: { agora: "2026-12-09T12:00:00-03:00" }, ...perguntas };
+    const resposta = applySbcPromotionValidity(draft, lead).response;
+    assert.match(resposta, /vigente/i, campanha);
+    assert.doesNotMatch(resposta, /terminou|precisa ser confirmada/i, campanha);
+    assert.equal(applySbcPromotionValidity(draft, lead).needsHuman, false, campanha);
+    assert.match(sbcPromotionValidityInstructions(lead), /sem prazo de término/, campanha);
+  }
+
+  // Campanha antiga de volta ao ar: segue na política geral, sem vigência de oferta.
+  const antiga = { UNIDADE: "SBC", CAMPANHA: "Botox Terço Superior", ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: false,
+    TEMPO_CONVERSA: { agora: "2026-12-09T12:00:00-03:00" }, ...perguntas };
+  assert.equal(applySbcPromotionValidity(draft, antiga).response, draft.response);
+  assert.doesNotMatch(sbcPromotionValidityInstructions(antiga), /sem prazo de término/);
 });

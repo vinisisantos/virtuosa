@@ -1,6 +1,6 @@
 import type { AiAssistantGeneration } from "@/lib/ai-assistant/provider";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
-import { aliceCampaignOffer, aliceCampaignOpening, pinkFridaySbcPromptOffer, pinkFridaySbcActive, pinkFridaySbcPromptNow } from "@/lib/pink-friday-sbc";
+import { aliceCampaignOffer, aliceCampaignOpening, pinkFridaySbcPromptOffer, pinkFridaySbcConditionActive, pinkFridaySbcPromptNow } from "@/lib/pink-friday-sbc";
 import { campaignFromPrefilledMetaLeadMessage } from "@/lib/campaign-track-mapping";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
 import { saoPauloDateKey, saoPauloDayRange } from "@/lib/date-filter";
@@ -66,7 +66,6 @@ export const SBC_PROMOTION_VALIDITY_INSTRUCTIONS = "VALIDADE_PROMOCIONAL_SBC, po
 const marketingDeadline = "A duração depende do marketing da clínica. Essas ofertas não costumam ficar ativas por muito tempo.";
 const deadlineReply = `Não temos uma data de término confirmada para essa promoção. ${marketingDeadline}\n\nSe o pacote faz sentido para você, vale aproveitar para fechar enquanto essa condição estiver disponível 😊`;
 const activeAdReply = "Sim, a oferta do anúncio pelo qual você chegou está vigente hoje.";
-const originalDeadlineReply = "O prazo original da Pink Friday terminou em 29/11/2026. A condição disponível hoje precisa ser confirmada com a equipe.";
 
 function adValidityReply(asksDeadline: boolean, asksActive: boolean) {
   return [asksActive && activeAdReply, asksDeadline && marketingDeadline].filter(Boolean).join(" ");
@@ -77,7 +76,7 @@ export function sbcPromotionValidityInstructions(input: unknown) {
   const sameDayAd = adReceivedToday(input);
   const arrivalRule = sameDayAd ? "\n" + adTodayInstructions : "";
   if (!promotion) return SBC_PROMOTION_VALIDITY_INSTRUCTIONS + arrivalRule;
-  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: oferta da campanha identificada. O prazo original foi até 29/11/2026. Após essa data, a entrada pelo mesmo anúncio confirmada no dia mantém a condição para esse lead. Sem essa confirmação, não apresente a promoção como vigente e confirme a condição atual. Use a hora do servidor, não prometa manter preço por reserva e preserve os dados de cada oferta." + arrivalRule;
+  return "VALIDADE_PROMOCIONAL_PINK_FRIDAY_SBC: oferta da campanha identificada. Esses anúncios saíram do ar e não trazem leads novos; quem chegou por um deles mantém a condição, sem prazo de término. Se perguntarem se está valendo, confirme que a condição da oferta de origem continua disponível para essa pessoa. Se perguntarem até quando, explique que depende do marketing da clínica e que essas ofertas não costumam ficar ativas por muito tempo, sem dar nova data nem prometer vigência futura. Use a hora do servidor, não prometa manter preço por reserva e preserve os dados de cada oferta. Não aplique a condição a outro anúncio." + arrivalRule;
 }
 const price = "(?:valor|preco)(?: promocional)?(?: de (?:r\\$ ?)?\\d+(?: \\d{2})?)?";
 const subject = `(?:(?:essa|esse|esta|este|a|o) )?(?:promocao|oferta|condicao(?: promocional)?|${price}|pacote)`;
@@ -131,13 +130,12 @@ function botoxPinkFridayBrandReply(input: unknown) {
   const deadlineQuestion = (question: string) => asksDeadline(question) || contextualDeadline.test(question);
   const asksValidity = (question: string) => asksActive(question) || deadlineQuestion(question);
   if (!questions.every((question) => asksBotoxBrand.test(question) || asksValidity(question))) return null;
-  const viaAd = adReceivedToday(prompt);
-  const active = viaAd || pinkFridaySbcActive(pinkFridaySbcPromptNow(prompt));
-  const brand = active ? "A marca da toxina usada nessa oferta é Dysport." : "A marca usada nessa campanha era Dysport.";
+  // Só chega aqui quem veio pelo anúncio de Botox da Pink Friday, e para esse
+  // lead a oferta continua vigente: a marca fica no presente e a validade não
+  // repete um prazo encerrado.
+  const brand = "A marca da toxina usada nessa oferta é Dysport.";
   if (!questions.some(asksValidity)) return brand;
-  const validity = viaAd ? adValidityReply(questions.some(deadlineQuestion), questions.some(asksActive))
-    : active ? "A promoção de Botox Pink Friday está válida até 29/11/2026." : originalDeadlineReply;
-  return `${validity} ${brand}`;
+  return `${adValidityReply(questions.some(deadlineQuestion), questions.some(asksActive))} ${brand}`;
 }
 
 function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
@@ -148,19 +146,16 @@ function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
   const campaignName = typeof prompt.CAMPANHA === "string" ? prompt.CAMPANHA : "";
   if (!messages.length || classifyAliceHandoff({ unit: "SBC", campaignName, incomingMessages: messages })) return null;
   const promotion = pinkFridaySbcPromptOffer(prompt);
-  const promotionActive = promotion && pinkFridaySbcActive(pinkFridaySbcPromptNow(prompt));
   const sameDayAd = adReceivedToday(prompt);
-  if (requireSameDayAd && !sameDayAd) return null;
+  // A condição da oferta de origem vale para esse lead no dia da chegada e depois.
+  const keepsCondition = pinkFridaySbcConditionActive(promotion, sameDayAd, pinkFridaySbcPromptNow(prompt));
+  if (requireSameDayAd && !keepsCondition) return null;
   const context = JSON.stringify(prompt.CONVERSA || []);
   const hasPromotion = Boolean(promotion) || /\b(?:promocao|oferta|condicao promocional|valor promocional|preco promocional)\b/u.test(normalize(`${campaignName} ${context}`));
   const deadlineQuestion = (question: string) => asksDeadline(question) || (hasPromotion && contextualDeadline.test(question));
   const questions = promotionQuestions(messages, promotion, String(prompt.UNIDADE));
   if (!questions.length || !questions.every((text) => deadlineQuestion(text) || ((sameDayAd || promotion) && asksActive(text)))) return null;
-  const reply = sameDayAd ? adValidityReply(questions.some(deadlineQuestion), true)
-    : promotion ? promotionActive
-    ? "Essa condição da Pink Friday é válida até 29/11/2026. O agendamento por si só não garante a manutenção do preço após esse prazo."
-    : originalDeadlineReply
-    : deadlineReply;
+  const reply = keepsCondition ? adValidityReply(questions.some(deadlineQuestion), true) : deadlineReply;
   return { reply, promotion };
 }
 
