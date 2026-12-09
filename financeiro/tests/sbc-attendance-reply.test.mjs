@@ -76,14 +76,23 @@ test("aceite, cancelamento e remarcação usam a mesma fila de grupo e gravam a 
     assert.ok(await reply(input));assert.equal(state.appointment.status,status);assert.equal(state.notices[0]?.eventType,event);assert.equal(state.audits.length,1);
   }
 });
-test("uma remarcação incompleta mantém o horário até a escolha de uma opção livre",async()=>{
+test("pedir remarcação libera a vaga na hora e o horário só muda com a escolha",async()=>{
   fixture();
   state.busy=[new Date("2026-12-10T13:00Z")];
   const offer=await reply("Quero remarcar para quinta");
-  assert.equal(+state.appointment.startTime,+start);assert.equal(state.notices.length,0);
+  // Quem pede remarcação não vem no horário atual: a vaga é liberada já aqui.
+  assert.equal(state.appointment.status,"desmarcou");
+  assert.equal(state.notices[0].eventType,"cancelled");
+  assert.equal(+state.appointment.startTime,+start);
+  assert.equal(state.data.attendance.unmarked,true);
   assert.ok(state.data.attendance.slots.includes("2026-12-10T10:00"));
   const answer=await reply("O primeiro",[{...outgoing,id:"prompt",messageId:"option",respondedByName:"Alice",body:offer.body}]);
-  assert.match(answer.body,/foi remarcada/);assert.equal(state.notices[0].eventType,"rescheduled");
+  assert.match(answer.body,/foi remarcada/);
+  // Com o novo horário gravado, a avaliação volta ao fluxo normal.
+  assert.equal(state.appointment.status,"pendente");
+  assert.notEqual(+state.appointment.startTime,+start);
+  assert.equal(state.notices[1].eventType,"rescheduled");
+  assert.equal(state.data.attendance.unmarked,false);
 });
 test("SBC junta mensagens e remarca depois do início da avaliação do dia",async()=>{
   const afternoon = new Date("2026-12-07T19:43:00Z");
@@ -168,7 +177,9 @@ test("Osasco acompanha uma reserva já feita no fim de semana e usa a caixa e a 
   assert.match(result.body, /outro dia e horário/u);
   assert.equal(+state.appointment.startTime, +start);
   assert.equal(await reply("Pode cancelar", [], now), null);
-  assert.equal(state.notices.length, 0);
+  // A vaga foi liberada ao pedir a remarcação; cancelar depois não avisa de novo.
+  assert.equal(state.notices.length, 1);
+  assert.equal(state.notices[0].eventType, "cancelled");
 });
 
 test("a escolha da remarcação soma o que a cliente já disse", () => {
@@ -232,13 +243,15 @@ test("responder à cobrança manual de confirmação abre a remarcação", async
   // Ofertou horários concretos e guardou o que ofertou.
   assert.ok(state.data.attendance.slots.length > 0);
   assert.equal(state.data.attendance.awaitingSlot, true);
-  // A agenda não se move enquanto a escolha não vem.
+  // A vaga é liberada, mas o horário só muda quando a escolha chega.
+  assert.equal(state.appointment.status, "desmarcou");
   assert.equal(+state.appointment.startTime, +start);
 
   // E a escolha seguinte fecha a remarcação de verdade.
   const escolha = await reply("O primeiro", [cobranca,
     { ...outgoing, id: "prompt", messageId: "option", respondedByName: "Alice", body: resposta.body }]);
   assert.match(escolha.body, /foi remarcada/);
-  assert.equal(state.notices[0].eventType, "rescheduled");
+  assert.equal(state.notices[1].eventType, "rescheduled");
+  assert.equal(state.appointment.status, "pendente");
   assert.notEqual(+state.appointment.startTime, +start);
 });

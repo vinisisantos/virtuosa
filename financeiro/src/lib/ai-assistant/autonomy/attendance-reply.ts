@@ -112,6 +112,9 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && !reschedulingToday
     && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
   const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
+  // A remarcação em andamento já liberou a vaga: a avaliação desmarcada precisa
+  // seguir visível para o fluxo até a cliente escolher o novo horário.
+  const reopening = prior.unmarked === true;
   // Dia e horário que a cliente já informou nesta negociação. Sem isto, "quinta
   // 10/12" depois de um 19h acordado voltava a ofertar a manhã inteira.
   const stored = object(prior.intent as Prisma.JsonValue | undefined);
@@ -126,7 +129,8 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { id: true } });
     if (!conversation || conversation.instanceId !== instanceId || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
     const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit, procedimento: { contains: "avalia", mode: "insensitive" },
-      startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string), status: { in: active } } });
+      startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string),
+      status: { in: reopening ? [...active, "desmarcou"] : active } } });
     if (!reservation || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
     if (reschedulingToday && !phoneLookupKey(reservation.clientPhone)) return null;
     if (reservation.startTime <= now && (!reschedulingToday || saoPauloDateKey(reservation.startTime) !== saoPauloDateKey(now))) return null;
@@ -164,8 +168,11 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
     }
+    // Quem pede remarcação não vem no horário atual: a vaga é liberada na hora e
+    // a avaliação só volta ao fluxo normal quando o novo horário é gravado.
+    const unmarked = intent === "reschedule" && !nextTime;
     const status = nextTime ? scheduledEvaluationStatus(unit, reservation.procedimento, nextTime, "pendente", now)
-      : intent === "confirm" ? "confirmado" : intent === "cancel" ? "desmarcou" : reservation.status;
+      : intent === "confirm" ? "confirmado" : intent === "cancel" || unmarked ? "desmarcou" : reservation.status;
     if (status !== reservation.status || nextTime) {
       appointment = await tx.agendamento.update({ where: { id: appointmentId }, data: { status, ...(nextTime && {
         startTime: nextTime, endTime: new Date(+nextTime + (+reservation.endTime - +reservation.startTime)) }) } });
@@ -193,7 +200,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     await tx.automationLog.update({ where: { id: request.id }, data: { triggerData: { ...data, attendance: {
       sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(), expectsReply: intent === "clarify" || intent === "reschedule" && !nextTime, awaitingSlot: intent === "reschedule" && !nextTime, slots,
       // Remarcada, a negociação termina; em curso, a escolha parcial sobrevive ao turno.
-      intent: nextTime ? null : choice } } as Prisma.InputJsonObject } });
+      intent: nextTime ? null : choice, unmarked } } as Prisma.InputJsonObject } });
     return { reply, noticeId };
   });
   if (result && "repeated" in result) return { kind: "handoff", reason: "repeated_reschedule_clarification" };
