@@ -77,3 +77,33 @@ test('a retomada vale para as outras pausas manuais e segue barrando caso clíni
     assert.equal((await f.turn()).status, 'skipped');
   } finally { await f.pg.close(); }
 });
+
+/**
+ * Caso da Jaqueline: a resposta operacional esbarrou na trava de agendamento
+ * não comprovado e o turno foi rejeitado antes de qualquer geração. A retomada
+ * exigia geração iniciada, então o clique da equipe não reabria nada.
+ */
+test('a equipe retoma um turno rejeitado antes de gerar resposta', async () => {
+  const f = await database({ memory: true });
+  try {
+    await activateFixture(f.pg, ALICE_AUTONOMY_INSTANCE_ID, now);
+    await insertTurn(f.pg, { instanceId: ALICE_AUTONOMY_INSTANCE_ID, status: 'needs_human' });
+    await f.pg.query(`UPDATE "AliceAutonomousTurn" SET error='unproven_booking',origin='inbound',attempts=1,
+      "completedAt"=$1,"messagesJson"='["Anotei o horário que você escolheu."]' WHERE id='turn-a'`, [new Date(+now - 60_000)]);
+    await f.pg.query(`UPDATE "WhatsAppMessage" SET body='Qual endereço ?',"fromMe"=FALSE,type='text',
+      timestamp=$1,"createdAt"=$1 WHERE id='source-a'`, [new Date(+now - 60_000)]);
+    await f.pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"='manual',"aiModeUpdatedBy"='alice-handoff',
+      "aiModeUpdatedAt"=$1 WHERE id='conversation-a'`, [new Date(+now - 120_000)]);
+    const wrap = adapter => ({ ...adapter, whatsAppConversation: { ...adapter.whatsAppConversation,
+      updateMany: args => adapter.whatsAppConversation.updateMany({ ...args, where: { id: args.where.id, instanceId: args.where.instanceId,
+        aiMode: args.where.aiMode, aiModeUpdatedBy: args.where.aiModeUpdatedBy, aiModeUpdatedAt: args.where.aiModeUpdatedAt } }) },
+      $transaction: callback => adapter.$transaction(tx => callback(wrap(tx))) });
+    const prior = await f.adapter.whatsAppConversation.findFirst({ where: { id: 'conversation-a' } });
+    await activateAliceConversation('conversation-a', prior, 'operator', new Date(+now - 300_000), undefined, wrap(f.adapter), now);
+    const turn = (await f.pg.query(`SELECT * FROM "AliceAutonomousTurn" WHERE id='turn-a'`)).rows[0];
+    assert.equal(turn.status, 'queued');
+    assert.equal(turn.error, null);
+    // A resposta barrada não é reaproveitada: o turno recomeça do zero.
+    assert.equal(turn.messagesJson, null);
+  } finally { await f.pg.close(); }
+});

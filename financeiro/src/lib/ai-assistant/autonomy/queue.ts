@@ -376,9 +376,12 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
               AND m.unidade='SBC' AND m."escalarHumano")`;
         if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
       }
+      // Uma resposta operacional barrada pelas guardas é rejeitada antes de
+      // qualquer geração: exigir geração aqui deixava o turno sem retomada.
+      const rejectedBeforeGeneration = resumeRejectedOutput && !turn.generationStartedAt;
       if (resumeSoftFailure && ["inbound", "backlog"].includes(params.origin) && recentSource && source.type === "text" && source.body.trim()
         && turn.attempts <= resumeAttemptLimit && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
-        && turn.generationStartedAt && Array.isArray(turn.providerMessageIds) && turn.providerMessageIds.length === 0) {
+        && (turn.generationStartedAt || rejectedBeforeGeneration) && Array.isArray(turn.providerMessageIds) && turn.providerMessageIds.length === 0) {
         const [contact, memory] = await Promise.all([
           tx.whatsAppConversation.findFirst({ where: { id: params.conversationId, instanceId: params.instanceId },
             select: { contact: { select: { phone: true } } } }),
@@ -392,8 +395,10 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
               "availableAt"=${aliceAutonomyAvailableAt(source.createdAt, now, params.origin === "backlog")},"messagesJson"=NULL,"updatedAt"=${now}
             WHERE t.id=${turn.id} AND t.status IN ('needs_human','failed') AND t.error=${turn.error}
               AND t.attempts<=${resumeAttemptLimit} AND t."claimToken" IS NULL AND t."nextMessageIndex"=0 AND t."firstSentAt" IS NULL
-              AND t."generationStartedAt" IS NOT NULL AND t."providerMessageIds"='[]'::jsonb AND t."appointmentId" IS NULL
-              AND (${!resumeRejectedOutput} OR t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
+              ${rejectedBeforeGeneration ? Prisma.sql`AND t."generationStartedAt" IS NULL`
+                : Prisma.sql`AND t."generationStartedAt" IS NOT NULL`}
+              AND t."providerMessageIds"='[]'::jsonb AND t."appointmentId" IS NULL
+              AND (${!resumeRejectedOutput || rejectedBeforeGeneration} OR t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
               AND t."sourceMessageId"=(SELECT id FROM "WhatsAppMessage" WHERE "conversationId"=t."conversationId"
                 AND status<>'deleted' AND NOT (type='secretEncryptedMessage' AND btrim(body)='') ORDER BY timestamp DESC,id DESC LIMIT 1)
               AND NOT EXISTS (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")`;
