@@ -1,7 +1,7 @@
 import { saoPauloDateKey } from "#lib/date-filter";
 import { normalizeWhatsAppMessageStatus } from "#lib/whatsapp/message-status";
 import { chooseOfferedEvaluationSlot } from "#lib/ai-assistant/evaluation-choice-parser";
-import { sbcAttendanceHours } from "#lib/ai-assistant/sbc-attendance-hours";
+import { SBC_SCHEDULING_HORIZON_DAYS, sbcAttendanceHoursOn } from "#lib/ai-assistant/sbc-attendance-hours";
 
 type Message = { body: string; fromMe: boolean; status: string };
 
@@ -18,11 +18,13 @@ function addDays(key: string, days: number) {
 export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
   const date = dateAtNoon(key);
   if (!Number.isFinite(+date) || saoPauloDateKey(date) !== key) return [];
-  const hours = sbcAttendanceHours(date.getUTCDay());
+  // Recesso e dia reduzido saem do calendário; antes só 05/12 estava no código.
+  const hours = sbcAttendanceHoursOn(key, date.getUTCDay());
   if (!hours) return [];
+  // Data muito à frente não é agenda: a grade aceitava 01/06/2027.
+  if (key > addDays(saoPauloDateKey(now), SBC_SCHEDULING_HORIZON_DAYS)) return [];
   const slots: string[] = [];
-  const lastMinute = key === "2026-12-05" ? 12 * 60 + 30 : hours.lastMinute;
-  for (let minute = hours.firstMinute; minute <= lastMinute; minute += 30) {
+  for (let minute = hours.firstMinute; minute <= hours.lastMinute; minute += 30) {
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     if (new Date(`${key}T${time}:00-03:00`).getTime() > now.getTime()) slots.push(`${key}T${time}`);
   }

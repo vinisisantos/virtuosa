@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/agenda/finalization";
 import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import { attendanceIntent, rescheduleOptions } from "@/lib/ai-assistant/sbc-attendance-reply";
+import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
@@ -146,7 +147,10 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
         return start > +now && start !== +reservation.startTime && !busy.some(row => +row.startTime < start + duration && +row.endTime > start);
       }).slice(0,3);
       choice = { dayKey: options.dayKey, time: options.time };
-      if (options.chosen && slots.length > 0 && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
+      // A grade já exclui recesso e horizonte; conferir de novo aqui impede que
+      // um caminho futuro grave uma avaliação em dia fechado.
+      const open = unit !== "SBC" || slots.length > 0 && sbcEvaluationOptionsOn(slots[0].slice(0, 10), now).includes(slots[0]);
+      if (options.chosen && slots.length > 0 && open && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
     }

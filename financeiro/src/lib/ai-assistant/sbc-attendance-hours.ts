@@ -1,3 +1,16 @@
+import { saoPauloDateKey } from "#lib/date-filter";
+
+/**
+ * Recesso e expedientes reduzidos de SBC. A grade semanal não conhece feriado:
+ * sem esta tabela a Alice ofertava 21 horários no Natal e 21 no Ano Novo.
+ * Datas já passadas podem ser removidas sem mudar comportamento.
+ */
+export const SBC_RECESS = [{ from: "2026-12-24", to: "2027-01-03", reopen: "2027-01-04" }] as const;
+export const SBC_SHORT_DAYS: Record<string, number> = { "2026-12-05": 12 * 60 + 30 };
+
+/** Data explícita além deste horizonte não vira oferta nem remarcação. */
+export const SBC_SCHEDULING_HORIZON_DAYS = 30;
+
 export const SBC_ATTENDANCE_HOURS = {
   weekday: { firstMinute: 10 * 60, lastMinute: 20 * 60 },
   saturday: { firstMinute: 8 * 60, lastMinute: 13 * 60 },
@@ -5,6 +18,32 @@ export const SBC_ATTENDANCE_HOURS = {
 
 export function sbcAttendanceHours(weekday: number) {
   return weekday === 0 ? null : SBC_ATTENDANCE_HOURS[weekday === 6 ? "saturday" : "weekday"];
+}
+
+export function sbcRecessOn(key: string) {
+  return SBC_RECESS.find(({ from, to }) => key >= from && key <= to) ?? null;
+}
+
+/** Expediente real do dia: recesso fecha, dia reduzido encurta. */
+export function sbcAttendanceHoursOn(key: string, weekday: number) {
+  if (sbcRecessOn(key)) return null;
+  const hours = sbcAttendanceHours(weekday);
+  if (!hours) return null;
+  const lastMinute = SBC_SHORT_DAYS[key];
+  return lastMinute === undefined ? hours : { firstMinute: hours.firstMinute, lastMinute };
+}
+
+const dayMonth = (key: string) => `${key.slice(8)}/${key.slice(5, 7)}`;
+
+/** O recesso só entra no prompt enquanto existe; depois dele a frase sai sozinha. */
+export function sbcRecessInstruction(now: Date): string[] {
+  const today = saoPauloDateKey(now);
+  const recess = SBC_RECESS.find(({ to }) => to >= today);
+  if (!recess) return [];
+  return [`RECESSO_SBC. De ${dayMonth(recess.from)} a ${dayMonth(recess.to)} a unidade de São Bernardo não realiza`
+    + ` avaliações e retomamos em ${dayMonth(recess.reopen)}. Não ofereça, confirme nem remarque avaliação nesse`
+    + ` período, mesmo que a cliente peça uma data específica. Se ela pedir, explique o recesso e ofereça somente`
+    + ` dias presentes em HORARIOS_SBC.`];
 }
 
 const clock = (minute: number) => `${Math.floor(minute / 60)}h${minute % 60 ? String(minute % 60).padStart(2, "0") : ""}`;

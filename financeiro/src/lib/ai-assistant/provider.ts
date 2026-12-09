@@ -8,7 +8,7 @@ import { applySbcPromotionValidity, sbcPromotionValidityInstructions } from "@/l
 import { aliceContinuityInstructions } from "@/lib/alice/context-controls";
 import { aliceFearInstructions, aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { SBC_VARIABLE_OFFER_INSTRUCTIONS } from "@/lib/ai-assistant/evaluation-offer-policy";
-import { SBC_OUT_OF_HOURS_INSTRUCTIONS } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { SBC_OUT_OF_HOURS_INSTRUCTIONS, sbcRecessInstruction } from "@/lib/ai-assistant/sbc-attendance-hours";
 
 export type AiAssistantUsage = { input: number; output: number };
 
@@ -194,6 +194,7 @@ export function buildAliceAssistantRequest(input: unknown) {
         "Escolher o dia ou recusar um período ainda é negociação. Considere as mensagens seguidas da cliente juntas. Não repita o período recusado, não escale só por isso e não confirme agendamento sem uma escolha inequívoca e registro no CRM.",
         SBC_VARIABLE_OFFER_INSTRUCTIONS,
         SBC_OUT_OF_HOURS_INSTRUCTIONS,
+        ...sbcRecessInstruction(new Date()),
       ] : []),
       ...(autonomousSbc ? [
         "Para agendar, aproveite o nome identificado no CRM ou já informado pela própria pessoa nesta conversa. Se ele está disponível, não peça o nome outra vez nem peça que ela o confirme. Pergunte somente se a pessoa segue sem identificação, por exemplo quando o campo nome está vazio ou contém apenas o telefone. Se ela já escolheu dia e horário e só falta o nome, use apenas a pergunta de identificação já definida. Preserve a escolha sem repetir a data ou a hora. Responda também a eventuais dúvidas. Antes do registro pelo CRM, evite ‘anotado’, ‘combinado’ ou outra expressão que soe como reserva.",
