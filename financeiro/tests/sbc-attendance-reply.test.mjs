@@ -48,7 +48,7 @@ function fixture(unit = "SBC") {
   state={box,unit,appointment, data, notices:[],audits:[],busy:[], source:"source",mode:"agent"};
 }
 const db = {
-  automationLog:{findMany:async()=>[{id:"log",triggerData:state.data,executedAt:state.reminderSentAt}],update:async({data})=>{state.data=data.triggerData;}},
+  automationLog:{findMany:async(args)=>{state.query=args?.where;return [{id:"log",triggerData:state.data,executedAt:state.reminderSentAt}];},update:async({data})=>{state.data=data.triggerData;}},
   whatsAppConversation:{findUnique:async()=>({instanceId:state.box,aiMode:state.mode,status:"open",archivedAt:null,blockedAt:null,commercialPaused:false,commercialHolds:[]})},
   whatsAppMessage:{findFirst:async()=>({id:state.source})},
   agendamento:{findFirst:async({where})=>state.appointment.unit===where.unit && +state.appointment.startTime===+where.startTime && where.status.in.includes(state.appointment.status)?state.appointment:null,
@@ -212,4 +212,33 @@ test("repetir a mesma oferta encaminha para a equipe", async () => {
   assert.equal(repeated.reason, "repeated_reschedule_clarification");
   // A agenda não se move num encaminhamento.
   assert.equal(+state.appointment.startTime, +start);
+});
+
+test("responder à cobrança manual de confirmação abre a remarcação", async () => {
+  fixture();
+  // Caso real de 08/12: a equipe cobrou a confirmação à mão, a cliente respondeu
+  // a essa cobrança e o leitor não enxergava o registro desse tipo de automação,
+  // então a remarcação nunca chegava ao fluxo que grava na agenda.
+  const cobranca = { ...outgoing, id: "nudge", messageId: "nudge-id", respondedByName: "Vinicius Santos",
+    body: "Olá! Ainda não recebemos sua confirmação. Se precisar, ajudamos a reagendar.",
+    timestamp: new Date(+now - 30_000) };
+  state.data = { ...state.data, action: "evaluation_confirmation_no_response", messageId: cobranca.messageId };
+
+  const resposta = await reply("Precisamos reagendar", [cobranca]);
+  assert.ok(resposta, "a remarcação precisa chegar ao fluxo determinístico");
+  // O registro da cobrança só é encontrado se o tipo dela entrar na consulta.
+  assert.ok(state.query.automation.triggerType.in.includes("evaluation_confirmation_no_response"));
+  assert.match(resposta.body, /remarcar sua avaliação/);
+  // Ofertou horários concretos e guardou o que ofertou.
+  assert.ok(state.data.attendance.slots.length > 0);
+  assert.equal(state.data.attendance.awaitingSlot, true);
+  // A agenda não se move enquanto a escolha não vem.
+  assert.equal(+state.appointment.startTime, +start);
+
+  // E a escolha seguinte fecha a remarcação de verdade.
+  const escolha = await reply("O primeiro", [cobranca,
+    { ...outgoing, id: "prompt", messageId: "option", respondedByName: "Alice", body: resposta.body }]);
+  assert.match(escolha.body, /foi remarcada/);
+  assert.equal(state.notices[0].eventType, "rescheduled");
+  assert.notEqual(+state.appointment.startTime, +start);
 });

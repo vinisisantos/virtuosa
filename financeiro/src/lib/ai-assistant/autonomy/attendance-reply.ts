@@ -10,6 +10,7 @@ import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/p
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { enqueueEvaluationGroupStatusNotice, dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER as action, EVALUATION_DAY_REMINDER_AUTOMATION_TRIGGER as dayReminder, EVALUATION_SCHEDULED_AUTOMATION_TRIGGER as scheduled, getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { EVALUATION_NO_RESPONSE_TRIGGER as noResponse } from "@/lib/whatsapp/evaluation-no-response-policy";
 import { phoneLookupKey } from "@/lib/phone";
 import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { saoPauloDateKey } from "@/lib/date-filter";
@@ -43,10 +44,17 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar");
   if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","cancel"].includes(preliminary)
     && !((context.memoryRuntime?.guard.appointment || context.prompt?.DADOS_AGENDA_ATUAIS) && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
-  const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: unit === "SBC" ? [action, scheduled, dayReminder] : [action, scheduled] } }, result: "success",
+  const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: unit === "SBC" ? [action, scheduled, dayReminder, noResponse] : [action, scheduled, noResponse] } }, result: "success",
     AND: [{ triggerData: { path: ["conversationId"], equals: turn.conversationId } }, { triggerData: { path: ["instanceId"], equals: instanceId } }] },
     select: { id: true, triggerData: true, executedAt: true }, orderBy: { executedAt: "desc" }, take: 10 });
   const sourceDay = saoPauloDateKey(context.source.timestamp);
+  const ids = (...values: unknown[]) => values.filter((id): id is string => typeof id === "string");
+  /** Identificadores das mensagens de agenda que a clínica enviou neste registro. */
+  const agendaMessageIds = (data: Record<string, unknown>) =>
+    ids(data.confirmationMessageId, data.bookingMessageId, data.action === noResponse ? data.messageId : undefined);
+  /** Só as que perguntam pela presença: responder "sim" a elas é confirmar. */
+  const confirmationMessageIds = (data: Record<string, unknown>) =>
+    ids(data.confirmationMessageId, data.action === noResponse ? data.messageId : undefined);
   const evidence = logs.flatMap(log => {
     const data = object(log.triggerData);
     if (typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return [];
@@ -67,10 +75,10 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       if (reminders.length !== 1 || (quote && reminders[0].messageId !== quote)) return [];
       return [{ log, targeted: reminders[0].id === lastTeam.id || !!quote, occurrence }];
     }
-    const providerId = data.confirmationMessageId || data.bookingMessageId;
-    const targeted = typeof providerId === "string" && providerId === (quote || lastTeam.messageId)
+    const providerIds = agendaMessageIds(data);
+    const targeted = providerIds.includes(quote || lastTeam.messageId)
       || previousPrompt && (!quote || quote === lastTeam.messageId);
-    const seen = typeof providerId === "string" && agenda.some(message => message.messageId === providerId);
+    const seen = providerIds.some(id => agenda.some(message => message.messageId === id));
     const explicitToday = unit === "SBC" && onSourceDay && preliminary === "reschedule";
     if (!targeted && (quote || !seen && !explicitToday)) return [];
     return [{ log, targeted, occurrence }];
@@ -85,7 +93,9 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   const appointmentId = data.appointmentId;
   const prior = object(data.attendance);
   const continued = !lastTeam.respondedBy && lastTeam.respondedByName === "Alice" && prior.prompt === lastTeam.body;
-  const direct = typeof data.confirmationMessageId === "string" && (quote === data.confirmationMessageId || lastTeam.messageId === data.confirmationMessageId)
+  // A cobrança manual de confirmação pergunta pela presença como a confirmação
+  // original; responder a ela não era reconhecido e a remarcação não abria.
+  const direct = confirmationMessageIds(data).includes(quote || lastTeam.messageId)
     || continued && prior.expectsReply === true;
   const awaiting = continued && prior.awaitingSlot === true;
   let intent = attendanceIntent(combined, direct, awaiting);
