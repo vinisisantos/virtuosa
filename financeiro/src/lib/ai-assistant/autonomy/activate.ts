@@ -84,7 +84,10 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
       }
       const turn = await enqueueAliceTurnInTransaction({
         conversationId, instanceId: prior.instanceId, sourceMessageId: latest.id, timestamp: latest.timestamp, origin,
-        resumeHumanPauseBy: prior.aiMode === "manual" && prior.aiModeUpdatedBy === "human-takeover" ? operator : undefined,
+        // Qualquer pausa manual conta. A entrada que fica sem resposta é registrada
+        // como "human_takeover" mesmo quando quem pausou foi a própria Alice, e
+        // exigir "human-takeover" aqui deixava essa mensagem sem retomada possível.
+        resumeHumanPauseBy: prior.aiMode === "manual" ? operator : undefined,
         resumeBookingBy: prior.aiMode === "manual" && prior.aiModeUpdatedBy === "alice-handoff" ? operator : undefined,
         resumeHistoricalPriceBy: operator,
         resumeScheduleBy: operator,
