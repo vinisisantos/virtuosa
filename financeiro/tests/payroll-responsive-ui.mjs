@@ -8,6 +8,7 @@ import puppeteer from 'puppeteer';
 const origin = process.env.PAYROLL_UI_ORIGIN || 'http://127.0.0.1:3099';
 assert.match(origin, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 const output = await mkdtemp(join(tmpdir(), 'virtuosa-payroll-responsive-ui-'));
+const today = new Date(2026, 9, 14, 12);
 
 const user = {
   id: 'payroll-responsive-ui',
@@ -140,16 +141,18 @@ try {
             : {};
       void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
     });
-    await page.evaluateOnNewDocument(userValue => {
+    await page.evaluateOnNewDocument((userValue, fixedDate) => {
+      window.Date = new Proxy(Date, {
+        construct: (target, args) => Reflect.construct(target, args.length ? args : [fixedDate]),
+      });
       localStorage.setItem('virtuosa_user', JSON.stringify(userValue));
       localStorage.setItem('virtuosa_global_unit', 'Osasco');
       localStorage.setItem('virtuosa_financeiro_tab', 'folha');
-    }, user);
+    }, user, today.toISOString());
 
     await page.goto(`${origin}/?tab=folha`, { waitUntil: 'networkidle0', timeout: 120000 });
     await page.waitForFunction(name => document.body.textContent?.includes(name), {}, entry.employeeName);
 
-    const today = new Date();
     const expectedCompetence = new Date(today.getFullYear(), today.getMonth() - 1, 1);
     const selectedPaymentPeriod = await page.evaluate(() => {
       const selector = document.querySelector('[aria-label="Mês do pagamento"]');
@@ -175,7 +178,15 @@ try {
         .some(resource => resource.name.includes(`/api/payroll/entries?month=${month}&year=${year}`))), {}, previousCompetence.getMonth() + 1, previousCompetence.getFullYear());
       assert.equal(Number(payrollQueries.at(-1)?.get('month')), previousCompetence.getMonth() + 1);
       assert.equal(Number(payrollQueries.at(-1)?.get('year')), previousCompetence.getFullYear());
-      await page.click('button[aria-label="Próximo mês"]');
+      await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/payroll/entries'
+            && Number(url.searchParams.get('month')) === expectedCompetence.getMonth() + 1
+            && Number(url.searchParams.get('year')) === expectedCompetence.getFullYear();
+        }),
+        page.click('button[aria-label="Próximo mês"]'),
+      ]);
       await page.waitForFunction((month, year) => {
         const selector = document.querySelector('[aria-label="Mês do pagamento"]');
         return Number(selector?.querySelector('select[aria-label="Mês"]')?.value) === month
@@ -183,6 +194,7 @@ try {
       }, {}, today.getMonth() + 1, today.getFullYear());
     }
 
+    await page.waitForSelector('button[aria-controls^="payroll-details-"]');
     const layout = await page.evaluate(() => {
       const detailsButton = document.querySelector('button[aria-controls^="payroll-details-"]');
       const tableLabel = [...document.querySelectorAll('span')]
@@ -217,6 +229,31 @@ try {
     await page.waitForFunction(() => !document.querySelector('[id^="payroll-details-"]'));
     await page.evaluate(() => document.querySelector('button[aria-controls^="payroll-details-"]')?.click());
     await page.waitForSelector('[id^="payroll-details-"]');
+    const inspectorPosition = await page.evaluate(() => {
+      const details = document.querySelector('aside[id^="payroll-details-"]').getBoundingClientRect();
+      const row = document.querySelector('button[aria-controls^="payroll-details-"]').parentElement.getBoundingClientRect();
+      return { besideRow: details.left >= row.right, belowRow: details.top >= row.bottom };
+    });
+    if (viewport.width >= 1280) {
+      assert.ok(inspectorPosition.besideRow, 'painel de detalhes ao lado da lista');
+    } else {
+      assert.ok(inspectorPosition.belowRow, 'painel de detalhes abaixo do colaborador');
+    }
+
+    if ([390, 430, 1440].includes(viewport.width)) {
+      for (const [kind, label] of [['addition', '+ Crédito'], ['discount', '− Desconto']]) {
+        await page.evaluate(label => [...document.querySelectorAll('aside[id^="payroll-details-"] button')]
+          .find(button => button.textContent.trim() === label)?.click(), label);
+        await page.waitForFunction(kind => {
+          const editor = document.querySelector('aside[id^="payroll-details-"] label > select');
+          return editor?.value === kind;
+        }, {}, kind);
+        await page.evaluate(() => [...document.querySelectorAll('aside[id^="payroll-details-"] button')]
+          .find(button => button.textContent.trim() === 'Cancelar')?.click());
+      }
+      await page.evaluate(() => [...document.querySelectorAll('aside[id^="payroll-details-"] button')]
+        .find(button => button.textContent.trim() === 'Resumo')?.click());
+    }
     if (viewport.width <= 1024) {
       assert.match(layout.detailsText, /Detalhes e ajustes/, 'ação textual de ajustes visível');
       assert.ok(layout.detailsWidth > 44, 'ação textual ocupa largura confortável');
@@ -227,6 +264,7 @@ try {
       assert.notEqual(layout.tableDisplay, 'none', 'desktop preserva cabeçalho tabular');
     }
 
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.screenshot({
       path: join(output, `payroll-page-${viewport.width}x${viewport.height}.png`),
       fullPage: !viewport.landscape,

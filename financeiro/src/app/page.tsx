@@ -11,6 +11,7 @@ import { nextCompetence, previousCompetence } from '@/lib/automatic-costs';
 
 // Light components — keep static
 import { CompetencySelector } from '@/components/competency-selector';
+import payrollStyles from '@/components/payroll-control.module.css';
 
 // Heavy components — load on demand per tab
 const PayrollControl = dynamic(() => import('@/components/payroll-control').then(m => ({ default: m.PayrollControl })));
@@ -42,12 +43,12 @@ function FinanceiroHome() {
 
   return (
     <AuthGuard allowedRoles={['ADMINISTRADOR', 'GERENTE']} requiredPermission="financeiro" alternativePermissions={['finReembolso', 'finAdiantamento', 'finPremiacao', 'finCustos', 'finAnalise']}>
-      <div style={{ width: '100%', minHeight: '100vh', paddingBottom: 60 }}>
+      <div className={f.activeTab === 'folha' ? payrollStyles.page : undefined} style={{ width: '100%', minHeight: '100vh', paddingBottom: 60 }}>
         <AppHeader activePage="financeiro" />
 
-        <main style={{ padding: '0 20px' }}>
+        <main style={f.activeTab === 'folha' ? undefined : { padding: '0 20px' }}>
           {/* Section Header */}
-          <section style={{ margin: f.activeTab === 'custos' ? '24px auto 20px' : '32px 0 24px', maxWidth: f.activeTab === 'custos' ? 1200 : undefined, display: 'flex', alignItems: 'center', gap: 14 }}>
+          {f.activeTab !== 'folha' && <section style={{ margin: f.activeTab === 'custos' ? '24px auto 20px' : '32px 0 24px', maxWidth: f.activeTab === 'custos' ? 1200 : undefined, display: 'flex', alignItems: 'center', gap: 14 }}>
             <div style={{ width: 44, height: 44, borderRadius: 14, background: `${activeTabMeta.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <span className="material-symbols-outlined" style={{ fontSize: 24, color: activeTabMeta.color }}>{activeTabMeta.icon}</span>
             </div>
@@ -55,26 +56,25 @@ function FinanceiroHome() {
               <h1 style={{ fontSize: '1.5rem', fontWeight: 900, margin: 0, color: 'var(--text-main)' }}>{activeTabMeta.label}</h1>
               <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>Gestão Financeira Virtuosa</p>
             </div>
-          </section>
+          </section>}
 
           {/* ─── Tab Content ─── */}
 
           {/* 1. Folha de Pagamento */}
           {f.activeTab === 'folha' && (
-            <div>
-              <CompetencySelector month={paymentPeriod.month} year={paymentPeriod.year} onChangePeriod={period => f.setCompetencePeriod(previousCompetence(period))} label="Mês do pagamento" />
-              <PayrollControl
-                entries={f.entries}
-                summary={f.summary}
-                taxConfig={f.taxConfig}
-                loading={f.loading}
-                loadError={f.loadError}
-                competenceMonth={f.competenceMonth}
-                competenceYear={f.competenceYear}
-                selectedUnit={f.selectedUnit}
-                onRefresh={f.fetchEntries}
-              />
-            </div>
+            <PayrollControl
+              entries={f.entries}
+              summary={f.summary}
+              taxConfig={f.taxConfig}
+              loading={f.loading}
+              loadError={f.loadError}
+              competenceMonth={f.competenceMonth}
+              competenceYear={f.competenceYear}
+              paymentPeriod={paymentPeriod}
+              onChangePaymentPeriod={period => f.setCompetencePeriod(previousCompetence(period))}
+              selectedUnit={f.selectedUnit}
+              onRefresh={f.fetchEntries}
+            />
           )}
 
           {/* 2. Vale Transporte */}

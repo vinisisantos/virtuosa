@@ -32,6 +32,17 @@
 .year { margin-left: 4px; padding: 10px 18px; border-left: 1px solid var(--border); color: var(--text-main); font-size: .9rem; font-weight: 800; }
 .mobileCompetence { display: none; }
 
+.withSummary {
+  margin: 0;
+  min-height: 60px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.withSummary .navButton { flex: 0 0 44px; height: 44px; }
+.withSummary .activeMonth { box-shadow: none; }
+.withSummary :is(button, select):focus-visible { outline: 2px solid var(--payroll-focus, var(--primary)); outline-offset: 1px; }
+.summary { color: var(--text-muted); font-size: .75rem; padding: 0 10px; }
+
 @media (max-width: 900px) {
   .monthButton, .activeMonth { min-width: 45px; padding: 0 9px; }
 }
@@ -43,4 +54,19 @@
   .mobileCompetence select { min-height: 44px; appearance: none; border: 0; background: transparent; color: var(--text-main); font-family: inherit; font-size: .86rem; font-weight: 800; padding: 8px 2px; text-align: right; outline: 0; }
   .mobileCompetence strong { color: var(--text-muted); font-size: .82rem; }
   .navButton { width: 44px; height: 44px; }
+}
+
+@media (max-width: 1024px) {
+  .withSummary { flex-wrap: wrap; margin: 0; }
+  .withSummary .mobileCompetence select { min-width: 44px; }
+  .summary { flex-basis: 100%; text-align: center; }
+  .summary:empty { display: none; }
+}
+
+@media (min-width: 1025px) {
+  .withSummary { justify-content: flex-start; padding-inline: 12px; }
+  .withSummary .monthButton, .withSummary .activeMonth { min-width: 44px; padding-inline: 10px; }
+  .withSummary .year { margin-inline-start: auto; padding-inline: 12px; border: 0; }
+  .summary { border-inline-start: 1px solid var(--border); text-align: end; }
+  .summary:empty { display: none; }
 }

@@ -1,80 +1,121 @@
 .root {
-  --payroll-accent: #8b5cf6;
-  --payroll-accent-soft: rgba(139, 92, 246, 0.12);
-  --payroll-green: #22c55e;
-  --payroll-red: #f05252;
+  --payroll-accent: #6d28d9;
+  --payroll-focus: #6d28d9;
+  --payroll-accent-soft: rgba(124, 58, 237, .1);
+  --payroll-green: #11713a;
+  --payroll-red: #b32d2a;
+  --payroll-amber: #845011;
+  --payroll-selected: #f3ecfe;
   display: grid;
   min-width: 0;
-  gap: 20px;
+  max-width: 1360px;
+  margin-inline: auto;
+  padding: 24px clamp(16px, 2vw, 24px);
+  gap: 16px;
 }
 
-.summaryGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
+:global([data-mode="dark"]) .page { background: #13131a; }
+:global([data-mode="dark"]) .root {
+  --bg: #0e0e14;
+  --card-bg: #1b1b22;
+  --border: #4a4455;
+  --text-main: #e4e1eb;
+  --text-muted: #ccc3d8;
+  --primary: #7434dc;
+  --payroll-accent: #d2bbff;
+  --payroll-focus: #d2bbff;
+  --payroll-accent-soft: rgba(124, 58, 237, .16);
+  --payroll-green: #4ae176;
+  --payroll-red: #ffb3ad;
+  --payroll-amber: #ffb95f;
+  --payroll-selected: #282036;
 }
 
-.summaryCard,
-.panel {
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-}
-
-.summaryCard {
-  min-width: 0;
-  min-height: 150px;
-  border-radius: var(--radius-lg);
-  padding: 24px;
-  position: relative;
+.pageHeader, .pageHeading, .headerActions {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  gap: 12px;
 }
-
-.summaryCard::before {
-  content: '';
-  position: absolute;
-  inset: 12px auto 12px 0;
-  width: 3px;
-  border-radius: 0 999px 999px 0;
-  background: var(--payroll-accent);
-}
-
-.summaryIcon {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  background: var(--payroll-accent-soft);
-  color: var(--payroll-accent);
+.pageHeader { flex-wrap: wrap; justify-content: space-between; }
+.pageHeading { min-width: 0; }
+.pageIcon {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
   display: grid;
   place-items: center;
+  border-radius: 12px;
+  color: var(--payroll-accent);
+  background: var(--payroll-accent-soft);
 }
+.pageHeading h1 { margin: 0; color: var(--text-main); font-size: 1.625rem; font-weight: 650; line-height: 1.2; }
+.pageHeading p { margin: 4px 0 0; color: var(--text-muted); font-size: .8rem; line-height: 1.35; }
+.headerActions { flex-wrap: wrap; gap: 8px; }
+.headerActions button { border-radius: 999px; padding-inline: 16px; }
+.headerActions .secondaryButton { background: var(--card-bg); }
 
-.summaryIcon span { font-size: 22px; }
-.summaryLabel { color: var(--text-muted); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.summaryValue { color: var(--text-main); font-size: clamp(1.55rem, 2vw, 2rem); margin-top: 28px; line-height: 1; }
-.summaryMeta { color: var(--text-muted); font-size: .78rem; margin-top: 10px; }
-.adjustmentSummary { display: flex; flex-direction: column; gap: 6px; margin-top: 24px; font-size: 1.05rem; }
+.summaryGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.summaryCard {
+  min-width: 0;
+  min-height: 108px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--card-bg);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(20px, auto) auto 1fr;
+  align-items: start;
+  gap: 5px 6px;
+}
+.summaryIcon {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--payroll-accent);
+  font-size: 19px;
+}
+.summaryLabel { grid-row: 1; color: var(--text-muted); font-size: .75rem; font-weight: 600; text-transform: uppercase; }
+.summaryValue {
+  grid-column: 1 / -1;
+  color: var(--text-main);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.summaryMeta { grid-column: 1 / -1; color: var(--text-muted); font-size: .72rem; line-height: 1.35; }
+.pendingCard .summaryIcon { color: var(--payroll-amber); }
+.paidCard .summaryIcon { color: var(--payroll-green); }
 .credit { color: var(--payroll-green) !important; }
 .debit { color: var(--payroll-red) !important; }
 
-.panel { border-radius: var(--radius-lg); overflow: hidden; }
-.panelHeader { min-height: 68px; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); }
-.panelHeader > div { display: flex; align-items: center; gap: 16px; min-width: 0; }
-.panelHeader h2 { color: var(--text-main); font-size: 1.05rem; margin: 0; }
-.liveStatus { color: var(--text-muted); font-size: .72rem; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.liveStatus i { width: 7px; height: 7px; background: var(--payroll-green); border-radius: 50%; box-shadow: 0 0 8px rgba(34,197,94,.55); }
-.costsCompetence { color: var(--text-muted); font-size: .72rem; overflow-wrap: anywhere; }
+@media (min-width: 900px) {
+  .summaryGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .summaryCard { padding: 16px; }
+  .summaryValue { font-size: 1.375rem; }
+}
 
-.compactAddButton,
+.adjustmentStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-main);
+  font-size: .8rem;
+}
+.adjustmentStrip strong, .adjustmentAmounts { display: flex; align-items: center; gap: 8px; }
+.adjustmentStrip strong span { color: var(--payroll-accent); font-size: 19px; }
+.adjustmentAmounts { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.adjustmentStrip small { color: var(--text-muted); font-size: .73rem; }
+
+.panel { position: relative; min-width: 0; }
 .primaryButton,
 .secondaryButton,
 .cancelButton,
-.addAdjustmentButton,
 .stateBox button {
   border: 0;
   border-radius: 12px;
@@ -90,12 +131,11 @@
   transition: transform .18s ease, border-color .18s ease, opacity .18s ease;
 }
 
-.compactAddButton { padding: 0 16px; color: #fff; background: var(--payroll-accent); }
-.compactAddButton span, .primaryButton span, .secondaryButton span { font-size: 19px; }
-.primaryButton { color: #fff; background: linear-gradient(135deg, #7c3aed, #9333ea); padding: 0 22px; box-shadow: 0 8px 22px rgba(124,58,237,.2); }
+.primaryButton span, .secondaryButton span { font-size: 19px; }
+.primaryButton { color: #fff; background: #7434dc; padding: 0 22px; }
 .secondaryButton, .cancelButton { background: transparent; color: var(--text-main); border: 1px solid var(--border); padding: 0 22px; }
-.primaryButton:hover, .compactAddButton:hover, .secondaryButton:hover { transform: translateY(-1px); }
-.primaryButton:disabled, .compactAddButton:disabled, .addAdjustmentButton:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.primaryButton:hover, .secondaryButton:hover { transform: translateY(-1px); }
+.primaryButton:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
 .tableHeader,
 .entrySummary {
@@ -117,15 +157,15 @@
 .employeeIdentity { display: flex; align-items: center; gap: 11px; min-width: 0; padding-left: 34px; }
 .avatar { width: 36px; height: 36px; border-radius: 50%; flex: 0 0 36px; display: grid; place-items: center; color: #fff; font-size: .72rem; font-weight: 800; background: linear-gradient(135deg, #6d28d9, #a855f7); }
 .employeeText { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.employeeText strong { color: var(--text-main); font-size: .84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.employeeText small { font-size: .66rem; }
+.employeeText strong { color: var(--text-main); font-size: .84rem; overflow-wrap: anywhere; }
+.employeeText small { font-size: .72rem; overflow-wrap: anywhere; }
 .activeRule { color: var(--payroll-green); }
 .mutedRule { color: var(--text-muted); }
-.paymentBadge { width: fit-content; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.paymentBadge { width: fit-content; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 999px; font-size: .7rem; font-weight: 650; background: var(--bg); }
 .paymentBadge span { flex: 0 0 auto; font-size: 13px; }
 .paymentBadgePaid { color: var(--payroll-green); }
-.paymentBadgePending { color: var(--text-muted); }
-.paymentBadgeReview { color: #f59e0b; }
+.paymentBadgePending { color: var(--payroll-amber); }
+.paymentBadgeReview { color: var(--payroll-amber); }
 
 .regimeCell,
 .salaryCell,
@@ -146,7 +186,7 @@
   min-height: 34px;
   border-radius: 9px;
   border: 1px solid rgba(139,92,246,.26);
-  color: #b794f6;
+  color: var(--payroll-accent);
   background: var(--payroll-accent-soft);
   font-family: inherit;
   font-size: .72rem;
@@ -154,7 +194,7 @@
   padding: 0 9px;
   outline: 0;
 }
-.regimeUndefined { color: #f59e0b; background: rgba(245,158,11,.1); border-color: rgba(245,158,11,.25); }
+.regimeUndefined { color: var(--payroll-amber); background: rgba(245,158,11,.1); border-color: rgba(245,158,11,.25); }
 .rowActions { display: flex; justify-content: flex-end; gap: 2px; }
 .rowActions button,
 .savedAdjustment button,
@@ -165,7 +205,8 @@
 .expandedPanel { margin: 0 16px 12px 52px; padding: 14px; border: 1px solid var(--border); background: rgba(255,255,255,.012); border-radius: 13px; }
 .paymentStatusBar { min-height: 66px; margin-bottom: 12px; padding: 10px 11px 10px 13px; border: 1px solid var(--border); border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .paymentStatusPaid { border-color: rgba(34,197,94,.3); background: rgba(34,197,94,.06); }
-.paymentStatusPending { background: rgba(255,255,255,.014); }
+.paymentStatusPending { background: var(--bg); }
+.paymentStatusPending .paymentStatusIcon { color: var(--payroll-amber); background: transparent; }
 .paymentStatusReview { border-color: rgba(245,158,11,.3); background: rgba(245,158,11,.06); }
 .paymentStatusDetails { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .paymentStatusDetails > span:last-child { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -175,8 +216,9 @@
 .paymentStatusPaid .paymentStatusIcon { color: var(--payroll-green); background: rgba(34,197,94,.12); }
 .paymentStatusReview .paymentStatusIcon { color: #f59e0b; background: rgba(245,158,11,.12); }
 .confirmPaymentButton,
-.undoPaymentButton { min-height: 44px; border-radius: 10px; padding: 0 15px; font-family: inherit; font-size: .73rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; transition: transform .18s ease, opacity .18s ease, border-color .18s ease; }
-.confirmPaymentButton { border: 0; color: #fff; background: #16a34a; box-shadow: 0 7px 18px rgba(22,163,74,.18); }
+.undoPaymentButton { min-height: 44px; border-radius: 999px; padding: 0 15px; font-family: inherit; font-size: .73rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; transition: transform .18s ease, opacity .18s ease, border-color .18s ease; }
+.confirmPaymentButton { border: 0; color: #fff; background: #11713a; }
+:global([data-mode="dark"]) .confirmPaymentButton { color: #003915; background: var(--payroll-green); }
 .undoPaymentButton { border: 1px solid var(--border); color: var(--text-main); background: var(--card-bg); }
 .confirmPaymentButton:hover,
 .undoPaymentButton:hover { transform: translateY(-1px); }
@@ -187,12 +229,12 @@
 .confirmPaymentButton:disabled span,
 .undoPaymentButton:disabled span { animation: spin 1s linear infinite; }
 .paymentOverview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
-.paymentOverview > div { min-height: 72px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 11px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.paymentOverview > div { min-height: 72px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg); display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .paymentOverview span { color: var(--text-muted); font-size: .62rem; font-weight: 800; text-transform: uppercase; letter-spacing: .045em; }
 .paymentOverview strong { color: var(--text-main); font-size: .86rem; }
 .paymentOverview small { color: var(--text-muted); font-size: .61rem; }
 .paymentOverview .netOverview { border-color: rgba(139,92,246,.32); background: var(--payroll-accent-soft); }
-.paymentOverview .netOverview strong { color: #a78bfa; font-size: .92rem; }
+.paymentOverview .netOverview strong { color: var(--payroll-accent); font-size: .92rem; }
 .breakdownGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
 .breakdownSection { min-width: 0; border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
 .breakdownSection header { min-height: 38px; padding: 7px 11px; display: flex; align-items: center; gap: 7px; color: var(--text-muted); background: rgba(255,255,255,.018); border-bottom: 1px solid var(--border); font-size: .66rem; font-weight: 800; text-transform: uppercase; letter-spacing: .045em; }
@@ -200,7 +242,7 @@
 .breakdownRow { min-height: 49px; padding: 7px 8px 7px 11px; display: grid; grid-template-columns: minmax(0, 1fr) auto 32px; align-items: center; gap: 9px; border-bottom: 1px solid var(--border); }
 .breakdownRow:last-child { border-bottom: 0; }
 .breakdownRow > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.breakdownRow > span strong { color: var(--text-main); font-size: .73rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.breakdownRow > span strong { color: var(--text-main); font-size: .73rem; overflow-wrap: anywhere; }
 .breakdownRow > span small { color: var(--text-muted); font-size: .61rem; }
 .breakdownRow > strong { color: var(--text-main); font-size: .74rem; white-space: nowrap; }
 .breakdownRow button { width: 32px; height: 36px; border: 0; border-radius: 8px; display: grid; place-items: center; color: var(--text-muted); background: transparent; cursor: pointer; }
@@ -223,8 +265,20 @@
 .savedAdjustmentText small { color: var(--text-muted); font-size: .66rem; }
 .savedAdjustment > strong { font-size: .76rem; white-space: nowrap; }
 
-.addAdjustmentButton { width: 100%; border: 1px dashed rgba(139,92,246,.55); color: #a78bfa; background: transparent; }
-.addAdjustmentButton span { font-size: 18px; }
+.quickAdjustments { display: grid; gap: 8px; color: var(--text-main); font-size: .83rem; }
+.quickAdjustments > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.quickAdjustments button {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.quickAdjustments button:hover:not(:disabled) { background: var(--payroll-accent-soft); }
+.quickAdjustments button:disabled { opacity: .5; cursor: not-allowed; }
+.quickAdjustments small { color: var(--text-muted); }
 .adjustmentEditor { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; align-items: end; }
 .adjustmentEditor label,
 .modalFields label { display: grid; gap: 7px; color: var(--text-muted); font-size: .69rem; font-weight: 700; }
@@ -289,13 +343,10 @@
 .valueInput > span { color: var(--text-muted); font-size: .72rem; padding-left: 12px; }
 .valueInput input { border: 0 !important; box-shadow: none !important; background: transparent !important; }
 
-.footerActions { display: grid; grid-template-columns: 1fr 1.35fr; gap: 14px; }
-.footerActions button { width: 100%; min-height: 50px; }
-
 .stateBox,
 .emptyState { min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-muted); text-align: center; padding: 30px; }
 .stateBox span { font-size: 28px; }
-.stateBox button { color: white; background: var(--payroll-accent); padding: 0 16px; }
+.stateBox button { color: white; background: #7434dc; padding: 0 16px; }
 .spinner { animation: spin 1s linear infinite; }
 .emptyState h3 { margin: 0; color: var(--text-main); font-size: 1rem; }
 .emptyState p { margin: 0 0 8px; font-size: .8rem; }
@@ -348,23 +399,9 @@
 }
 
 @media (max-width: 1024px) {
-  .root { gap: 14px; }
-  .summaryGrid { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .summaryCard { min-height: 108px; padding: 16px; border-radius: 15px; }
-  .summaryIcon { width: 34px; height: 34px; top: 14px; right: 14px; }
-  .summaryIcon span { font-size: 18px; }
-  .summaryValue { margin-top: 20px; font-size: 1.45rem; }
-  .summaryMeta { font-size: .66rem; }
-  .adjustmentSummary { margin-top: 18px; font-size: .78rem; }
-
-  .panel { background: transparent; border: 0; box-shadow: none; overflow: visible; }
-  .panelHeader { padding: 0 0 12px; min-height: auto; border: 0; align-items: flex-end; }
-  .panelHeader > div { display: grid; gap: 6px; }
-  .compactAddButton { min-width: 44px; padding: 0 16px; }
-  .compactAddButton span { font-size: 20px; }
   .tableHeader { display: none; }
   .entryList { display: grid; gap: 10px; }
-  .entry { background: var(--card-bg); border: 1px solid var(--border); border-radius: 15px; overflow: hidden; }
+  .entry, .entry:last-child { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; }
   .entrySummary { min-height: auto; padding: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
   .expandButton {
     position: static;
@@ -374,7 +411,7 @@
     height: 44px;
     padding: 0 14px;
     border: 1px solid rgba(139,92,246,.3);
-    color: #a78bfa;
+    color: var(--payroll-accent);
     background: var(--payroll-accent-soft);
     display: flex;
     justify-content: center;
@@ -406,11 +443,9 @@
   .totalCell { grid-column: 4; border-color: rgba(139,92,246,.3); background: var(--payroll-accent-soft); }
   .totalCell strong { font-size: .92rem; }
   .mobileLabel { display: inline; color: var(--text-muted); font-weight: 600; }
-  .rowActions { grid-column: 3 / 5; grid-row: 3; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .rowStatus { grid-column: 3 / 5; grid-row: 3; }
   .rowActions button { width: 44px; height: 44px; }
-  .rowActions button:first-child { justify-self: end; }
-  .rowActions button:last-child { justify-self: start; }
-  .expandedPanel { margin: 0; padding: 12px; border-width: 1px 0 0; border-radius: 0; }
+  .expandedPanel { margin: 0; padding: 12px; border-width: 1px 0 0; border-radius: 0 0 12px 12px; }
   .breakdownRow { grid-template-columns: minmax(0, 1fr) auto 44px; }
   .breakdownRow button { width: 44px; height: 44px; }
   .savedAdjustment { grid-template-columns: 30px minmax(0, 1fr) auto 44px; }
@@ -431,166 +466,189 @@
   .modalHeader button { width: 44px; height: 44px; flex: 0 0 44px; }
 }
 
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-end: 12px;
+}
+.searchBox {
+  flex: 1 1 186px;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+}
+.searchBox > span { font-size: 19px; }
+.searchBox:focus-within { outline: 2px solid var(--payroll-focus); outline-offset: 1px; }
+.searchBox input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  outline: 0;
+  color: var(--text-main);
+  background: transparent;
+  font: inherit;
+  font-size: .86rem;
+}
+.searchBox input::placeholder { color: var(--text-muted); opacity: 1; }
+.statusFilters { display: flex; flex-wrap: wrap; gap: 2px; }
+.statusFilters button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.statusFilters button:hover, .statusFilters .filterActive { background: var(--payroll-accent-soft); color: var(--payroll-accent); }
+.statusFilters .filterActive { border-color: var(--border); }
+.statusFilters button span { margin-inline-start: 2px; }
+
+.detailHeading { display: flex; align-items: center; gap: 10px; }
+.detailHeading > div { min-width: 0; display: grid; gap: 3px; }
+.detailHeading h3 { margin: 0; color: var(--text-main); font-size: 1.0625rem; line-height: 1.3; overflow-wrap: anywhere; }
+.detailHeading div > span { color: var(--text-muted); font-size: .78rem; overflow-wrap: anywhere; }
+.detailHeading > button { margin-inline-start: auto; flex: 0 0 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 999px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.detailHeading > button:hover { background: var(--payroll-accent-soft); color: var(--text-main); }
+.detailTabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 12px 0; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+.detailTabsTwo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.detailTabs button { min-height: 44px; padding-inline: 7px; border: 0; border-radius: 999px; color: var(--text-muted); background: transparent; font: inherit; font-size: .8rem; font-weight: 650; cursor: pointer; }
+.detailTabs button:hover { background: var(--payroll-accent-soft); }
+.detailTabs .detailTabActive { color: #fff; background: #7434dc; }
+
+.entryExpanded .entrySummary { background: var(--payroll-selected); }
+.rowStatus { display: grid; gap: 4px; min-width: 0; }
+.rowActions { justify-content: flex-start; }
+.rowActions :is(.rowPayButton, .rowPaidButton) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  font-size: .72rem;
+  font-weight: 700;
+  gap: 4px;
+  line-height: 1.2;
+}
+.rowActions .rowPayButton { color: var(--payroll-accent); background: var(--payroll-accent-soft); }
+.rowActions .rowPaidButton { color: var(--payroll-green); background: rgba(34,197,94,.09); }
+.rowActions .rowPayButton:hover { background: rgba(139,92,246,.24); }
+.rowActions .rowPaidButton:hover { background: rgba(34,197,94,.16); }
+.rowActions button:disabled { opacity: .55; cursor: wait; }
+
+.root :is(button, input, select):focus-visible {
+  outline: 2px solid var(--payroll-focus);
+  outline-offset: 1px;
+}
+.root .searchBox input:focus-visible { outline: 0; }
+
+@media (max-width: 1024px) {
+  .rowActions { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; gap: 4px; }
+  .rowActions :is(.rowPayButton, .rowPaidButton) { width: 100%; }
+  .headerActions { width: 100%; }
+  .headerActions button { flex: 1 1 auto; }
+}
+
 @media (max-width: 600px) {
-  .entrySummary { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .pageHeading h1 { font-size: 1.375rem; }
+  .toolbar { flex-direction: column; align-items: stretch; }
+  .searchBox { flex: auto; }
+  .statusFilters { justify-content: space-between; }
+  .statusFilters button { flex: 1 0 auto; }
+  .entrySummary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .salaryCell, .adjustmentCell, .absenceCell { display: none; }
   .employeeIdentity { grid-column: 1 / -1; grid-row: 1; }
-  .regimeCell { grid-column: 1; grid-row: 2; align-items: stretch; }
-  .regimeSelect { width: 100%; max-width: none; }
-  .salaryCell { grid-column: 2; grid-row: 2; }
-  .adjustmentCell { grid-column: 1; grid-row: 3; }
-  .absenceCell { grid-column: 2; grid-row: 3; }
-  .totalCell { grid-column: 1 / -1; grid-row: 4; min-height: 60px; flex-direction: row; justify-content: space-between; align-items: center; }
-  .expandButton { grid-column: 1 / -1; grid-row: 5; }
-  .rowActions { grid-column: 1 / -1; grid-row: 6; justify-content: center; }
-  .rowActions button:first-child, .rowActions button:last-child { justify-self: center; }
-  .paymentStatusBar { align-items: stretch; flex-direction: column; gap: 10px; padding: 12px; }
-  .confirmPaymentButton, .undoPaymentButton { width: 100%; }
-  .paymentOverview { grid-template-columns: 1fr 1fr; }
+  .totalCell { grid-column: 1; grid-row: 2; }
+  .regimeCell { grid-column: 2; grid-row: 2; align-items: stretch; justify-content: center; }
+  .regimeSelect { width: 100%; }
+  .rowStatus { grid-column: 1 / -1; grid-row: 3; }
+  .expandButton { grid-column: 1 / -1; grid-row: 4; }
+  .paymentStatusBar { align-items: stretch; flex-direction: column; gap: 10px; }
+  .paymentOverview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .breakdownGrid { grid-template-columns: 1fr; }
-  .legalSummary { grid-template-columns: 1fr 1fr; }
-  .adjustmentEditor { grid-template-columns: 1fr; }
-  .editorActions { grid-column: auto; display: grid; grid-template-columns: 1fr 1fr; }
-  .editorActions button { width: 100%; }
+  .legalSummary { grid-template-columns: 1fr; }
+  .adjustmentEditor, .vacationEditor { grid-template-columns: 1fr; }
+  .editorActions, .vacationActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editorActions button, .vacationActions button { padding-inline: 8px; }
   .vacationHeader { align-items: stretch; flex-direction: column; }
-  .vacationHeader button { width: 100%; }
-  .vacationEditor { grid-template-columns: 1fr; }
-  .vacationActions { display: grid; grid-template-columns: 1fr 1fr; }
-  .vacationActions button { width: 100%; padding: 0 10px; }
-  .footerActions { grid-template-columns: 1fr; gap: 9px; }
-  .footerActions button { min-height: 48px; }
   .twoColumns, .hazardPayFields, .compensationFields { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 430px) {
-  .summaryCard { min-height: 116px; padding: 14px; }
-  .summaryLabel { max-width: calc(100% - 36px); font-size: .65rem; }
-  .summaryValue { font-size: clamp(1.08rem, 5vw, 1.3rem); line-height: 1.15; overflow-wrap: anywhere; }
-  .summaryMeta { font-size: .61rem; line-height: 1.35; }
-  .adjustmentSummary { margin-top: 16px; font-size: .72rem; }
-  .panelHeader h2 { font-size: .96rem; }
-  .liveStatus { font-size: .65rem; }
-  .legalSummary { grid-template-columns: 1fr; }
-  .paymentOverview { grid-template-columns: 1fr; }
+@media (min-width: 1025px) {
+  .root { gap: 20px; }
+  .adjustmentStrip small { margin-inline-start: auto; }
+  .toolbar { padding: 12px 16px; border: 1px solid var(--border); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--card-bg); }
+  .statusFilters { border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+  .tableHeader, .entrySummary {
+    grid-template-columns: minmax(0, 1fr) 76px minmax(100px, .45fr) minmax(194px, .75fr);
+    gap: 8px;
+  }
+  .tableHeader {
+    padding-inline: 16px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: .74rem;
+  }
+  .entryList { border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; background: var(--card-bg); }
+  .entry:last-child .entrySummary { border-radius: 0 0 11px 11px; }
+  .entrySummary { min-height: 82px; }
+  .salaryCell, .adjustmentCell, .absenceCell { display: none; }
+  .regimeSelect { max-width: 100%; min-height: 44px; }
+  .rowActions button { min-width: 28px; }
+  .totalCell strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 }
-
-@media (max-width: 360px) {
-  .summaryGrid { grid-template-columns: 1fr; }
-}
-
-/* A mesma folha e os mesmos controles aparecem em cartões ou em lista + detalhe. */
-.introBar { display: flex; justify-content: space-between; align-items: end; gap: 16px; color: var(--text-main); }
-.eyebrow { color: #a78bfa; font-size: .66rem; font-weight: 850; letter-spacing: .12em; }
-.introBar p { margin: 5px 0 0; color: var(--text-muted); font-size: .85rem; }
-.introCount { color: var(--text-muted); font-size: .73rem; text-align: right; }
-.summaryGrid { gap: 12px; }
-.summaryCard { min-height: 126px; padding: 18px 20px; }
-.summaryValue { margin-top: 22px; }
-.summaryIcon { top: 15px; right: 16px; width: 36px; height: 36px; }
-.summaryIcon span { font-size: 20px; }
-.pendingCard::before { background: #f59e0b; }
-.pendingCard .summaryIcon { color: #f59e0b; background: rgba(245,158,11,.12); }
-.paidCard::before { background: var(--payroll-green); }
-.paidCard .summaryIcon { color: var(--payroll-green); background: rgba(34,197,94,.12); }
-.adjustmentStrip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 11px 16px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; color: var(--text-main); font-size: .75rem; }
-.adjustmentStrip > span:first-child { color: #a78bfa; font-size: 19px; }
-.adjustmentStrip small { margin-left: auto; color: var(--text-muted); font-size: .68rem; }
-.panel { position: relative; }
-.panelHeader { min-height: 64px; }
-.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
-.searchBox { min-width: 0; width: min(360px, 100%); height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text-muted); }
-.searchBox > span { font-size: 19px; }
-.searchBox input { width: 100%; min-width: 0; height: 100%; border: 0; outline: 0; color: var(--text-main); background: transparent; font: inherit; font-size: .77rem; }
-.statusFilters { display: flex; align-items: center; gap: 6px; }
-.statusFilters button { min-height: 44px; padding: 0 11px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text-muted); font: inherit; font-size: .73rem; font-weight: 750; white-space: nowrap; cursor: pointer; }
-.statusFilters button span { margin-left: 3px; opacity: .75; }
-.statusFilters .filterActive { border-color: rgba(139,92,246,.3); background: var(--payroll-accent-soft); color: #b994ff; }
-.detailHeading { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-.detailHeading > div { min-width: 0; display: grid; gap: 2px; }
-.detailHeading small { color: #a78bfa; font-size: .58rem; font-weight: 850; letter-spacing: .08em; }
-.detailHeading h3 { margin: 0; color: var(--text-main); font-size: .9rem; overflow-wrap: anywhere; }
-.detailHeading div > span { color: var(--text-muted); font-size: .67rem; }
-.detailHeading > button { margin-left: auto; flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: transparent; color: var(--text-muted); cursor: pointer; }
-.detailHeading > button:hover { background: var(--payroll-accent-soft); color: var(--text-main); }
-.detailTabs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px; margin: 12px 0; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
-.detailTabsTwo { grid-template-columns: repeat(2, minmax(0,1fr)); }
-.detailTabs button { min-height: 44px; min-width: 0; padding: 0 7px; border: 0; border-radius: 7px; color: var(--text-muted); background: transparent; font: inherit; font-size: .73rem; font-weight: 750; cursor: pointer; }
-.detailTabs .detailTabActive { color: #fff; background: #7434dc; }
-.rowActions .rowPayButton, .rowActions .rowPaidButton { width: auto; min-width: 0; height: 40px; padding: 0 9px; border-radius: 9px; font-size: .68rem; font-weight: 800; gap: 4px; white-space: nowrap; }
-.rowActions .rowPayButton { color: #d5baff; background: rgba(139,92,246,.18); }
-.rowActions .rowPaidButton { color: var(--payroll-green); background: rgba(34,197,94,.09); }
-.rowActions .rowPayButton:hover { background: rgba(139,92,246,.3); }
-.rowActions .rowPaidButton:hover { background: rgba(34,197,94,.16); }
-.rowActions button:disabled { opacity: .55; cursor: wait; }
-.footerActions { padding: 10px; grid-template-columns: minmax(0,1fr) minmax(180px,1.2fr); background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); }
 
 @media (min-width: 1280px) {
-  .panelWithDetails { min-height: 780px; }
-  .panelWithDetails .entryList, .panelWithDetails .tableHeader { width: calc(100% - 436px); }
-  .tableHeader, .entrySummary { grid-template-columns: minmax(0, 1fr) 80px 112px 234px; column-gap: 8px; }
-  .tableHeader { padding-left: 16px; }
-  .entrySummary { min-height: 84px; }
-  .employeeIdentity { padding-left: 38px; }
-  .salaryCell, .adjustmentCell, .absenceCell { display: none; }
-  .entryExpanded .entrySummary { background: rgba(139,92,246,.13); }
-  .rowActions { justify-content: flex-end; gap: 2px; }
-  .rowActions button:not(.rowPayButton):not(.rowPaidButton) { width: 38px; height: 40px; }
-  .expandedPanel { position: absolute; top: 168px; right: 16px; width: 408px; height: 590px; max-height: calc(100% - 184px); margin: 0; padding: 14px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; background: var(--card-bg); }
+  .panelWithDetails {
+    --detail-width: 39%;
+    --detail-height: clamp(520px, calc(100dvh - 300px), 680px);
+    min-block-size: var(--detail-height);
+    padding-inline-end: calc(var(--detail-width) + 24px);
+  }
+  .detailSlot { position: absolute; inset: 0 0 0 auto; width: var(--detail-width); }
+  .expandedPanel {
+    position: sticky;
+    inset-block-start: 72px;
+    margin: 0;
+    max-block-size: var(--detail-height);
+    padding: 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
+    background: var(--card-bg);
+  }
   .paymentStatusBar { flex-direction: column; align-items: stretch; }
-  .paymentStatusBar button { width: 100%; }
-  .paymentOverview { grid-template-columns: 1fr 1fr; }
+  .paymentOverview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .breakdownGrid { grid-template-columns: 1fr; }
-  .adjustmentEditor { grid-template-columns: 1fr 1fr; }
+  .adjustmentEditor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .adjustmentEditor .editorActions { grid-column: 1 / -1; }
   .vacationEditor { grid-template-columns: 1fr; }
   .vacationHeader { flex-wrap: wrap; }
   .vacationHeader button { width: 100%; }
 }
 
-@media (min-width: 1025px) and (max-width: 1279px) {
-  .tableHeader, .entrySummary { grid-template-columns: minmax(0,1fr) 90px 120px 234px; }
-  .salaryCell, .adjustmentCell, .absenceCell { display: none; }
-  .rowActions { gap: 2px; }
+@media (pointer: coarse) {
+  .rowActions button, .breakdownRow button, .modalHeader button { min-width: 44px; min-height: 44px; }
 }
 
-@media (max-width: 1024px) {
-  .summaryCard { min-height: 112px; }
-  .panelHeader { padding: 0 0 12px; }
-  .toolbar { padding: 0 0 12px; border: 0; }
-  .entrySummary .rowActions { grid-template-columns: minmax(0,1fr) 44px 44px; align-items: center; }
-  .entrySummary .rowActions .rowPayButton, .entrySummary .rowActions .rowPaidButton { width: 100%; height: 44px; }
-  .rowActions button:first-child, .rowActions button:last-child { justify-self: stretch; }
-  .expandedPanel { background: var(--card-bg); }
-}
-
-@media (max-width: 600px) {
-  .introBar { display: block; }
-  .introCount { display: block; margin-top: 7px; text-align: left; }
-  .summaryGrid { gap: 8px; }
-  .summaryCard { min-height: 108px; padding: 13px; }
-  .summaryLabel { max-width: calc(100% - 34px); }
-  .summaryValue { margin-top: 20px; }
-  .adjustmentStrip small { margin-left: 0; width: 100%; }
-  .panelHeader { flex-direction: column; align-items: stretch; }
-  .compactAddButton { width: 100%; }
-  .toolbar { flex-direction: column; align-items: stretch; }
-  .searchBox { width: 100%; }
-  .statusFilters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
-  .statusFilters button { padding: 0 5px; }
-  .entrySummary { grid-template-columns: 1fr 1fr; }
-  .salaryCell, .adjustmentCell, .absenceCell { display: none; }
-  .employeeIdentity { grid-column: 1 / -1; grid-row: 1; }
-  .totalCell { grid-column: 1; grid-row: 2; min-height: 70px; flex-direction: column; align-items: flex-start; justify-content: center; }
-  .regimeCell { grid-column: 2; grid-row: 2; justify-content: center; }
-  .rowActions { grid-column: 1 / -1; grid-row: 3; }
-  .expandButton { grid-column: 1 / -1; grid-row: 4; }
-  .detailTabs { grid-template-columns: repeat(3, minmax(0,1fr)); }
-  .footerActions { grid-template-columns: 1fr 1fr; }
-  .footerActions button { padding: 0 8px; font-size: .7rem; }
-}
-
-@media (max-width: 430px) {
-  .summaryValue { font-size: clamp(1rem, 4.6vw, 1.3rem); }
-  .summaryMeta { font-size: .6rem; }
-  .entrySummary .rowActions { grid-template-columns: minmax(0,1fr) 44px 44px; }
-  .entrySummary .rowActions .rowPayButton, .entrySummary .rowActions .rowPaidButton { white-space: normal; text-align: center; font-size: .64rem; }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .confirmPaymentButton:disabled span, .undoPaymentButton:disabled span { animation: none; }
 }

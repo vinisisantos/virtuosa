@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { CompetencySelector } from '@/components/competency-selector';
 import { toast } from '@/components/toast';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { formatCurrency } from '@/lib/currency';
@@ -40,6 +41,8 @@ interface PayrollControlProps {
   loadError: string;
   competenceMonth: number;
   competenceYear: number;
+  paymentPeriod: Competence;
+  onChangePaymentPeriod: (period: Competence) => void;
   selectedUnit: string;
   onRefresh: () => Promise<string | null>;
 }
@@ -180,6 +183,8 @@ export function PayrollControl({
   loadError,
   competenceMonth,
   competenceYear,
+  paymentPeriod,
+  onChangePaymentPeriod,
   selectedUnit,
   onRefresh,
 }: PayrollControlProps) {
@@ -285,6 +290,9 @@ export function PayrollControl({
   const displayedPendingPayrollTotal = summary.totalPending + draftDelta;
   const displayedPayrollTotal = summary.totalPayroll + draftDelta;
   const hasUndefinedRegime = summary.undefinedRegimeCount > 0;
+  const statsUnavailable = loading || Boolean(loadError);
+  const employeeCount = summary.totalEmployees === 1 ? '1 colaborador' : `${summary.totalEmployees} colaboradores`;
+  const employeeSummary = `${employeeCount} · ${summary.cltCount} CLT · ${summary.pjCount} PJ${hasUndefinedRegime ? ` · ${summary.undefinedRegimeCount} a definir` : ''}`;
   const normalizedSearch = search.trim().toLocaleLowerCase('pt-BR');
   const visibleEntries = entries.filter(entry => {
     if (statusFilter === 'paid' && entry.paymentStatus !== 'paid') return false;
@@ -292,19 +300,20 @@ export function PayrollControl({
     return !normalizedSearch || `${entry.employeeName} ${entry.cargo || ''} ${entry.employmentType || ''}`
       .toLocaleLowerCase('pt-BR').includes(normalizedSearch);
   });
+  const firstVisibleEntryId = visibleEntries[0]?.id;
   const visibleExpandedEntry = visibleEntries.some(entry => entry.id === expandedId);
 
   useEffect(() => {
     const filterKey = `${statusFilter}:${normalizedSearch}`;
     const filtersChanged = filterKeyRef.current !== filterKey;
     filterKeyRef.current = filterKey;
-    if (loading || entries.length === 0 || visibleEntries.length === 0 || visibleExpandedEntry) return;
+    if (loading || !firstVisibleEntryId || visibleExpandedEntry) return;
     if (!filtersChanged && expandedId === null) return;
-    setExpandedId(visibleEntries[0].id);
+    setExpandedId(firstVisibleEntryId);
     setAdjustmentDraft(null);
     setVacationDraft(null);
     setDetailTab('summary');
-  }, [entries, expandedId, loading, normalizedSearch, statusFilter, visibleExpandedEntry]);
+  }, [expandedId, firstVisibleEntryId, loading, normalizedSearch, statusFilter, visibleExpandedEntry]);
 
   const openNewEmployee = () => {
     const scope = { competenceMonth, competenceYear, unit: selectedUnit };
@@ -491,9 +500,9 @@ export function PayrollControl({
     }
   };
 
-  const startAdjustment = (entry: PayrollEntryData) => {
-    const kind: PayrollAdjustmentKind = entry.employmentType === 'CLT' ? 'absence' : 'award';
+  const startAdjustment = (entry: PayrollEntryData, kind: PayrollAdjustmentKind) => {
     setExpandedId(entry.id);
+    setDetailTab('adjustments');
     setVacationDraft(null);
     setAdjustmentDraft({
       payrollEntryId: entry.id,
@@ -722,73 +731,88 @@ export function PayrollControl({
   };
 
   const saveSheet = async () => {
-    await onRefresh();
-    toast('Folha atualizada e salva', 'success');
+    const revision = await onRefresh();
+    if (revision !== null) toast('Folha atualizada', 'success');
   };
 
   return (
-    <section className={styles.root}>
-      <div className={styles.introBar}>
-        <div>
-          <span className={styles.eyebrow}>GESTÃO DE PESSOAS</span>
+    <section className={styles.root} aria-labelledby="payroll-title">
+      <header className={styles.pageHeader}>
+        <div className={styles.pageHeading}>
+          <span className={styles.pageIcon}><span className="material-symbols-outlined" aria-hidden="true">payments</span></span>
+          <div>
+            <h1 id="payroll-title">Folha de Pagamento</h1>
+            <p>Gestão Financeira Virtuosa · Competência mensal</p>
+          </div>
         </div>
-        <span className={styles.introCount}>{summary.totalEmployees} colaboradores · {summary.cltCount} CLT · {summary.pjCount} PJ{hasUndefinedRegime ? ` · ${summary.undefinedRegimeCount} a definir` : ''}</span>
-      </div>
-      <div className={styles.summaryGrid}>
+        <div className={styles.headerActions}>
+          <button type="button" className={styles.secondaryButton} onClick={openNewEmployee}>
+            <span className="material-symbols-outlined" aria-hidden="true">person_add</span>
+            Adicionar colaborador
+          </button>
+          <button type="button" className={styles.primaryButton} disabled={statsUnavailable || entries.length === 0} onClick={() => void saveSheet()}>
+            <span className="material-symbols-outlined" aria-hidden="true">save</span>
+            Salvar folha
+          </button>
+        </div>
+      </header>
+
+      <CompetencySelector
+        month={paymentPeriod.month}
+        year={paymentPeriod.year}
+        onChangePeriod={onChangePaymentPeriod}
+        label="Mês do pagamento"
+        summary={statsUnavailable ? '' : employeeSummary}
+      />
+
+      <section className={styles.summaryGrid} aria-label="Indicadores da folha" aria-busy={loading}>
         <article className={`${styles.summaryCard} ${styles.pendingCard}`}>
-          <div className={styles.summaryIcon}><span className="material-symbols-outlined">schedule</span></div>
+          <span className={`${styles.summaryIcon} material-symbols-outlined`} aria-hidden="true">schedule</span>
           <span className={styles.summaryLabel}>Pendente</span>
-          <strong className={styles.summaryValue}>{formatCurrency(displayedPendingPayrollTotal)}</strong>
-          <span className={styles.summaryMeta}>{summary.pendingCount} {summary.pendingCount === 1 ? 'pagamento pendente' : 'pagamentos pendentes'}{summary.reviewCount > 0 ? ` · ${summary.reviewCount} em revisão` : ''}</span>
+          <strong className={styles.summaryValue}>{statsUnavailable ? '—' : formatCurrency(displayedPendingPayrollTotal)}</strong>
+          {!statsUnavailable && <span className={styles.summaryMeta}>{summary.pendingCount} {summary.pendingCount === 1 ? 'pagamento pendente' : 'pagamentos pendentes'}{summary.reviewCount > 0 ? ` · ${summary.reviewCount} em revisão` : ''}</span>}
         </article>
         <article className={`${styles.summaryCard} ${styles.paidCard}`}>
-          <div className={styles.summaryIcon}><span className="material-symbols-outlined">task_alt</span></div>
+          <span className={`${styles.summaryIcon} material-symbols-outlined`} aria-hidden="true">check_circle</span>
           <span className={styles.summaryLabel}>Pago</span>
-          <strong className={styles.summaryValue}>{formatCurrency(summary.totalPaid)}</strong>
-          <span className={styles.summaryMeta}>{summary.paidCount} {summary.paidCount === 1 ? 'pagamento confirmado' : 'pagamentos confirmados'}</span>
+          <strong className={styles.summaryValue}>{statsUnavailable ? '—' : formatCurrency(summary.totalPaid)}</strong>
+          {!statsUnavailable && <span className={styles.summaryMeta}>{summary.paidCount} {summary.paidCount === 1 ? 'pagamento confirmado' : 'pagamentos confirmados'}</span>}
         </article>
         <article className={styles.summaryCard}>
-          <div className={styles.summaryIcon}><span className="material-symbols-outlined">payments</span></div>
+          <span className={`${styles.summaryIcon} material-symbols-outlined`} aria-hidden="true">account_balance_wallet</span>
           <span className={styles.summaryLabel}>Total da folha</span>
-          <strong className={styles.summaryValue}>{formatCurrency(displayedPayrollTotal)}</strong>
+          <strong className={styles.summaryValue}>{statsUnavailable ? '—' : formatCurrency(displayedPayrollTotal)}</strong>
           <span className={styles.summaryMeta}>Líquido após INSS e ajustes</span>
         </article>
         <article className={styles.summaryCard}>
-          <div className={styles.summaryIcon}><span className="material-symbols-outlined">account_balance</span></div>
+          <span className={`${styles.summaryIcon} material-symbols-outlined`} aria-hidden="true">account_balance</span>
           <span className={styles.summaryLabel}>FGTS estimado</span>
-          <strong className={styles.summaryValue}>{formatCurrency(summary.totalFgts)}</strong>
-          <span className={styles.summaryMeta}>
+          <strong className={styles.summaryValue}>{statsUnavailable ? '—' : formatCurrency(summary.totalFgts)}</strong>
+          {!statsUnavailable && <span className={styles.summaryMeta}>
             Insalubridade {formatCurrency(summary.totalHazardPay)} · INSS {formatCurrency(summary.totalInss)}
-          </span>
+          </span>}
         </article>
-      </div>
+      </section>
 
       <div className={styles.adjustmentStrip}>
-        <span className="material-symbols-outlined">tune</span>
-        <strong>Ajustes do mês</strong>
-        <span className={styles.credit}>+ {formatCurrency(summary.totalCredits + Math.max(0, draftDelta))}</span>
-        <span className={styles.debit}>− {formatCurrency(summary.totalDebits + Math.max(0, -draftDelta))}</span>
-        <small>Atualizados na folha e em Custos</small>
+        <strong><span className="material-symbols-outlined" aria-hidden="true">tune</span>Ajustes do mês</strong>
+        {!statsUnavailable && (
+          <div className={styles.adjustmentAmounts}>
+            <span className={styles.credit}>+ {formatCurrency(summary.totalCredits + Math.max(0, draftDelta))}</span>
+            <span className={styles.debit}>− {formatCurrency(summary.totalDebits + Math.max(0, -draftDelta))}</span>
+          </div>
+        )}
+        <small>Cálculo em tempo real · Sincronizado com Custos</small>
       </div>
 
-      <div className={`${styles.panel} ${visibleExpandedEntry && !loading && !loadError ? styles.panelWithDetails : ''}`}>
-        <div className={styles.panelHeader}>
-          <div>
-            <h2>Colaboradores</h2>
-            <span className={styles.liveStatus}><i /> Cálculo atualizado em tempo real</span>
-          </div>
-          <button className={styles.compactAddButton} onClick={openNewEmployee}>
-            <span className="material-symbols-outlined">person_add</span>
-            Adicionar
-          </button>
-        </div>
-
+      <section className={`${styles.panel} ${visibleExpandedEntry && !loading && !loadError ? styles.panelWithDetails : ''}`} aria-labelledby="payroll-employees-title">
+        <h2 id="payroll-employees-title" className="sr-only">Colaboradores</h2>
         <div className={styles.toolbar}>
           <label className={styles.searchBox}>
-            <span className="material-symbols-outlined">search</span>
+            <span className="material-symbols-outlined" aria-hidden="true">search</span>
             <input aria-label="Buscar colaborador" type="search" placeholder="Buscar colaborador..." value={search} onChange={event => setSearch(event.target.value)} />
           </label>
-          <div className={styles.statusFilters} aria-label="Filtrar pagamentos">
+          <div className={styles.statusFilters} role="group" aria-label="Filtrar pagamentos">
             <button type="button" className={statusFilter === 'all' ? styles.filterActive : ''} aria-pressed={statusFilter === 'all'} onClick={() => setStatusFilter('all')}>Todos <span>{summary.totalEmployees}</span></button>
             <button type="button" className={statusFilter === 'pending' ? styles.filterActive : ''} aria-pressed={statusFilter === 'pending'} onClick={() => setStatusFilter('pending')}>Pendentes <span>{summary.pendingCount + summary.reviewCount}</span></button>
             <button type="button" className={statusFilter === 'paid' ? styles.filterActive : ''} aria-pressed={statusFilter === 'paid'} onClick={() => setStatusFilter('paid')}>Pagos <span>{summary.paidCount}</span></button>
@@ -803,8 +827,8 @@ export function PayrollControl({
         </div>
 
         {loading ? (
-          <div className={styles.stateBox}>
-            <span className={`${styles.spinner} material-symbols-outlined`}>progress_activity</span>
+          <div className={styles.stateBox} role="status">
+            <span className={`${styles.spinner} material-symbols-outlined`} aria-hidden="true">progress_activity</span>
             Carregando folha...
           </div>
         ) : loadError ? (
@@ -891,7 +915,7 @@ export function PayrollControl({
                     </button>
 
                     <div className={styles.employeeIdentity}>
-                      <span className={styles.avatar}>{initials(entry.employeeName)}</span>
+                      <span className={styles.avatar} aria-hidden="true">{initials(entry.employeeName)}</span>
                       <span className={styles.employeeText}>
                         <strong>{entry.employeeName}</strong>
                         <small className={entry.employmentType === 'CLT' ? styles.activeRule : styles.mutedRule}>
@@ -901,30 +925,6 @@ export function PayrollControl({
                               ? 'Sem regras CLT'
                               : 'Regime a definir'}
                           {entry.cargo ? ` · ${entry.cargo}` : ''}
-                        </small>
-                        <small
-                          className={`${styles.paymentBadge} ${
-                            entry.paymentStatus === 'paid'
-                              ? styles.paymentBadgePaid
-                              : entry.paymentStatus === 'review'
-                                ? styles.paymentBadgeReview
-                                : styles.paymentBadgePending
-                          }`}
-                        >
-                          <span className="material-symbols-outlined">
-                            {entry.paymentStatus === 'paid'
-                              ? 'check_circle'
-                              : entry.paymentStatus === 'review'
-                                ? 'error'
-                                : 'schedule'}
-                          </span>
-                          {entry.paymentStatus === 'paid'
-                            ? entry.paymentDate
-                              ? `Pago em ${formatPaymentDate(entry.paymentDate)}`
-                              : 'Pagamento confirmado'
-                            : entry.paymentStatus === 'review'
-                              ? 'Pagamento em revisão'
-                              : 'Pagamento pendente'}
                         </small>
                       </span>
                     </div>
@@ -969,7 +969,24 @@ export function PayrollControl({
                       <strong>{formatCurrency(total)}</strong>
                     </div>
 
-                    <div className={styles.rowActions}>
+                    <div className={styles.rowStatus}>
+                      <span
+                        className={`${styles.paymentBadge} ${
+                          entry.paymentStatus === 'paid'
+                            ? styles.paymentBadgePaid
+                            : entry.paymentStatus === 'review'
+                              ? styles.paymentBadgeReview
+                              : styles.paymentBadgePending
+                        }`}
+                      >
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          {entry.paymentStatus === 'paid' ? 'check_circle' : entry.paymentStatus === 'review' ? 'error' : 'schedule'}
+                        </span>
+                        {entry.paymentStatus === 'paid'
+                          ? entry.paymentDate ? `Pago em ${formatPaymentDate(entry.paymentDate)}` : 'Pagamento confirmado'
+                          : entry.paymentStatus === 'review' ? 'Pagamento em revisão' : 'Pagamento pendente'}
+                      </span>
+                      <div className={styles.rowActions}>
                       <button
                         className={entry.paymentStatus === 'paid' ? styles.rowPaidButton : styles.rowPayButton}
                         disabled={busyKey === `payment:${entry.id}`}
@@ -990,15 +1007,27 @@ export function PayrollControl({
                       >
                         <span className="material-symbols-outlined">delete</span>
                       </button>
+                      </div>
                     </div>
                   </div>
 
                   {expanded && (
-                    <div className={styles.expandedPanel} id={`payroll-details-${entry.id}`}>
+                    <div className={styles.detailSlot}>
+                    <aside className={styles.expandedPanel} id={`payroll-details-${entry.id}`} aria-labelledby={`payroll-name-${entry.id}`}>
                       <div className={styles.detailHeading}>
-                        <span className={styles.avatar}>{initials(entry.employeeName)}</span>
-                        <div><small>DETALHES DO COLABORADOR</small><h3>{entry.employeeName}</h3><span>{entry.cargo || entry.employmentType || 'Colaborador'}</span></div>
-                        <button aria-label="Fechar detalhes" onClick={() => setExpandedId(null)}><span className="material-symbols-outlined">close</span></button>
+                        <span className={styles.avatar} aria-hidden="true">{initials(entry.employeeName)}</span>
+                        <div>
+                          <h3 id={`payroll-name-${entry.id}`}>{entry.employeeName}</h3>
+                          <span>{[entry.cargo, entry.employmentType].filter(Boolean).join(' · ') || 'Regime a definir'}</span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Fechar detalhes"
+                          onClick={event => {
+                            event.currentTarget.closest('article')?.querySelector<HTMLButtonElement>('button[aria-controls]')?.focus();
+                            setExpandedId(null);
+                          }}
+                        ><span className="material-symbols-outlined" aria-hidden="true">close</span></button>
                       </div>
                       <div className={`${styles.detailTabs} ${entry.employmentType !== 'CLT' ? styles.detailTabsTwo : ''}`} aria-label={`Informações de ${entry.employeeName}`}>
                         <button aria-pressed={activeDetailTab === 'summary'} className={activeDetailTab === 'summary' ? styles.detailTabActive : ''} onClick={() => setDetailTab('summary')}>Resumo</button>
@@ -1308,7 +1337,7 @@ export function PayrollControl({
                         </section>
                       )}
 
-                      {activeDetailTab === 'adjustments' && (isDraftEntry && adjustmentDraft ? (
+                      {activeDetailTab === 'adjustments' && isDraftEntry && adjustmentDraft ? (
                         <div className={styles.adjustmentEditor}>
                           <label>
                             <span>Tipo</span>
@@ -1368,17 +1397,17 @@ export function PayrollControl({
                             </button>
                           </div>
                         </div>
-                      ) : (
-                        <button
-                          className={styles.addAdjustmentButton}
-                          disabled={!entry.employmentType}
-                          title={!entry.employmentType ? 'Defina o regime primeiro' : undefined}
-                          onClick={() => startAdjustment(entry)}
-                        >
-                          <span className="material-symbols-outlined">add</span>
-                          Adicionar desconto ou acréscimo
-                        </button>
-                      ))}
+                      ) : activeDetailTab !== 'vacation' && (
+                        <div className={styles.quickAdjustments}>
+                          <strong>Lançar ajuste pontual</strong>
+                          <div>
+                            <button type="button" className={styles.credit} disabled={!entry.employmentType} onClick={() => startAdjustment(entry, 'addition')}>+ Crédito</button>
+                            <button type="button" className={styles.debit} disabled={!entry.employmentType} onClick={() => startAdjustment(entry, 'discount')}>− Desconto</button>
+                          </div>
+                          {!entry.employmentType && <small>Defina o regime para lançar ajustes.</small>}
+                        </div>
+                      )}
+                    </aside>
                     </div>
                   )}
                 </article>
@@ -1386,20 +1415,7 @@ export function PayrollControl({
             })}
           </div>
         )}
-      </div>
-
-      {entries.length > 0 && (
-        <div className={styles.footerActions}>
-          <button className={styles.secondaryButton} onClick={openNewEmployee}>
-            <span className="material-symbols-outlined">add</span>
-            Adicionar colaborador
-          </button>
-          <button className={styles.primaryButton} onClick={() => void saveSheet()}>
-            <span className="material-symbols-outlined">save</span>
-            Salvar folha
-          </button>
-        </div>
-      )}
+      </section>
 
       {employeeForm && (
         <div className={styles.modalOverlay} onMouseDown={event => event.target === event.currentTarget && setEmployeeForm(null)}>

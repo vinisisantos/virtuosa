@@ -102,6 +102,9 @@ try {
   await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true });
   page.on('pageerror', error => browserErrors.push(error.message));
   await page.evaluateOnNewDocument(userValue => {
+    window.Date = new Proxy(Date, {
+      construct: (target, args) => Reflect.construct(target, args.length ? args : ['2026-10-14T15:00:00.000Z']),
+    });
     localStorage.setItem('virtuosa_user', JSON.stringify(userValue));
     localStorage.setItem('virtuosa_global_unit', 'Osasco');
     localStorage.setItem('virtuosa_financeiro_tab', 'folha');
@@ -372,12 +375,12 @@ try {
 
   delayedMonth = 10;
   const octoberRequests = entryRequests.filter(item => item.month === 10).length;
-  await page.select('select[aria-label="Mês"]', '10');
+  await page.select('select[aria-label="Mês"]', '11');
   await waitUntil(
     () => entryRequests.filter(item => item.month === 10).length > octoberRequests,
     'troca para outubro deve iniciar consulta',
   );
-  await page.select('select[aria-label="Mês"]', '11');
+  await page.select('select[aria-label="Mês"]', '12');
   await page.waitForFunction(() => document.body.textContent?.includes('Colaboradora 11/revision-7'));
   await new Promise(resolve => setTimeout(resolve, 550));
   assert.equal(
@@ -398,7 +401,7 @@ try {
     if (save instanceof HTMLButtonElement) save.click();
   });
   await waitUntil(() => entryWrites.length > writesBeforeScopeSwitch, 'edição deve iniciar antes da troca de competência');
-  await page.select('select[aria-label="Mês"]', '12');
+  await page.$eval('button[aria-label="Próximo mês"]', button => button.click());
   await page.waitForSelector('[role="dialog"]', { hidden: true });
   await page.waitForFunction(() => document.body.textContent?.includes('Colaboradora 12/revision-7'));
   await new Promise(resolve => setTimeout(resolve, 400));
@@ -413,12 +416,11 @@ try {
     'troca de competência conclui o loading mesmo com mutação antiga em andamento',
   );
 
-  const pendingTotal = () => page.evaluate(() => {
-    const label = [...document.querySelectorAll('span')]
-      .find(element => element.textContent?.trim() === 'Total pendente');
-    return label?.parentElement?.querySelector('strong')?.textContent?.trim().replace(/\s+/g, ' ') || null;
-  });
-  assert.equal(await pendingTotal(), 'R$ 3.250,00', 'folha não paga aparece no total pendente');
+  const indicatorAmount = name => page.$$eval('[aria-label="Indicadores da folha"] article', (cards, name) => {
+    const card = cards.find(card => [...card.querySelectorAll('span')].some(span => span.textContent.trim() === name));
+    return card?.querySelector('strong')?.textContent?.trim().replace(/\s+/g, ' ') || null;
+  }, name);
+  assert.equal(await indicatorAmount('Pendente'), 'R$ 3.250,00', 'folha não paga aparece no total pendente');
   await page.click('button[aria-label="Confirmar pagamento de Colaboradora 12/revision-7"]');
   await page.waitForFunction(() => [...document.querySelectorAll('h3')]
     .some(element => element.textContent?.trim() === 'Confirmar pagamento'));
@@ -430,19 +432,10 @@ try {
     confirmButton.click();
   });
   await page.waitForFunction(() => document.body.textContent?.includes('Desfazer pagamento'));
-  await page.waitForFunction(() => {
-    const label = [...document.querySelectorAll('span')]
-      .find(element => element.textContent?.trim() === 'Total pendente');
-    return label?.parentElement?.querySelector('strong')?.textContent?.trim().replace(/\s+/g, ' ') === 'R$ 0,00';
-  });
   assert.equal(paymentWrites.at(-1)?.paymentStatus, 'paid', 'confirmação de pagamento é enviada');
-  const paidSummary = await page.evaluate(() => {
-    const label = [...document.querySelectorAll('span')]
-      .find(element => element.textContent?.trim() === 'Total pendente');
-    return label?.parentElement?.textContent || '';
-  });
-  assert.match(paidSummary, /R\$\s*3\.250,00 pagos/, 'cartão mantém o total já pago como referência');
-  assert.match(paidSummary, /folha total\s*R\$\s*3\.250,00/, 'cartão mantém o valor integral da competência');
+  assert.equal(await indicatorAmount('Pendente'), 'R$ 0,00', 'baixa zera o valor pendente');
+  assert.equal(await indicatorAmount('Pago'), 'R$ 3.250,00', 'pago destaca a quantia confirmada');
+  assert.equal(await indicatorAmount('Total da folha'), 'R$ 3.250,00', 'total da folha mantém o valor integral');
 
   assert.deepEqual(browserErrors, []);
   console.log(JSON.stringify({ revisionRequests, entryRequests, paymentWrites }));
