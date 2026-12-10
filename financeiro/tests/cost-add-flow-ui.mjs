@@ -29,8 +29,8 @@ async function fill(page, selector, text) {
   await input.click({ clickCount: 3 });
   await input.type(text);
 }
-const monthTotal = page => page.$eval('.costs-kpis > div:nth-child(3)', card => card.textContent.replace(/\s/g, ' '));
-const monthLabel = page => page.$eval('.costs-period', element => element.textContent);
+const monthTotal = page => page.$eval('[aria-label="Resumo de custos do mês"] > article:last-child', card => card.textContent.replace(/\s/g, ' '));
+const monthLabel = page => page.$eval('[aria-label="Mês de Custos"]', element => element.textContent);
 async function fillCost(page, category, value, dueDigits) {
   await clickButton(page, category);
   await fill(page, '#cost-value', value);
@@ -102,6 +102,7 @@ try {
     assert.ok(await page.$('[role="dialog"]'), 'modal continua aberto');
     await page.waitForFunction(() => document.querySelector('.cost-form-saved')?.textContent?.includes('1.100,00'));
     assert.equal(await page.$eval('#cost-value', input => input.value), '', 'valor limpo para o próximo');
+    await page.waitForFunction(() => document.activeElement?.id === 'cost-value');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'cost-value', 'foco volta ao valor');
     await fillCost(page, 'homeAluguel', '25000', '20102026');
     await clickButton(page, 'Salvar e lançar outro');
@@ -137,7 +138,7 @@ try {
     assert.equal(posts.length, 2, 'lançamento reaplicado é regravado sobre a versão nova');
     const names = posts[1].bills.map(bill => `${bill.category}:${bill.value}`);
     assert.ok(names.includes('Luz:40') && names.includes('Internet:30'), `ambos os custos preservados: ${names}`);
-    await page.waitForFunction(() => document.querySelector('.costs-kpis > div:nth-child(3)')?.textContent?.replace(/\s/g, ' ').includes('1.420,00'));
+    await page.waitForFunction(() => document.querySelector('[aria-label="Resumo de custos do mês"] > article:last-child')?.textContent?.replace(/\s/g, ' ').includes('1.420,00'));
     await page.screenshot({ path: join(output, `add-flow-after-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     results.push({ width, posts: posts.length });

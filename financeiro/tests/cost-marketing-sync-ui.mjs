@@ -40,7 +40,7 @@ async function fillCost(page, value, date, detail) {
   await page.click('[role="dialog"] h2');
 }
 async function assertTotal(page, expected) {
-  await page.waitForFunction(expected => document.querySelector('.costs-kpis > div:nth-child(3)')?.textContent.replace(/\s/g, ' ').includes(expected), {}, expected);
+  await page.waitForFunction(expected => document.querySelector('[aria-label="Resumo de custos do mês"] > article:last-child')?.textContent.replace(/\s/g, ' ').includes(expected), {}, expected);
 }
 
 const browser = await puppeteer.launch({ headless: true });
@@ -150,7 +150,7 @@ try {
       releaseRefresh.resolve();
       await page.waitForFunction(() => document.body.textContent.includes('Seus lançamentos novos foram mantidos'));
       await assertTotal(page, '1.480,00');
-      assert.match(await page.$eval('.costs-period', element => element.textContent), /Outubro 2026/);
+      assert.match(await page.$eval('[aria-label="Mês de Custos"]', element => element.textContent), /Outubro 2026/);
       for (let n = 0; n < 75 && accepted.length === 0; n++) await pause(200);
       assert.equal(accepted.length, 1, 'custos reconciliados são persistidos em um único snapshot');
       assert.deepEqual(accepted[0].bills.map(bill => bill.value).sort((a, b) => a - b), [50, 400, 1000]);
@@ -161,7 +161,7 @@ try {
       await page.evaluate(() => [...document.querySelectorAll('[data-cost-group="true"] > button')].find(b => b.textContent.includes('Marketing'))?.click());
       const paymentButton = await page.waitForSelector('[aria-label="Marcar como pago: Marketing primeira campanha"]');
       await paymentButton.evaluate(button => button.click());
-      await page.waitForFunction(() => document.querySelector('.costs-kpis > div:nth-child(2)')?.textContent.includes('1.000,00'));
+      await page.waitForFunction(() => document.querySelector('[aria-label="Resumo de custos do mês"] > article:nth-child(2)')?.textContent.includes('1.000,00'));
       await assertTotal(page, '1.480,00');
       for (let n = 0; n < 75 && accepted.length < 2; n++) await pause(200);
       assert.equal(accepted.length, 2);

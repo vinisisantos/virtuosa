@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useState, useRef, useEffect, useMemo } from 'react';
+import { Fragment, useState, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { toast } from '@/components/toast';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { FixedExpense, Bill, LogEntry, fmt, FIXED_CATEGORIES, BILL_CATEGORIES, MONTHS, formatCurrency } from '@/hooks/useDashboard';
@@ -28,6 +28,7 @@ import { costEntryMatchesMonth, normalizeCostReferenceMonth, resolveCostReferenc
 import { resolveCostEntryUnit } from '@/lib/cost-entry-unit';
 import { previousCompetence } from '@/lib/automatic-costs';
 import { CostValueVisibilityContext, useCostValueFormatter } from './cost-value-visibility';
+import styles from './costs-overview.module.css';
 import {
   normalizePayrollSyncUnit,
   payrollSyncSignalAffectsScope,
@@ -142,13 +143,32 @@ interface ProductCostEntry {
 }
 
 const MONTHS_SHORT = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+const COSTS_SIDE_PANEL_QUERY = '(min-width: 1180px)';
+const COST_DETAILS_ID = 'cost-expense-details';
 
-function normalizeCategoryLabel(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLocaleLowerCase('pt-BR');
+function subscribeToCostsLayout(onChange: () => void) {
+  const media = window.matchMedia(COSTS_SIDE_PANEL_QUERY);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+function costStatus(row: CostRow) {
+  if (row.recognizedPortion > 0) return { kind: 'recognized', label: 'Lançado', icon: 'inventory_2' };
+  if (row.paidPortion > 0 && row.pendingPortion > 0) return { kind: 'partial', label: 'Parcial', icon: 'pending' };
+  if (row.isPaid) return { kind: 'paid', label: 'Pago', icon: 'check_circle' };
+  return { kind: 'pending', label: 'Pendente', icon: 'schedule' };
+}
+
+function automaticCostLabel(row: CostRow) {
+  return row.source === 'automatic-payroll' ? 'Automático · Folha' : 'Automático · Férias';
+}
+
+function CostStatus({ row }: { row: CostRow }) {
+  const status = costStatus(row);
+  return <span className={styles.status} data-status={status.kind}>
+    <span className="material-symbols-outlined" aria-hidden="true">{status.icon}</span>
+    {status.label}
+  </span>;
 }
 
 function editableProductItem(name = '', value = ''): EditableProductExpenseItem {
@@ -278,11 +298,11 @@ function AutomaticCostDetails({
             <div style={{ marginTop: 4, color: 'var(--text-main)', fontSize: '1rem', fontWeight: 850 }}>{formatAmount(payroll.salaryTotal)}</div>
           </div>
           <div style={{ padding: 12, borderRadius: 10, border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.09)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#b45309', fontSize: '0.7rem', fontWeight: 850 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--cost-amber)', fontSize: '0.7rem', fontWeight: 850 }}>
               <span className="material-symbols-outlined" style={{ fontSize: 15 }}>account_balance</span>
               FGTS DESTACADO
             </div>
-            <div style={{ marginTop: 4, color: '#b45309', fontSize: '1rem', fontWeight: 900 }}>{formatAmount(payroll.fgtsTotal)}</div>
+            <div style={{ marginTop: 4, color: 'var(--cost-amber)', fontSize: '1rem', fontWeight: 900 }}>{formatAmount(payroll.fgtsTotal)}</div>
           </div>
           <div style={{ padding: 12, borderRadius: 10, border: '1px solid rgba(139,92,246,0.3)', background: 'rgba(139,92,246,0.08)' }}>
             <div style={{ color: 'var(--primary)', fontSize: '0.7rem', fontWeight: 800 }}>CUSTO PENDENTE · SALÁRIO + FGTS</div>
@@ -305,8 +325,8 @@ function AutomaticCostDetails({
         )}
 
         {(payroll.entries || []).length > 0 && (
-          <div style={{ display: 'grid', gap: 8, marginTop: 14 }}>
-            <div style={{ color: 'var(--text-main)', fontSize: '0.78rem', fontWeight: 800 }}>
+          <div className={styles.employeePayments}>
+            <div id="cost-payroll-payments" tabIndex={-1} style={{ color: 'var(--text-main)', fontSize: '0.78rem', fontWeight: 800 }}>
               Pagamentos por colaborador
             </div>
             {(payroll.entries || []).map(entry => {
@@ -315,7 +335,7 @@ function AutomaticCostDetails({
               return (
                 <div key={entry.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '11px 12px', borderRadius: 10, background: 'var(--card-bg)', border: '1px solid var(--border)' }}>
                   <div style={{ flex: '1 1 180px', minWidth: 0 }}>
-                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-main)', fontSize: '0.8rem', fontWeight: 800 }}>{entry.employeeName}</div>
+                    <div className={styles.employeeName}>{entry.employeeName}</div>
                     <div style={{ marginTop: 3, color: 'var(--text-muted)', fontSize: '0.68rem' }}>
                       {entry.unit} · FGTS da empresa {formatAmount(entry.fgts)} · Custo total {formatAmount(entry.total)}
                     </div>
@@ -332,9 +352,10 @@ function AutomaticCostDetails({
                   {canManagePayrollPayments && (
                     <button
                       type="button"
+                      className={`${styles.detailAction} ${styles.employeePayment}`}
+                      data-pay-action={isPaid ? 'undo' : 'confirm'}
                       disabled={isBusy}
                       onClick={() => onTogglePayrollPayment(entry)}
-                      style={{ minHeight: 44, padding: '9px 12px', borderRadius: 9, border: `1px solid ${isPaid ? 'rgba(239,68,68,0.3)' : 'rgba(34,197,94,0.3)'}`, background: isPaid ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.08)', color: isPaid ? '#ef4444' : '#16a34a', cursor: isBusy ? 'wait' : 'pointer', opacity: isBusy ? 0.65 : 1, fontFamily: 'inherit', fontSize: '0.74rem', fontWeight: 800 }}
                     >
                       {isBusy ? 'Atualizando...' : isPaid ? 'Desfazer pagamento' : 'Confirmar pagamento'}
                     </button>
@@ -524,6 +545,13 @@ function ProductCostsView({
 /* ─── MAIN COMPONENT ─── */
 /* ═══════════════════════════════════════════ */
 type CostsViewMode = 'pagamentos' | 'produtos' | 'receitas' | 'calendario' | 'lucratividade';
+const COST_VIEWS: Record<CostsViewMode, string> = {
+  pagamentos: 'Despesas',
+  produtos: 'Produtos',
+  receitas: 'Receitas',
+  calendario: 'Calendário',
+  lucratividade: 'DRE gerencial',
+};
 
 const FIELD_LABEL_STYLE: React.CSSProperties = { display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 };
 const FIELD_INPUT_STYLE: React.CSSProperties = { width: '100%', minHeight: 46, padding: '12px 14px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text-main)', fontSize: 16, fontFamily: 'inherit' };
@@ -562,7 +590,8 @@ export function CustosUnificado({
   const [automaticCostsErrorSnapshot, setAutomaticCostsError] = useState<string | null>(null);
   const [valuesHidden, setValuesHidden] = useState(false);
   const formatAmount = (value: number) => valuesHidden ? 'R$ ••••••' : fmt(value);
-  const [expandedAutomaticRows, setExpandedAutomaticRows] = useState<Set<string>>(new Set());
+  const [selection, setSelection] = useState<{ scope: string; key: string | null } | null>(null);
+  const sideDetails = useSyncExternalStore(subscribeToCostsLayout, () => window.matchMedia(COSTS_SIDE_PANEL_QUERY).matches, () => false);
   const [automaticCostsRefreshVersion, setAutomaticCostsRefreshVersion] = useState(0);
   const [payrollPaymentBusyId, setPayrollPaymentBusyId] = useState('');
   const [canOpenOrders] = useState(storedUserCanAccessOrders);
@@ -609,7 +638,6 @@ export function CustosUnificado({
         pendingPayrollRevisionRef.current = null;
       }
       setAutomaticCostsError(null);
-      if (scopeChanged) setExpandedAutomaticRows(new Set());
       try {
         const params = new URLSearchParams({
           month: String(d.selectedMonth + 1),
@@ -1406,15 +1434,6 @@ export function CustosUnificado({
     }
   };
 
-  const toggleAutomaticRow = (rowId: string) => {
-    setExpandedAutomaticRows(current => {
-      const next = new Set(current);
-      if (next.has(rowId)) next.delete(rowId);
-      else next.add(rowId);
-      return next;
-    });
-  };
-
   const handleGenerateReport = async () => {
     if (generatingReport || loadingAutomaticCosts || automaticCostsError || d.backupLoading || d.backupError) return;
     setGeneratingReport(true);
@@ -1446,65 +1465,136 @@ export function CustosUnificado({
   const displayedExpenseRows = costRows.filter(row => !isProductExpenseCategory(row.category));
   const automaticExpenseRows = displayedExpenseRows.filter(row => row.source.startsWith('automatic-'));
   const manualExpenseRows = displayedExpenseRows.filter(row => !row.source.startsWith('automatic-'));
+  const totalAutomatic = costRows.reduce((sum, row) => row.source.startsWith('automatic-') ? sum + row.periodTotal : sum, 0);
+  const totalManual = totalDespesas - totalAutomatic;
+  const pendingCount = costRows.filter(row => row.pendingPortion > 0).length;
+  const paidCount = costRows.filter(row => row.paidPortion > 0).length;
+  const costKey = (row: CostRow) => `${row.source}:${row.id}`;
+  const activeKey = selection?.scope === requestedAutomaticCostsScope
+    ? selection.key
+    : sideDetails && displayedExpenseRows[0] ? costKey(displayedExpenseRows[0]) : null;
+  const selectedRow = displayedExpenseRows.find(row => costKey(row) === activeKey);
+  const toggleDetails = (row: CostRow) => setSelection({
+    scope: requestedAutomaticCostsScope,
+    key: row === selectedRow ? null : costKey(row),
+  });
+  const toggleManualPayment = (row: CostRow) => row.isPaid ? d.unmarkBillPaid(row.raw) : d.markPaid(Number(row.id));
+  const manualActionsDisabled = d.backupLoading || Boolean(d.backupError);
+  const selectedIsAutomatic = selectedRow?.source.startsWith('automatic-');
+  const selectedPayroll = selectedRow?.source === 'automatic-payroll' ? selectedRow.raw as AutomaticPayrollCost : null;
+  const selectedUnit = selectedPayroll
+    ? selectedPayroll.units.length === 1 ? selectedPayroll.units[0].unit : null
+    : selectedRow?.raw.unit;
+  const details = selectedRow && (
+    <aside id={COST_DETAILS_ID} className={styles.inspector} aria-labelledby="cost-details-title">
+      <div className={styles.inspectorHeader}>
+        <div>
+          <h3 id="cost-details-title">{selectedRow.name}</h3>
+          <p>{selectedIsAutomatic ? automaticCostLabel(selectedRow) : selectedRow.category}{selectedUnit ? ` · ${selectedUnit}` : ''}</p>
+          <p>{selectedRow.dueInfo}</p>
+        </div>
+        <button
+          type="button"
+          className={styles.closeDetails}
+          aria-label="Fechar detalhes da despesa"
+          onClick={() => {
+            document.querySelector<HTMLButtonElement>(`button[aria-controls="${COST_DETAILS_ID}"][aria-expanded="true"]`)?.focus({ preventScroll: true });
+            toggleDetails(selectedRow);
+          }}
+        ><span className="material-symbols-outlined" aria-hidden="true">close</span></button>
+      </div>
+      <div className={styles.statusBox}>
+        <CostStatus row={selectedRow} />
+        {selectedPayroll && selectedPayroll.entries?.length > 0 && (
+          <button type="button" className={styles.detailAction} onClick={() => {
+            const payments = document.getElementById('cost-payroll-payments');
+            payments?.focus({ preventScroll: true });
+            payments?.scrollIntoView({ block: 'nearest' });
+          }}>Ver pagamentos por colaborador</button>
+        )}
+        {selectedRow.source === 'bill' && (
+          <button
+            type="button"
+            className={styles.detailAction}
+            data-pay-action={selectedRow.isPaid ? 'undo' : 'confirm'}
+            disabled={manualActionsDisabled}
+            onClick={() => toggleManualPayment(selectedRow)}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">{selectedRow.isPaid ? 'undo' : 'check'}</span>
+            {selectedRow.isPaid ? 'Desfazer baixa' : 'Confirmar baixa'}
+          </button>
+        )}
+      </div>
+      <div className={styles.detailFigures}>
+        <div><small>Valor total</small><strong>{formatAmount(selectedRow.periodTotal)}</strong><small>{filterStatus === 'all' ? 'Custo no mês' : 'Custo no filtro'}</small></div>
+        <div><small>Classificação</small><strong>{selectedRow.type === 'fixo' ? 'Fixo' : 'Variável'}</strong><small>{selectedRow.occurrenceCount} {selectedRow.occurrenceCount === 1 ? 'lançamento' : 'lançamentos'}</small></div>
+      </div>
+      {selectedIsAutomatic ? (
+        <AutomaticCostDetails
+          row={selectedRow}
+          canOpenOrders={canOpenOrders}
+          canManagePayrollPayments={automaticCosts?.canManagePayrollPayments === true}
+          payrollPaymentBusyId={payrollPaymentBusyId}
+          onTogglePayrollPayment={entry => void togglePayrollPayment(entry)}
+          onToggleVacationAdvance={(advance, paymentDate) => void toggleVacationAdvance(advance, paymentDate)}
+        />
+      ) : (
+        <div className={styles.composition}>
+          <strong>Composição do lançamento</strong>
+          <p>{selectedRow.recurrence === 'weekly' ? 'Semanal' : selectedRow.recurrence === 'monthly' ? 'Mensal' : 'Único'} · {formatAmount(selectedRow.value)} por lançamento</p>
+          {selectedRow.raw.obs && <p>{selectedRow.raw.obs}</p>}
+        </div>
+      )}
+    </aside>
+  );
   const dreDataUnavailable = viewMode === 'lucratividade'
     && (d.backupLoading || Boolean(d.backupError) || !automaticCosts);
 
   return (
     <CostValueVisibilityContext.Provider value={valuesHidden}>
-    <div className="costs-page" style={{ maxWidth: 1200, margin: '0 auto', paddingBottom: 60, fontFamily: 'Inter, sans-serif' }}>
-      
-      {/* ─── TOP BAR ─── */}
-      <div className="costs-topbar" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, gap: 12 }}>
-        <div className="costs-period" style={{ flex: '1 1 220px', minWidth: 0 }}>
-          <PeriodSelector selectedMonth={d.selectedMonth} setSelectedMonth={d.setSelectedMonth} selectedYear={d.selectedYear} setSelectedYear={d.setSelectedYear} />
-        </div>
-        
-        <div className="costs-view-tabs" role="tablist" aria-label="Visões de custos e DRE" style={{ display: 'flex', maxWidth: '100%', overflowX: 'auto', background: 'var(--card-bg)', borderRadius: 12, padding: 4, border: '1px solid var(--border)', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
-          {!dreOnly && (
-            <>
-              <button role="tab" aria-selected={viewMode === 'pagamentos'} onClick={() => setViewMode('pagamentos')} style={{ padding: '8px 16px', border: 'none', background: viewMode === 'pagamentos' ? 'var(--bg)' : 'transparent', borderRadius: 8, color: viewMode === 'pagamentos' ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: viewMode === 'pagamentos' ? 700 : 600, fontSize: '0.9rem', cursor: 'pointer', boxShadow: viewMode === 'pagamentos' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none', transition: 'all 0.2s' }}>Despesas</button>
-              <button role="tab" aria-selected={viewMode === 'produtos'} onClick={() => setViewMode('produtos')} style={{ padding: '8px 16px', border: 'none', background: viewMode === 'produtos' ? 'var(--bg)' : 'transparent', borderRadius: 8, color: viewMode === 'produtos' ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: viewMode === 'produtos' ? 700 : 600, fontSize: '0.9rem', cursor: 'pointer', boxShadow: viewMode === 'produtos' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none', transition: 'all 0.2s' }}>Produtos</button>
-              <button role="tab" aria-selected={viewMode === 'receitas'} onClick={() => setViewMode('receitas')} style={{ padding: '8px 16px', border: 'none', background: viewMode === 'receitas' ? 'var(--bg)' : 'transparent', borderRadius: 8, color: viewMode === 'receitas' ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: viewMode === 'receitas' ? 700 : 600, fontSize: '0.9rem', cursor: 'pointer', boxShadow: viewMode === 'receitas' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none', transition: 'all 0.2s' }}>Receitas</button>
-              <button role="tab" aria-selected={viewMode === 'calendario'} onClick={() => setViewMode('calendario')} style={{ padding: '8px 16px', border: 'none', background: viewMode === 'calendario' ? 'var(--bg)' : 'transparent', borderRadius: 8, color: viewMode === 'calendario' ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: viewMode === 'calendario' ? 700 : 600, fontSize: '0.9rem', cursor: 'pointer', boxShadow: viewMode === 'calendario' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none', transition: 'all 0.2s' }}>Calendário</button>
-            </>
-          )}
-          <button role="tab" aria-selected={viewMode === 'lucratividade'} onClick={() => setViewMode('lucratividade')} style={{ padding: '8px 16px', border: 'none', background: viewMode === 'lucratividade' ? 'var(--bg)' : 'transparent', borderRadius: 8, color: viewMode === 'lucratividade' ? 'var(--text-main)' : 'var(--text-muted)', fontWeight: viewMode === 'lucratividade' ? 700 : 600, fontSize: '0.9rem', cursor: 'pointer', boxShadow: viewMode === 'lucratividade' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none', transition: 'all 0.2s' }}>DRE gerencial</button>
-        </div>
-
-        <div className="costs-actions" style={{ display: 'flex', flex: '1 1 220px', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+    <div className={`costs-page ${styles.root} ${dreOnly ? styles.standalone : ''}`}>
+      <header className={styles.header}>
+        {!dreOnly && (
+          <div className={styles.heading}>
+            <span className={styles.headingIcon}><span className="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+            <div><h1>Custos</h1><p>Gestão Financeira Virtuosa · Controle de despesas e repasses</p></div>
+          </div>
+        )}
+        <div className={styles.actions}>
           <button
             type="button"
             onClick={() => setValuesHidden(current => !current)}
             aria-pressed={valuesHidden}
             aria-label={valuesHidden ? 'Mostrar valores' : 'Ocultar valores'}
-            title={valuesHidden ? 'Mostrar valores' : 'Ocultar valores'}
-            style={{ display: 'flex', minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 7, border: '1px solid var(--border)', padding: '10px 14px', borderRadius: 12, background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer' }}
           >
-            <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 19 }}>{valuesHidden ? 'visibility_off' : 'visibility'}</span>
+            <span className="material-symbols-outlined" aria-hidden="true">{valuesHidden ? 'visibility_off' : 'visibility'}</span>
             {valuesHidden ? 'Mostrar valores' : 'Ocultar valores'}
           </button>
-          <button onClick={handleGenerateReport} disabled={generatingReport || loadingAutomaticCosts || Boolean(automaticCostsError) || d.backupLoading || Boolean(d.backupError)} title={automaticCostsError || d.backupError ? 'Relatório indisponível enquanto todos os dados financeiros não carregarem' : 'Gerar relatório financeiro mensal em PDF'} style={{ display: 'flex', alignItems: 'center', gap: 7, border: '1px solid var(--border)', padding: '10px 14px', borderRadius: 12, background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, fontFamily: 'inherit', cursor: generatingReport || loadingAutomaticCosts || d.backupLoading ? 'wait' : automaticCostsError || d.backupError ? 'not-allowed' : 'pointer', opacity: generatingReport || loadingAutomaticCosts || automaticCostsError || d.backupLoading || d.backupError ? 0.65 : 1 }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 19, color: '#ef4444' }}>picture_as_pdf</span>
+          <button
+            type="button"
+            onClick={handleGenerateReport}
+            disabled={generatingReport || loadingAutomaticCosts || Boolean(automaticCostsError) || manualActionsDisabled}
+            title={automaticCostsError || d.backupError ? 'Relatório indisponível enquanto todos os dados financeiros não carregarem' : 'Gerar relatório financeiro mensal em PDF'}
+          >
+            <span className={`${styles.reportIcon} material-symbols-outlined`} aria-hidden="true">picture_as_pdf</span>
             {generatingReport ? 'Gerando...' : loadingAutomaticCosts || d.backupLoading ? 'Atualizando...' : 'Relatório PDF'}
           </button>
           {viewMode === 'pagamentos' && (
             <>
-              {canOpenOrders && (
-                <a href="/pedidos" style={{ display: 'flex', minHeight: 44, alignItems: 'center', gap: 7, border: '1px solid var(--border)', padding: '10px 14px', borderRadius: 12, background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, textDecoration: 'none' }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: 19, color: 'var(--primary)' }}>shopping_cart</span>
-                  Pedidos
-                </a>
-              )}
-              <button onClick={openAddForm} disabled={d.backupLoading || Boolean(d.backupError)} style={{
-                display: 'flex', minHeight: 44, alignItems: 'center', gap: 8, background: 'var(--primary)', color: 'white',
-                border: 'none', padding: '10px 20px', borderRadius: 12, fontWeight: 700, cursor: 'pointer',
-                boxShadow: '0 4px 14px rgba(230, 0, 126, 0.25)', transition: 'transform 0.15s'
-              }} onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.02)'} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
-                <span className="material-symbols-outlined" style={{ fontSize: 20 }}>add</span>
-                Nova Despesa
+              {canOpenOrders && <a href="/pedidos"><span className="material-symbols-outlined" aria-hidden="true">shopping_cart</span>Pedidos</a>}
+              <button type="button" className={styles.primary} onClick={openAddForm} disabled={manualActionsDisabled}>
+                <span className="material-symbols-outlined" aria-hidden="true">add</span>Nova Despesa
               </button>
             </>
           )}
+        </div>
+      </header>
+      <div className={styles.navigation}>
+        <PeriodSelector selectedMonth={d.selectedMonth} setSelectedMonth={d.setSelectedMonth} selectedYear={d.selectedYear} setSelectedYear={d.setSelectedYear} />
+        <div className={styles.tabs} role="tablist" aria-label="Visões de custos e DRE">
+          {(Object.keys(COST_VIEWS) as CostsViewMode[]).filter(view => !dreOnly || view === 'lucratividade').map(view => (
+            <button type="button" key={view} role="tab" aria-selected={viewMode === view} onClick={() => setViewMode(view)}>{COST_VIEWS[view]}</button>
+          ))}
         </div>
       </div>
 
@@ -1585,255 +1675,136 @@ export function CustosUnificado({
         />
       ) : (
         <>
-          {/* ─── KPI CARDS ─── */}
-      <div className="costs-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginBottom: 20 }}>
-        
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 16, padding: 24, display: 'flex', alignItems: 'center', gap: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-          <div style={{ width: 48, height: 48, borderRadius: 12, background: 'rgba(239, 68, 68, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 24, color: '#ef4444' }}>pending_actions</span>
-          </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: 4 }}>TOTAL PENDENTE</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--text-main)', letterSpacing: '-0.5px' }}>{formatAmount(totalPendente)}</div>
-          </div>
-        </div>
+          <section className={styles.summary} aria-label="Resumo de custos do mês" aria-busy={loadingAutomaticCosts || d.backupLoading}>
+            <article className={styles.indicator}>
+              <h2>Total pendente</h2>
+              <span className="material-symbols-outlined" aria-hidden="true">schedule</span>
+              <strong>{formatAmount(totalPendente)}</strong>
+              <small>{pendingCount} {pendingCount === 1 ? 'lançamento aguardando baixa' : 'lançamentos aguardando baixa'}</small>
+            </article>
+            <article className={styles.indicator}>
+              <h2>Total pago</h2>
+              <span className="material-symbols-outlined" aria-hidden="true">check_circle</span>
+              <strong>{formatAmount(totalPago)}</strong>
+              <small>{paidCount} {paidCount === 1 ? 'lançamento com pagamento' : 'lançamentos com pagamento'}</small>
+            </article>
+            <article className={styles.indicator}>
+              <h2>Total do mês</h2>
+              <span className="material-symbols-outlined" aria-hidden="true">account_balance_wallet</span>
+              <strong>{formatAmount(totalDespesas)}</strong>
+              <small>Automático {formatAmount(totalAutomatic)} · Manual {formatAmount(totalManual)}</small>
+              {totalLancado > 0 && <small>Inclui {formatAmount(totalLancado)} do módulo Pedidos</small>}
+              {loadingAutomaticCosts && <small role="status">Atualizando folha e pedidos...</small>}
+            </article>
+          </section>
 
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 16, padding: 24, display: 'flex', alignItems: 'center', gap: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-          <div style={{ width: 48, height: 48, borderRadius: 12, background: 'rgba(34, 197, 94, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 24, color: '#22c55e' }}>task_alt</span>
-          </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: 4 }}>TOTAL PAGO</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--text-main)', letterSpacing: '-0.5px' }}>{formatAmount(totalPago)}</div>
-          </div>
-        </div>
+          <div className={styles.workspace} data-side-details={sideDetails && Boolean(selectedRow)}>
+            <section className={styles.list} aria-labelledby="cost-list-title">
+              <div className={styles.filters}>
+                <div role="group" aria-label="Status do pagamento">
+                  {(['all', 'pendente', 'pago'] as const).map(option => (
+                    <button type="button" key={option} aria-pressed={filterStatus === option} onClick={() => setFilterStatus(option)}>
+                      {option === 'all' ? 'Todos os Status' : option === 'pendente' ? 'Pendentes' : 'Pagos'}
+                    </button>
+                  ))}
+                </div>
+                <div role="group" aria-label="Tipo de custo">
+                  {(['all', 'fixo', 'variavel'] as const).map(option => (
+                    <button type="button" key={option} aria-pressed={filterType === option} onClick={() => setFilterType(option)}>
+                      {option === 'all' ? 'Todos os Tipos' : option === 'fixo' ? 'Custos Fixos' : 'Custos Variáveis'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className={styles.listHeading}>
+                <h2 id="cost-list-title">Custos automáticos e despesas manuais</h2>
+                <small>{displayedExpenseRows.length} {displayedExpenseRows.length === 1 ? 'item' : 'itens'}</small>
+              </div>
 
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 16, padding: 24, display: 'flex', alignItems: 'center', gap: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-          <div style={{ width: 48, height: 48, borderRadius: 12, background: 'var(--bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: 24, color: 'var(--text-muted)' }}>account_balance_wallet</span>
-          </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: 4 }}>TOTAL DO MÊS</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 900, color: 'var(--text-main)', letterSpacing: '-0.5px' }}>{formatAmount(totalDespesas)}</div>
-            {totalLancado > 0 && <div style={{ marginTop: 3, color: 'var(--text-muted)', fontSize: '0.68rem', fontWeight: 650 }}>Inclui {formatAmount(totalLancado)} do módulo Pedidos</div>}
-            {loadingAutomaticCosts && <div style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: '0.68rem', fontWeight: 600 }}>Atualizando folha e pedidos...</div>}
-          </div>
-        </div>
-
-      </div>
-
-      {/* ─── FILTERS ─── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', maxWidth: '100%', overflowX: 'auto', background: 'var(--bg)', borderRadius: 10, padding: 4, border: '1px solid var(--border)' }}>
-          {(['all', 'pendente', 'pago'] as const).map(opt => (
-            <button key={opt} onClick={() => setFilterStatus(opt)} style={{
-              minHeight: 44, padding: '6px 14px', border: 'none', background: filterStatus === opt ? 'var(--card-bg)' : 'transparent',
-              borderRadius: 8, color: filterStatus === opt ? 'var(--text-main)' : 'var(--text-muted)',
-              fontWeight: filterStatus === opt ? 700 : 500, fontSize: '0.85rem', cursor: 'pointer',
-              boxShadow: filterStatus === opt ? '0 2px 4px rgba(0,0,0,0.05)' : 'none', transition: 'all 0.2s'
-            }}>
-              {opt === 'all' ? 'Todos os Status' : opt === 'pendente' ? 'Pendentes' : 'Pagos'}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'flex', maxWidth: '100%', overflowX: 'auto', background: 'var(--bg)', borderRadius: 10, padding: 4, border: '1px solid var(--border)' }}>
-          {['all', 'fixo', 'variavel'].map(opt => (
-            <button key={opt} onClick={() => setFilterType(opt as any)} style={{
-              minHeight: 44, padding: '6px 14px', border: 'none', background: filterType === opt ? 'var(--card-bg)' : 'transparent',
-              borderRadius: 8, color: filterType === opt ? 'var(--text-main)' : 'var(--text-muted)',
-              fontWeight: filterType === opt ? 700 : 500, fontSize: '0.85rem', cursor: 'pointer',
-              boxShadow: filterType === opt ? '0 2px 4px rgba(0,0,0,0.05)' : 'none', transition: 'all 0.2s'
-            }}>
-              {opt === 'all' ? 'Todos os Tipos' : opt === 'fixo' ? 'Custos Fixos' : 'Custos Variáveis'}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ─── TABLE ─── */}
-      {automaticExpenseRows.length > 0 && <>
-      <h2 style={{ margin: '20px 0 10px', fontSize: '1.05rem', color: 'var(--text-main)' }}>Custos automáticos</h2>
-      <div style={{ background: 'var(--card-bg)', borderRadius: 16, border: '1px solid var(--border)', overflow: 'hidden', boxShadow: '0 4px 12px rgba(0,0,0,0.02)' }}>
-        <div className="cost-table-scroll" style={{ overflowX: 'auto' }}>
-          <table className="cost-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr style={{ background: 'var(--bg)', color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                <th style={{ padding: '16px 20px', fontWeight: 700 }}>Despesa</th>
-                <th style={{ padding: '16px 20px', fontWeight: 700 }}>Vencimento</th>
-                <th style={{ padding: '16px 20px', fontWeight: 700 }}>Valor</th>
-                <th style={{ padding: '16px 20px', fontWeight: 700 }}>Status</th>
-                <th style={{ padding: '16px 20px', fontWeight: 700, textAlign: 'right' }}>Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {automaticExpenseRows.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 40, opacity: 0.5, marginBottom: 8 }}>receipt_long</span>
-                    <div>{loadingAutomaticCosts ? 'Atualizando folha e pedidos...' : 'Nenhuma despesa encontrada'}</div>
-                  </td>
-                </tr>
-              ) : (
-                automaticExpenseRows.map(row => {
-                  const rowId = String(row.id);
-                  const isAutomatic = row.source.startsWith('automatic-');
-                  const payroll = row.source === 'automatic-payroll' ? row.raw as AutomaticPayrollCost : null;
-                  const displayedValue = payroll
-                    ? filterStatus === 'pago'
-                      ? payroll.paidSalaryTotal
-                      : filterStatus === 'pendente'
-                        ? payroll.pendingSalaryTotal
-                        : payroll.salaryTotal
-                    : row.value;
-                  const displayedFgts = payroll
-                    ? filterStatus === 'pago'
-                      ? payroll.paidFgtsTotal
-                      : filterStatus === 'pendente'
-                        ? payroll.pendingFgtsTotal
-                        : payroll.fgtsTotal
-                    : 0;
-                  const isExpanded = isAutomatic && expandedAutomaticRows.has(rowId);
-                  const isManualProduct = !isAutomatic && normalizeCategoryLabel(row.category) === 'produtos';
-                  const manualProductItems = isManualProduct ? normalizeProductExpenseItems(row.raw.items) : [];
-                  const manualProductFreight = isManualProduct ? normalizeProductExpenseFreight(row.raw.freight) : 0;
-                  const sourceLabel = row.source === 'automatic-payroll'
-                    ? 'Automático · Folha'
-                    : row.source === 'automatic-vacation'
-                      ? 'Automático · Férias'
-                    : row.source === 'automatic-products'
-                      ? 'Automático · Pedidos'
-                      : row.recurrence === 'weekly'
-                        ? 'Fixo semanal'
-                        : row.recurrence === 'monthly'
-                          ? 'Fixo mensal'
-                          : 'Único';
-
-                  return (
-                    <Fragment key={row.id}>
-                      <tr className="cost-main-row" style={{ borderTop: '1px solid var(--border)', transition: 'background 0.2s', background: isExpanded ? 'var(--bg)' : 'transparent' }} onMouseEnter={e => e.currentTarget.style.background = 'var(--bg)'} onMouseLeave={e => e.currentTarget.style.background = isExpanded ? 'var(--bg)' : 'transparent'}>
-                        <td className="cost-name-cell" style={{ padding: '16px 20px' }}>
-                          <div style={{ fontWeight: 650, color: 'var(--text-main)', fontSize: '0.95rem' }}>{row.name}</div>
-                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 5 }}>
-                            <span style={{ fontSize: '0.7rem', padding: '3px 7px', borderRadius: 5, background: isAutomatic ? 'rgba(139,92,246,0.12)' : row.type === 'fixo' ? 'rgba(99,102,241,0.1)' : 'rgba(249,115,22,0.1)', color: isAutomatic ? 'var(--primary)' : row.type === 'fixo' ? '#6366f1' : '#f97316', fontWeight: 750 }}>
-                              {sourceLabel}
-                            </span>
-                            {isManualProduct && (
-                              <span style={{ fontSize: '0.68rem', padding: '3px 7px', borderRadius: 5, background: 'rgba(100,116,139,0.12)', color: 'var(--text-muted)', fontWeight: 800 }}>Manual</span>
-                            )}
-                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{row.category}</span>
-                          </div>
-                          {manualProductItems.length > 0 && (
-                            <div title={`${manualProductItems.map(item => `${item.quantity}x ${item.name}`).join(', ')}${manualProductFreight > 0 ? ` · Frete ${formatAmount(manualProductFreight)}` : ''}`} style={{ maxWidth: 420, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: '0.72rem' }}>
-                              {manualProductItems.length} {manualProductItems.length === 1 ? 'produto' : 'produtos'} · {manualProductItems.map(item => `${item.quantity}x ${item.name}`).join(', ')}{manualProductFreight > 0 ? ` · Frete ${formatAmount(manualProductFreight)}` : ''}
-                            </div>
-                          )}
-                        </td>
-                        <td className="cost-due-cell" style={{ padding: '16px 20px', color: 'var(--text-muted)', fontSize: '0.9rem' }}>{row.dueInfo}</td>
-                        <td className="cost-value-cell" style={{ padding: '16px 20px', fontWeight: 700, color: 'var(--text-main)', fontSize: '0.95rem' }}>
-                          {formatAmount(displayedValue)}
-                          {payroll && (
-                            <div style={{ marginTop: 3, color: 'var(--text-muted)', fontSize: '0.7rem', fontWeight: 600 }}>
-                              Salários líquidos · FGTS {formatAmount(displayedFgts)} · Custo total {formatAmount(displayedValue + displayedFgts)}
-                              {filterStatus === 'all' && ` · Pago ${formatAmount(payroll.paidTotal)} · Pendente ${formatAmount(payroll.pendingTotal)}`}
-                            </div>
-                          )}
-                          {row.occurrenceCount > 1 && (
-                            <div style={{ marginTop: 3, color: 'var(--text-muted)', fontSize: '0.7rem', fontWeight: 600 }}>
-                              {row.occurrenceCount}x no mês · {formatAmount(row.periodTotal)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="cost-status-cell" style={{ padding: '16px 20px' }}>
-                          {row.source === 'automatic-products' ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', background: 'rgba(139,92,246,0.1)', color: 'var(--primary)', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700 }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: 14 }}>inventory_2</span> Lançado
-                            </span>
-                          ) : row.paidPortion > 0 && row.pendingPortion > 0 ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', background: 'rgba(245,158,11,0.12)', color: '#b45309', borderRadius: 6, fontSize: '0.8rem', fontWeight: 750 }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: 14 }}>pending</span> Parcial
-                            </span>
-                          ) : row.isPaid ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', background: 'rgba(34,197,94,0.1)', color: '#22c55e', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700 }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: 14 }}>check_circle</span> Pago
-                            </span>
-                          ) : (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', background: 'rgba(239,68,68,0.1)', color: '#ef4444', borderRadius: 6, fontSize: '0.8rem', fontWeight: 700 }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: 14 }}>schedule</span> Pendente
-                            </span>
-                          )}
-                        </td>
-                        <td className="cost-actions-cell" style={{ padding: '16px 20px', textAlign: 'right' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                            {isAutomatic ? (
-                              <button type="button" onClick={() => toggleAutomaticRow(rowId)} aria-expanded={isExpanded} aria-label={isExpanded ? `Recolher detalhes de ${row.name}` : `Exibir detalhes de ${row.name}`} title={isExpanded ? 'Recolher detalhes' : 'Exibir detalhes'} style={{ width: 44, height: 44, borderRadius: 10, border: '1px solid var(--border)', background: isExpanded ? 'rgba(139,92,246,0.12)' : 'var(--card-bg)', color: 'var(--primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <span className="material-symbols-outlined" style={{ fontSize: 20, transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>expand_more</span>
-                              </button>
-                            ) : (
-                              <>
-                                {!row.isPaid && (!row.isHistorical || getActiveFixedVersion(row)) && (
-                                  <button onClick={() => openEditForm(row)} title="Editar" style={{ width: 40, height: 40, borderRadius: 9, border: 'none', background: 'rgba(139,92,246,0.1)', color: 'var(--primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>edit</span>
-                                  </button>
-                                )}
-                                {row.source === 'bill' && !row.isPaid && (
-                                  <button onClick={() => d.markPaid(row.id)} title="Marcar como Pago" style={{ width: 40, height: 40, borderRadius: 9, border: 'none', background: 'rgba(34,197,94,0.1)', color: '#22c55e', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>check</span>
-                                  </button>
-                                )}
-                                {row.source === 'bill' && row.isPaid && (
-                                  <button onClick={() => d.unmarkBillPaid(row.raw)} title="Desfazer Pagamento" style={{ width: 40, height: 40, borderRadius: 9, border: 'none', background: 'rgba(239,68,68,0.1)', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>close</span>
-                                  </button>
-                                )}
-                                {!row.isHistorical && (
-                                  <button onClick={() => handleDelete(row)} title="Excluir" style={{ width: 40, height: 40, borderRadius: 9, border: 'none', background: 'var(--bg)', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>delete</span>
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </td>
+              {automaticExpenseRows.length > 0 && (
+                <div className={styles.autoTable}>
+                  <table>
+                    <caption className="sr-only">Custos automáticos</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Despesa / Categoria</th>
+                        <th scope="col">Tipo</th>
+                        <th scope="col">Valor</th>
+                        <th scope="col">Status</th>
+                        <th scope="col"><span className="sr-only">Detalhes</span></th>
                       </tr>
-                      {isExpanded && (
-                        <tr className="cost-detail-row" style={{ background: 'var(--bg)', borderTop: '1px solid var(--border)' }}>
-                          <td colSpan={5} style={{ padding: '0 20px 18px' }}>
-                            <AutomaticCostDetails
-                              row={row}
-                              canOpenOrders={canOpenOrders}
-                              canManagePayrollPayments={automaticCosts?.canManagePayrollPayments === true}
-                              payrollPaymentBusyId={payrollPaymentBusyId}
-                              onTogglePayrollPayment={entry => void togglePayrollPayment(entry)}
-                              onToggleVacationAdvance={(advance, paymentDate) => void toggleVacationAdvance(advance, paymentDate)}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })
+                    </thead>
+                    <tbody>
+                      {automaticExpenseRows.map(row => {
+                        const payroll = row.source === 'automatic-payroll' ? row.raw as AutomaticPayrollCost : null;
+                        const displayedValue = payroll
+                          ? filterStatus === 'pago' ? payroll.paidSalaryTotal : filterStatus === 'pendente' ? payroll.pendingSalaryTotal : payroll.salaryTotal
+                          : row.value;
+                        const displayedFgts = payroll
+                          ? filterStatus === 'pago' ? payroll.paidFgtsTotal : filterStatus === 'pendente' ? payroll.pendingFgtsTotal : payroll.fgtsTotal
+                          : 0;
+                        const expanded = row === selectedRow;
+                        return (
+                          <Fragment key={row.id}>
+                            <tr className={`cost-main-row ${styles.autoRow}`} data-selected={expanded}>
+                              <td className="cost-name-cell">
+                                <strong className={styles.rowTitle}>{row.name}</strong>
+                                <span className={styles.rowMeta}>{row.category} · {automaticCostLabel(row)} · {row.dueInfo}</span>
+                              </td>
+                              <td className={styles.rowKindCell}><span className={styles.rowType}>{row.type === 'fixo' ? 'Fixo' : 'Variável'}</span></td>
+                              <td className="cost-value-cell">
+                                {formatAmount(displayedValue)}
+                                {payroll && (
+                                  <div className={styles.rowMeta}>
+                                    Salários líquidos · FGTS {formatAmount(displayedFgts)} · Custo total {formatAmount(displayedValue + displayedFgts)}
+                                    {filterStatus === 'all' && ` · Pago ${formatAmount(payroll.paidTotal)} · Pendente ${formatAmount(payroll.pendingTotal)}`}
+                                  </div>
+                                )}
+                              </td>
+                              <td className={styles.rowStatusCell}><CostStatus row={row} /></td>
+                              <td className={styles.rowActionsCell}>
+                                <button
+                                  type="button"
+                                  className={styles.rowIcon}
+                                  aria-expanded={expanded}
+                                  aria-controls={expanded ? COST_DETAILS_ID : undefined}
+                                  aria-label={`${expanded ? 'Recolher' : 'Exibir'} detalhes de ${row.name}`}
+                                  onClick={() => toggleDetails(row)}
+                                >
+                                  <span className="material-symbols-outlined" aria-hidden="true">{expanded ? 'expand_less' : 'chevron_right'}</span>
+                                </button>
+                              </td>
+                            </tr>
+                            {expanded && !sideDetails && <tr className={styles.inlineDetailRow}><td colSpan={5}>{details}</td></tr>}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      </>}
-      <CostExpenseList
-        rows={manualExpenseRows}
-        month={selectedMonthKey}
-        filtered={filterStatus !== 'all' || filterType !== 'all'}
-        loading={d.backupLoading}
-        error={d.backupError}
-        canEdit={row => !row.isPaid && (!row.isHistorical || Boolean(getActiveFixedVersion(row)))}
-        onEdit={openEditForm}
-        onDelete={handleDelete}
-        onTogglePaid={row => row.isPaid ? d.unmarkBillPaid(row.raw) : d.markPaid(row.id)}
-        onUngroup={row => d.ungroupCostEntry({ source: row.source, id: Number(row.id) }, selectedMonthKey)}
-      />
-      </>
+              <CostExpenseList
+                rows={manualExpenseRows}
+                month={selectedMonthKey}
+                filtered={filterStatus !== 'all' || filterType !== 'all'}
+                loading={d.backupLoading}
+                error={d.backupError}
+                canEdit={row => !row.isPaid && (!row.isHistorical || Boolean(getActiveFixedVersion(row)))}
+                onEdit={openEditForm}
+                onDelete={handleDelete}
+                onTogglePaid={toggleManualPayment}
+                onUngroup={row => d.ungroupCostEntry({ source: row.source, id: Number(row.id) }, selectedMonthKey)}
+                selectedRow={selectedRow}
+                onToggleDetails={toggleDetails}
+                detailsId={COST_DETAILS_ID}
+                inlineDetails={sideDetails ? undefined : details}
+              />
+            </section>
+            {sideDetails && details}
+          </div>
+        </>
       )}
 
-      {/* ─── ADD MODAL ─── */}
       {showAddForm && (
         <div role="dialog" aria-modal="true" aria-label={editingRow ? 'Editar despesa' : 'Nova despesa'} style={{ position: 'fixed', inset: 0, padding: 16, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'fadeSlide 0.2s ease-out', overflowY: 'auto' }}>
           <div style={{ background: 'var(--card-bg)', width: '100%', maxWidth: 600, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto', borderRadius: 20, padding: 'clamp(20px, 5vw, 32px)', border: '1px solid var(--border)', boxShadow: '0 24px 60px rgba(0,0,0,0.2)' }}>
@@ -1997,20 +1968,6 @@ export function CustosUnificado({
       )}
 
       <style>{`
-        .costs-page .costs-topbar { display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-        .costs-page .costs-view-tabs { grid-row: 3; }
-        .costs-page .costs-actions { justify-content: stretch !important; }
-        .costs-page .costs-actions > * { min-height: 44px; justify-content: center; flex: 1 1 auto; }
-        .costs-page .costs-kpis { grid-template-columns: minmax(0, 1fr) !important; gap: 10px !important; }
-        .costs-page .costs-kpis > div { padding: 16px !important; gap: 12px !important; min-width: 0; }
-        .costs-page .costs-kpis > div > div:first-child { width: 40px !important; height: 40px !important; flex-shrink: 0; }
-        @media (min-width: 769px) {
-          .costs-page .costs-topbar { grid-template-columns: minmax(220px, 1fr) auto; }
-          .costs-page .costs-view-tabs { grid-row: 2; grid-column: 1 / -1; }
-          .costs-page .costs-actions { grid-row: 1; grid-column: 2; }
-          .costs-page .costs-view-tabs button { min-height: 44px; flex: 1; }
-          .costs-page .costs-kpis { grid-template-columns: repeat(3, minmax(0,1fr)) !important; }
-        }
         .cost-form-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; margin-top: 24px; }
         .cost-form-actions button { min-width: 0; min-height: 48px; padding: 12px; border-radius: 10px; font-family: inherit; font-size: 0.95rem; font-weight: 700; cursor: pointer; }
         .cost-form-cancel, .cost-form-continue { border: 1px solid var(--border); background: var(--bg); color: var(--text-main); }
@@ -2031,10 +1988,6 @@ export function CustosUnificado({
           from { opacity: 0; transform: translateY(-10px); }
           to { opacity: 1; transform: translateY(0); }
         }
-        @keyframes pickerDrop {
-          from { opacity: 0; transform: translateY(-4px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
         .product-expense-auto-title {
           display: flex;
           align-items: flex-start;
@@ -2048,23 +2001,6 @@ export function CustosUnificado({
         .product-expense-auto-title > span { color: var(--primary); font-size: 20px; }
         .product-expense-auto-title strong { display: block; font-size: 0.85rem; }
         .product-expense-auto-title p { margin: 3px 0 0; color: var(--text-muted); font-size: 0.72rem; line-height: 1.4; }
-        @media (max-width: 768px) {
-          .costs-topbar { align-items: stretch !important; }
-          .costs-period { flex-basis: 100% !important; }
-          .costs-period > div,
-          .costs-period > div > div { width: 100%; }
-          .costs-period > div > div { justify-content: space-between; }
-          .costs-view-tabs {
-            display: grid !important;
-            width: 100%;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            overflow: visible !important;
-          }
-          .costs-view-tabs button { min-width: 0; min-height: 44px; padding: 8px 10px !important; }
-          .costs-view-tabs button:last-child { grid-column: 1 / -1; }
-          .costs-actions { flex-basis: 100% !important; justify-content: stretch !important; }
-          .costs-actions > * { flex: 1 1 145px; min-height: 44px; justify-content: center; }
-        }
         .product-costs-view { display: grid; gap: 16px; }
         .product-costs-heading {
           display: flex;
@@ -2220,31 +2156,6 @@ export function CustosUnificado({
           .product-costs-total { grid-template-columns: minmax(0, 1fr); }
           .product-cost-order-summary { padding: 12px 14px 15px; }
           .product-costs-total { gap: 8px; padding: 12px; }
-          .cost-table-scroll { overflow-x: visible !important; }
-          .cost-table,
-          .cost-table tbody { display: block; width: 100%; }
-          .cost-table thead { display: none; }
-          .cost-main-row {
-            display: grid;
-            width: 100%;
-            grid-template-columns: minmax(0, 1fr) auto;
-            grid-template-areas:
-              "name actions"
-              "due status"
-              "value status";
-            gap: 8px 12px;
-            padding: 14px 12px;
-          }
-          .cost-main-row > td { min-width: 0; padding: 0 !important; white-space: normal !important; }
-          .cost-name-cell { grid-area: name; }
-          .cost-name-cell > div:first-child { overflow-wrap: anywhere; }
-          .cost-due-cell { grid-area: due; }
-          .cost-value-cell { grid-area: value; }
-          .cost-status-cell { grid-area: status; align-self: end; text-align: right; }
-          .cost-actions-cell { grid-area: actions; }
-          .cost-detail-row { display: block; width: 100%; }
-          .cost-detail-row > td { display: block; width: 100%; padding: 0 12px 14px !important; white-space: normal !important; overflow-wrap: anywhere; }
-          .cost-detail-row > td * { max-width: 100%; }
         }
       `}</style>
     </div>
@@ -2262,69 +2173,87 @@ function PeriodSelector({ selectedMonth, setSelectedMonth, selectedYear, setSele
   const [showPicker, setShowPicker] = useState(false);
   const [pickerYear, setPickerYear] = useState(selectedYear);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const monthButton = useRef<HTMLButtonElement>(null);
   const now = new Date();
   const isCurrentMonth = selectedMonth === now.getMonth() && selectedYear === now.getFullYear();
 
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) setShowPicker(false);
+    if (!showPicker) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) setShowPicker(false);
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [showPicker]);
 
-  const goToPrev = () => { if (selectedMonth === 0) { setSelectedMonth(11); setSelectedYear(selectedYear - 1); } else setSelectedMonth(selectedMonth - 1); };
-  const goToNext = () => { if (selectedMonth === 11) { setSelectedMonth(0); setSelectedYear(selectedYear + 1); } else setSelectedMonth(selectedMonth + 1); };
-  const selectMonth = (m: number) => { setSelectedMonth(m); setSelectedYear(pickerYear); setShowPicker(false); };
+  function moveMonth(delta: number) {
+    const period = new Date(selectedYear, selectedMonth + delta, 1);
+    setSelectedMonth(period.getMonth());
+    setSelectedYear(period.getFullYear());
+  }
 
   return (
-    <div style={{ position: 'relative', display: 'inline-flex' }} ref={pickerRef}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'var(--card-bg)', borderRadius: 12, border: '1px solid var(--border)', padding: '6px 8px', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-        <button onClick={goToPrev} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>chevron_left</span>
+    <div
+      className={styles.periodPicker}
+      ref={pickerRef}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && showPicker) {
+          setShowPicker(false);
+          monthButton.current?.focus();
+        }
+      }}
+    >
+      <div className={styles.period} role="group" aria-label="Mês de Custos">
+        <button type="button" onClick={() => moveMonth(-1)} aria-label="Mês anterior">
+          <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
         </button>
-
-        <button onClick={() => { setPickerYear(selectedYear); setShowPicker(!showPicker); }} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 14px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-main)', fontWeight: 800, fontSize: '0.95rem' }}>
+        <button
+          ref={monthButton}
+          type="button"
+          className={styles.monthName}
+          aria-expanded={showPicker}
+          aria-controls={showPicker ? 'cost-month-picker' : undefined}
+          onClick={() => { setPickerYear(selectedYear); setShowPicker(!showPicker); }}
+        >
           {MONTHS[selectedMonth]} {selectedYear}
-          <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--text-muted)' }}>expand_more</span>
+          <span className="material-symbols-outlined" aria-hidden="true">expand_more</span>
         </button>
-
-        <button onClick={goToNext} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>chevron_right</span>
+        <button type="button" onClick={() => moveMonth(1)} aria-label="Próximo mês">
+          <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
         </button>
-
         {!isCurrentMonth && (
-          <button onClick={() => { setSelectedMonth(now.getMonth()); setSelectedYear(now.getFullYear()); }} style={{ height: 28, borderRadius: 6, border: 'none', background: 'var(--primary)', cursor: 'pointer', padding: '0 10px', display: 'flex', alignItems: 'center', gap: 4, color: '#fff', fontWeight: 700, fontSize: '0.75rem', fontFamily: 'inherit', marginLeft: 4 }}>
+          <button type="button" onClick={() => { setSelectedMonth(now.getMonth()); setSelectedYear(now.getFullYear()); }}>
             Hoje
           </button>
         )}
       </div>
 
       {showPicker && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 8px)', left: 0, width: 300, padding: 16, background: 'var(--card-bg)', borderRadius: 16, border: '1px solid var(--border)', boxShadow: '0 12px 40px rgba(0,0,0,0.15)', zIndex: 200, animation: 'pickerDrop 0.15s ease-out' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <button onClick={() => setPickerYear(pickerYear - 1)} style={{ width: 28, height: 28, borderRadius: 6, border: 'none', background: 'var(--bg)', cursor: 'pointer', color: 'var(--text-muted)' }}>
-              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>chevron_left</span>
+        <div id="cost-month-picker" className={styles.monthPicker} role="group" aria-label="Selecionar mês e ano">
+          <div className={styles.pickerYear}>
+            <button type="button" onClick={() => setPickerYear(pickerYear - 1)} aria-label="Ano anterior">
+              <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
             </button>
-            <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-main)' }}>{pickerYear}</span>
-            <button onClick={() => setPickerYear(pickerYear + 1)} style={{ width: 28, height: 28, borderRadius: 6, border: 'none', background: 'var(--bg)', cursor: 'pointer', color: 'var(--text-muted)' }}>
-              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>chevron_right</span>
+            <strong>{pickerYear}</strong>
+            <button type="button" onClick={() => setPickerYear(pickerYear + 1)} aria-label="Próximo ano">
+              <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-            {MONTHS_SHORT.map((label, m) => {
-              const isSelected = m === selectedMonth && pickerYear === selectedYear;
-              const isCurrent = m === now.getMonth() && pickerYear === now.getFullYear();
-              return (
-                <button key={m} onClick={() => selectMonth(m)} style={{
-                  padding: '10px 4px', borderRadius: 8, border: 'none',
-                  background: isSelected ? 'var(--primary)' : 'transparent',
-                  color: isSelected ? '#fff' : isCurrent ? 'var(--primary)' : 'var(--text-main)',
-                  fontWeight: isSelected || isCurrent ? 700 : 500,
-                  fontSize: '0.85rem', cursor: 'pointer', fontFamily: 'inherit',
-                }}>{label}</button>
-              );
-            })}
+          <div className={styles.pickerMonths}>
+            {MONTHS_SHORT.map((label, month) => (
+              <button
+                type="button"
+                key={label}
+                aria-label={MONTHS[month]}
+                aria-pressed={month === selectedMonth && pickerYear === selectedYear}
+                onClick={() => {
+                  setSelectedMonth(month);
+                  setSelectedYear(pickerYear);
+                  setShowPicker(false);
+                  monthButton.current?.focus();
+                }}
+              >{label}</button>
+            ))}
           </div>
         </div>
       )}

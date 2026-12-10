@@ -170,6 +170,15 @@ try {
     await page.goto(`${origin}/?tab=custos&month=8&year=2026`, { waitUntil: 'networkidle0', timeout: 120000 });
     await page.waitForFunction(() => document.body.textContent?.includes('Folha de pagamento'));
     await page.waitForFunction(() => document.body.textContent?.includes('Aluguel sincronizado'));
+    await page.click('[aria-label="Mês de Custos"] button[aria-expanded="false"]');
+    await page.waitForSelector('[aria-label="Selecionar mês e ano"]');
+    const monthPicker = await page.$eval('[aria-label="Selecionar mês e ano"]', element => {
+      const bounds = element.getBoundingClientRect();
+      return { fits: bounds.left >= 0 && bounds.right <= innerWidth, targets: [...element.querySelectorAll('button')].every(button => button.offsetHeight >= 44) };
+    });
+    assert.deepEqual(monthPicker, { fits: true, targets: true });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[aria-label="Selecionar mês e ano"]', { hidden: true });
     assert.equal(await page.evaluate(() => document.body.textContent?.includes('Aluguel antigo do celular')), false);
     await page.click('button[aria-label="Ocultar valores"]');
     await page.waitForFunction(() => document.body.textContent?.includes('R$ ••••••'));
@@ -202,11 +211,21 @@ try {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await page.waitForFunction(() => document.body.textContent?.includes('Aluguel atualizado em outro dispositivo'));
     }
+    const selectedExpense = width === 390 ? 'Aluguel atualizado em outro dispositivo' : 'Aluguel sincronizado';
+    await page.click(`button[aria-label="Exibir detalhes de ${selectedExpense}"]`);
+    await page.waitForFunction(name => document.querySelector('#cost-details-title')?.textContent === name, {}, selectedExpense);
+    const inspector = await page.$eval('#cost-expense-details', element => {
+      const list = document.querySelector('[aria-labelledby="cost-list-title"]');
+      const adjacent = element.getBoundingClientRect().left >= list.getBoundingClientRect().right;
+      return { adjacent, masked: element.textContent.includes('R$ ••••••') };
+    });
+    assert.deepEqual(inspector, { adjacent: width === 1440, masked: true });
     await page.click('button[aria-label^="Exibir detalhes de Folha de pagamento"]');
     await page.waitForFunction(() => document.body.textContent?.includes('Pagamentos por colaborador'));
     assert.equal(await page.evaluate(() => /R\$\s*2\.500,00/.test(document.body.textContent || '')), false, 'detalhamento da folha também fica oculto');
     await page.click('button[aria-label="Mostrar valores"]');
     await page.waitForFunction(() => /R\$\s*2\.500,00/.test(document.body.textContent || ''));
+    assert.equal(await page.$eval('#cost-details-title', title => title.textContent), 'Folha de pagamento');
     const payrollRowValue = () => page.evaluate(() => {
       const row = [...document.querySelectorAll('tr.cost-main-row')]
         .find(element => element.textContent?.includes('Folha de pagamento'));
@@ -232,6 +251,8 @@ try {
         visibilityButtonRight: visibilityRect.right,
         detailLeft: detailRect.left,
         detailRight: detailRect.right,
+        detailWidth: detail.clientWidth,
+        detailScrollWidth: detail.scrollWidth,
         viewport: document.documentElement.clientWidth,
         documentWidth: document.documentElement.scrollWidth,
       };
@@ -241,7 +262,8 @@ try {
     assert.ok(layout.visibilityButtonHeight >= 44, 'olho tem alvo de toque de pelo menos 44px');
     assert.ok(layout.visibilityButtonLeft >= 0 && layout.visibilityButtonRight <= layout.viewport + 1, 'olho permanece dentro do viewport');
     assert.equal(layout.documentWidth, layout.viewport, 'página sem overflow horizontal');
-    assert.ok(layout.detailLeft >= 0 && layout.detailRight <= layout.viewport + 1, 'detalhamento permanece dentro do viewport');
+    assert.ok(layout.detailLeft >= 0 && layout.detailRight <= layout.viewport + 1, `detalhamento permanece dentro do viewport · ${JSON.stringify(layout)}`);
+    assert.ok(layout.detailScrollWidth <= layout.detailWidth + 1, 'detalhamento com texto longo quebra dentro do painel');
 
     await clickPayrollPayment(page, 'Colaborador de teste com nome longo');
     await page.waitForFunction(() => [...document.querySelectorAll('h3')].some(element => element.textContent === 'Confirmar pagamento'));

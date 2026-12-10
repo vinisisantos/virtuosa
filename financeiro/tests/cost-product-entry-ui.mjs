@@ -65,12 +65,13 @@ try {
     await page.goto(`${origin}/?tab=custos&month=8&year=2026`, { waitUntil: 'networkidle0', timeout: 120000 });
     await page.waitForFunction(() => document.body.textContent?.includes('Nova Despesa'));
     await clickButton(page, 'addNova Despesa');
-    await page.waitForSelector('input[placeholder="Ex: Aluguel, Internet..."]');
-    await page.evaluate(() => {
-      const label = [...document.querySelectorAll('label')].find(node => node.textContent?.trim() === 'Categoria');
-      label?.parentElement?.querySelector('button')?.click();
+    await page.waitForSelector('[role="dialog"] [aria-label="Categoria"]');
+    await page.locator('[aria-label="Categoria"] button[aria-expanded="false"]').click();
+    await page.$$eval('[aria-label="Categoria"] [role="radio"]', buttons => {
+      const products = buttons.find(button => button.lastElementChild?.textContent === 'Produtos');
+      if (!products) throw new Error('Categoria Produtos indisponível');
+      products.click();
     });
-    await clickButton(page, 'inventory_2Produtos');
     await page.type('input[placeholder="Ex: Compra de setembro, Fornecedor..."]', 'Compra de insumos teste');
     await page.type('input[placeholder="Nome do produto"]', 'Produto de teste');
     await page.type('input[placeholder="0,00"]', '9900');

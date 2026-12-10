@@ -12,6 +12,7 @@ import { nextCompetence, previousCompetence } from '@/lib/automatic-costs';
 // Light components — keep static
 import { CompetencySelector } from '@/components/competency-selector';
 import payrollStyles from '@/components/payroll-control.module.css';
+import costStyles from '@/components/dashboard/costs-overview.module.css';
 
 // Heavy components — load on demand per tab
 const PayrollControl = dynamic(() => import('@/components/payroll-control').then(m => ({ default: m.PayrollControl })));
@@ -40,15 +41,16 @@ function FinanceiroHome() {
   const f = useFinanceiro();
   const activeTabMeta = TABS.find(t => t.key === f.activeTab) || TABS[0];
   const paymentPeriod = nextCompetence({ month: f.competenceMonth, year: f.competenceYear });
+  const pageClass = f.activeTab === 'folha' ? payrollStyles.page : f.activeTab === 'custos' ? costStyles.page : undefined;
 
   return (
     <AuthGuard allowedRoles={['ADMINISTRADOR', 'GERENTE']} requiredPermission="financeiro" alternativePermissions={['finReembolso', 'finAdiantamento', 'finPremiacao', 'finCustos', 'finAnalise']}>
-      <div className={f.activeTab === 'folha' ? payrollStyles.page : undefined} style={{ width: '100%', minHeight: '100vh', paddingBottom: 60 }}>
+      <div className={pageClass} style={{ width: '100%', minHeight: '100vh', paddingBottom: 60 }}>
         <AppHeader activePage="financeiro" />
 
-        <main style={f.activeTab === 'folha' ? undefined : { padding: '0 20px' }}>
+        <main style={pageClass ? undefined : { padding: '0 20px' }}>
           {/* Section Header */}
-          {f.activeTab !== 'folha' && <section style={{ margin: f.activeTab === 'custos' ? '24px auto 20px' : '32px 0 24px', maxWidth: f.activeTab === 'custos' ? 1200 : undefined, display: 'flex', alignItems: 'center', gap: 14 }}>
+          {!pageClass && <section style={{ margin: '32px 0 24px', display: 'flex', alignItems: 'center', gap: 14 }}>
             <div style={{ width: 44, height: 44, borderRadius: 14, background: `${activeTabMeta.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <span className="material-symbols-outlined" style={{ fontSize: 24, color: activeTabMeta.color }}>{activeTabMeta.icon}</span>
             </div>

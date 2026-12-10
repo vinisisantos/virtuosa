@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { CostRow } from './custos-unificado';
 import type { Bill, FixedExpense } from '@/hooks/useDashboard';
 import { useCostValueFormatter } from './cost-value-visibility';
@@ -56,9 +56,16 @@ interface Props {
   canEdit: (row: CostRow) => boolean;
   onEdit: (row: CostRow) => void; onDelete: (row: CostRow) => void;
   onTogglePaid: (row: CostRow) => void; onUngroup: (row: CostRow) => void;
+  selectedRow?: CostRow;
+  onToggleDetails: (row: CostRow) => void;
+  detailsId: string;
+  inlineDetails?: ReactNode;
 }
 
-export function CostExpenseList({ rows, month, filtered, loading, error, canEdit, onEdit, onDelete, onTogglePaid, onUngroup }: Props) {
+export function CostExpenseList({
+  rows, month, filtered, loading, error, canEdit, onEdit, onDelete, onTogglePaid, onUngroup,
+  selectedRow, onToggleDetails, detailsId, inlineDetails,
+}: Props) {
   const formatAmount = useCostValueFormatter();
   const groups = useMemo(() => groupExpenseRows(rows, month), [rows, month]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -73,7 +80,15 @@ export function CostExpenseList({ rows, month, filtered, loading, error, canEdit
     setExpanded(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   }
   function actions(row: CostRow, grouped: boolean) {
+    const selected = row === selectedRow;
     return <div className={styles.actions}>
+      <button
+        type="button"
+        onClick={() => onToggleDetails(row)}
+        aria-expanded={selected}
+        aria-controls={selected ? detailsId : undefined}
+        aria-label={`${selected ? 'Recolher' : 'Exibir'} detalhes de ${row.name}`}
+      ><span className="material-symbols-outlined" aria-hidden="true">{selected ? 'expand_less' : 'chevron_right'}</span></button>
       {canEdit(row) && <button type="button" disabled={loading || Boolean(error)} onClick={() => onEdit(row)} aria-label={`Editar ${row.name}`} title="Editar"><span className="material-symbols-outlined">edit</span></button>}
       {row.source === 'bill' && <button type="button" disabled={loading || Boolean(error)} onClick={() => onTogglePaid(row)} aria-label={`${row.isPaid ? 'Desfazer pagamento de' : 'Marcar como pago:'} ${row.name}`} title={row.isPaid ? 'Desfazer pagamento' : 'Marcar como pago'}><span className="material-symbols-outlined">{row.isPaid ? 'undo' : 'check'}</span></button>}
       {(grouped || (automaticExpenseGroupKey(row.raw.unit, row.category, month) && row.raw.expenseGroupExclusions?.includes(month))) && <button type="button" disabled={loading || Boolean(error)} onClick={() => onUngroup(row)} aria-label={`${grouped ? 'Desagrupar' : 'Reagrupar'} ${row.name}`} title={grouped ? 'Retirar do grupo, mantendo a despesa' : 'Voltar ao grupo automático da categoria'}><span className="material-symbols-outlined">{grouped ? 'link_off' : 'link'}</span></button>}
@@ -108,12 +123,14 @@ export function CostExpenseList({ rows, month, filtered, loading, error, canEdit
               <div className={styles.entryValue}>{formatAmount(row.periodTotal)}</div>
               {row.raw.unit === 'SBC' && row.raw.obs && <p className={styles.entryNote}>{row.raw.obs}</p>}
               {actions(row, true)}
+              {row === selectedRow && inlineDetails && <div className={styles.inlineDetails}>{inlineDetails}</div>}
             </div>)}
           </div>}
         </> : <div className={styles.single}>
           <div className={styles.description}><strong>{first.name}</strong><small>{first.category} · {first.raw.unit || 'Unidade não informada'} · {first.recurrence === 'once' ? 'Único' : first.recurrence === 'weekly' ? 'Fixo semanal' : 'Fixo mensal'}</small><small>{first.dueInfo} · {status}</small></div>
           <div className={styles.entryValue}>{formatAmount(first.periodTotal)}{first.occurrenceCount > 1 && <small>{first.occurrenceCount} × {formatAmount(first.value)}</small>}</div>
           {actions(first, false)}
+          {first === selectedRow && inlineDetails && <div className={styles.inlineDetails}>{inlineDetails}</div>}
         </div>}
       </article>;
     })}
