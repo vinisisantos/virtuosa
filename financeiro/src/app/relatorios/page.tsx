@@ -16,6 +16,7 @@ type ReportRow = Record<string, unknown>;
 interface ReportResponse {
   data?: unknown;
   summary?: unknown;
+  crmSalesCount?: number;
   count?: number;
   error?: string;
 }
@@ -281,14 +282,14 @@ export default function RelatoriosPage() {
       const result = await res.json() as ReportResponse;
       const reportData = Array.isArray(result.data) ? result.data.filter(isRecord) : [];
 
-      if (reportData.length === 0) {
+      if (reportData.length === 0 && !result.crmSalesCount) {
         toast('Nenhum dado encontrado para o período/filtro selecionado.', 'warning');
         return;
       }
 
       // Generate PDF
       await generatePDF(report, reportData, result.summary, globalUnit);
-      toast(`Relatório "${report.label}" gerado com sucesso! (${result.count ?? reportData.length} registros)`, 'success');
+      toast(`Relatório "${report.label}" gerado com sucesso! (${(result.count ?? reportData.length) + (result.crmSalesCount ?? 0)} registros)`, 'success');
     } catch (error: unknown) {
       console.error('Report error:', error);
       toast(error instanceof Error ? error.message : 'Erro ao gerar relatório.', 'error');

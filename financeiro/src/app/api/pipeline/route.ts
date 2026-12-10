@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { CrmFinancialSaleError, crmFinancialSalesEnabled, saveCrmFinancialSale, voidCrmFinancialSale } from '@/lib/crm-financial-sale';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { AppointmentClientNameError, requireAppointmentClientName } from '@/lib/appointment-client-name';
 import { prisma } from '@/lib/db';
 import { requireUnitGuard, UnitAccessDeniedError, unitAccessDeniedResponse } from '@/lib/unit-guard';
-import { parseDateTimeRange } from '@/lib/date-filter';
+import { parseDateTimeRange, saoPauloDateKey } from '@/lib/date-filter';
 import { phoneLookupKey } from '@/lib/phone';
 import {
   EvaluationSchedulingError,
@@ -539,6 +541,30 @@ export async function POST(req: NextRequest) {
       stage: stage || 'novo_lead',
     });
     const effectiveStage = placement.stage;
+    const financialClosing = effectiveStage === 'fechado' && crmFinancialSalesEnabled(targetUnit);
+    const operationKey = financialClosing && typeof body.saleOperationId === 'string'
+      && /^[a-zA-Z0-9_-]{8,120}$/.test(body.saleOperationId)
+      ? `${guard.userId}:${body.saleOperationId}`
+      : undefined;
+    async function findReplay(db: Prisma.TransactionClient) {
+      if (!operationKey) return null;
+      const prior = await db.crmFinancialSale.findUnique({ where: { operationKey }, include: { deal: true } });
+      if (!prior) return null;
+      if (prior.voidedAt) throw new CrmFinancialSaleError('Esta venda foi cancelada. Abra um novo fechamento.');
+      if (prior.unit !== targetUnit || !(await canAccessPipelineDeal(prior.deal, ownerScope, db))) {
+        throw new CrmFinancialSaleError('Esta operação já está vinculada a outra venda.');
+      }
+      return prior.deal;
+    }
+    const replay = await findReplay(prisma);
+    if (replay) return NextResponse.json(replay);
+    async function lockOperation(tx: Prisma.TransactionClient) {
+      if (!operationKey) return null;
+      // A replay must be resolved before creating a client or modifying the deal.
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${operationKey}, 0))`;
+      return findReplay(tx);
+    }
+
     const hasSaleItemSubmission = submittedSaleItems !== undefined;
     let normalizedSale = hasSaleItemSubmission
       ? await normalizeSubmittedSaleItems({ database: prisma, unit: targetUnit, submittedItems: submittedSaleItems })
@@ -599,6 +625,7 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedPhoneKey = phoneLookupKey(contactPhone || resolvedClientName);
+    let newFinancialClient: Prisma.ClientUncheckedCreateInput | undefined;
     let resolvedClientId = typeof clientId === 'string' && clientId.trim() ? clientId.trim() : '';
 
     if (!resolvedClientId) {
@@ -639,24 +666,28 @@ export async function POST(req: NextRequest) {
       if (existingClient) {
         resolvedClientId = existingClient.id;
       } else {
-        const createdClient = await prisma.client.create({
-          data: {
-            name: resolvedClientName,
-            phone: contactPhone || null,
-            unit: targetUnit,
-            originUnit: targetUnit,
-            stage: clientStage,
-            source: referralAttribution && leadSource === NOT_LEAD_SOURCE ? 'indicacao' : leadSource,
-            ...(referralAttribution ? {
-              manualOnly: true,
-              manualOnlyPhoneKey: manualOnlyPhoneKey(contactPhone),
-            } : {}),
-            notes: notes || null,
-            arrivedAt: new Date(),
-            userId: ownerAssignedTo || guard.userId,
-          },
-        });
-        resolvedClientId = createdClient.id;
+        const clientData = {
+          name: resolvedClientName,
+          phone: contactPhone || null,
+          unit: targetUnit,
+          originUnit: targetUnit,
+          stage: clientStage,
+          source: referralAttribution && leadSource === NOT_LEAD_SOURCE ? 'indicacao' : leadSource,
+          ...(referralAttribution ? {
+            manualOnly: true,
+            manualOnlyPhoneKey: manualOnlyPhoneKey(contactPhone),
+          } : {}),
+          notes: notes || null,
+          arrivedAt: new Date(),
+          userId: ownerAssignedTo || guard.userId,
+        };
+        if (financialClosing) {
+          resolvedClientId = randomUUID();
+          newFinancialClient = { ...clientData, id: resolvedClientId };
+        } else {
+          const createdClient = await prisma.client.create({ data: clientData });
+          resolvedClientId = createdClient.id;
+        }
       }
     }
 
@@ -664,7 +695,7 @@ export async function POST(req: NextRequest) {
       if (resolvedClientId === referralAttribution.referrerClientId) {
         return NextResponse.json({ error: 'O cliente não pode indicar a si mesmo' }, { status: 400 });
       }
-      const referredClient = await prisma.client.findFirst({
+      const referredClient = newFinancialClient ?? await prisma.client.findFirst({
         where: { id: resolvedClientId, unit: targetUnit, isActive: true },
         select: { id: true },
       });
@@ -690,7 +721,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const campaignOffer = normalizedSale
+    const campaignOffer = normalizedSale && !newFinancialClient
       ? await resolveCampaignOfferForClient({
           database: prisma,
           clientId: resolvedClientId,
@@ -759,6 +790,15 @@ export async function POST(req: NextRequest) {
         : existingProcedureSelections.get(existingEntry.id) || [];
       const effectiveProcedureName = formatProcedureNames(effectiveProcedureNames);
       const updated = await prisma.$transaction(async (tx) => {
+        const prior = await lockOperation(tx);
+        if (prior) return { saved: prior, appointment: null, replay: true };
+        if (financialClosing) {
+          await tx.$queryRaw`SELECT id FROM "SalesPipeline" WHERE id = ${existingEntry.id} FOR UPDATE`;
+          const current = await tx.salesPipeline.findUnique({ where: { id: existingEntry.id }, select: { updatedAt: true, unit: true } });
+          if (current?.unit !== targetUnit || current.updatedAt.getTime() !== existingEntry.updatedAt.getTime()) {
+            throw new CrmFinancialSaleError('A oportunidade mudou enquanto a venda era registrada. Atualize o Pipeline.');
+          }
+        }
         const saved = await tx.salesPipeline.update({
           where: { id: existingEntry.id },
           data: {
@@ -832,6 +872,12 @@ export async function POST(req: NextRequest) {
         }
 
         if (effectiveStage === 'fechado') {
+          await saveCrmFinancialSale(tx, saved, {
+            procedures: effectiveProcedureNames,
+            soldAt: normalizedClosedAt,
+            actor: guard.userName,
+            operationKey,
+          });
           await suppressWhatsAppCallbacksForClosedPackage({
             db: tx,
             clientId: saved.clientId,
@@ -841,10 +887,11 @@ export async function POST(req: NextRequest) {
 
         return { saved, appointment };
       });
+      if (updated.replay) return NextResponse.json(updated.saved);
       dispatchGroupNoticeAfterCommit(updated.appointment?.evaluationGroupNoticeId);
 
       const clientStage = pipelineToClientStage[effectiveStage];
-      if (clientStage) {
+      if (clientStage && !financialClosing) {
         await prisma.client.update({
           where: { id: updated.saved.clientId },
           data: { stage: clientStage, unit: targetUnit },
@@ -894,6 +941,9 @@ export async function POST(req: NextRequest) {
     }
 
     const entry = await prisma.$transaction(async (tx) => {
+      const prior = await lockOperation(tx);
+      if (prior) return { saved: prior, appointment: null, replay: true };
+      if (newFinancialClient) await tx.client.create({ data: newFinancialClient });
       const saved = await tx.salesPipeline.create({
         data: {
           clientId: resolvedClientId,
@@ -960,6 +1010,12 @@ export async function POST(req: NextRequest) {
       }
 
       if (effectiveStage === 'fechado') {
+        await saveCrmFinancialSale(tx, saved, {
+          procedures: normalizedProcedureNames,
+          soldAt: normalizedClosedAt,
+          actor: guard.userName,
+          operationKey,
+        });
         await suppressWhatsAppCallbacksForClosedPackage({
           db: tx,
           clientId: saved.clientId,
@@ -969,10 +1025,11 @@ export async function POST(req: NextRequest) {
 
       return { saved, appointment };
     });
+    if (entry.replay) return NextResponse.json(entry.saved);
     dispatchGroupNoticeAfterCommit(entry.appointment?.evaluationGroupNoticeId);
 
     const clientStage = pipelineToClientStage[effectiveStage];
-    if (clientStage) {
+    if (clientStage && !financialClosing) {
       await prisma.client.update({
         where: { id: resolvedClientId },
         data: { stage: clientStage },
@@ -1010,6 +1067,7 @@ export async function POST(req: NextRequest) {
     if (error instanceof EvaluationSchedulingError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
+    if (error instanceof CrmFinancialSaleError) return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof SaleItemValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
@@ -1185,6 +1243,11 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Informe um valor fechado válido' }, { status: 400 });
     }
 
+    const submittedCloseDate = closedAt ? new Date(closedAt) : null;
+    if (crmFinancialSalesEnabled(existing.unit) && submittedCloseDate && !Number.isFinite(+submittedCloseDate)) {
+      return NextResponse.json({ error: 'Informe uma data de fechamento válida' }, { status: 400 });
+    }
+
     const shouldLoadExistingAppointment = Boolean(
       evaluationStartTime || requestedEvaluationClientName || (isClosing && targetStage === 'fechado' && !closedAt),
     );
@@ -1239,7 +1302,20 @@ export async function PUT(req: NextRequest) {
       data.campaignAttributionSnapshot = campaignOffer?.attribution || null;
     }
 
+    const affectsFinancialSale = crmFinancialSalesEnabled(existing.unit)
+      && (isClosingAction || existing.stage === 'fechado' && targetStage !== 'fechado' || existing.stage === 'fechado' && closedAt !== undefined);
     const updated = await prisma.$transaction(async (tx) => {
+      if (affectsFinancialSale) {
+        await tx.$queryRaw`SELECT id FROM "SalesPipeline" WHERE id = ${id} FOR UPDATE`;
+        const current = await tx.salesPipeline.findUnique({ where: { id }, select: { unit: true, updatedAt: true } });
+        if (current?.unit !== existing.unit || current.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+          throw new CrmFinancialSaleError('A oportunidade foi atualizada. Reabra o fechamento para revisar os valores.');
+        }
+        if (existing.stage === 'fechado' && targetStage !== 'fechado' && !isDiscard
+          && await tx.crmFinancialSale.findFirst({ where: { pipelineDealId: id, voidedAt: null }, select: { pipelineDealId: true } })) {
+          throw new CrmFinancialSaleError('Cancele a venda no CRM antes de reabrir a oportunidade.');
+        }
+      }
       const saved = await tx.salesPipeline.update({ where: { id }, data });
       if (referralAttribution) await attachReferralToSale(tx, {
         saleId: saved.id,
@@ -1306,6 +1382,21 @@ export async function PUT(req: NextRequest) {
         });
       }
 
+      if (affectsFinancialSale && saved.stage === 'fechado') {
+        const saleDateChanged = submittedCloseDate && (
+          existing.stage !== 'fechado' || !existing.closedAt
+          || saoPauloDateKey(submittedCloseDate) !== saoPauloDateKey(existing.closedAt)
+        );
+        await saveCrmFinancialSale(tx, saved, {
+          procedures: nextProcedureNames,
+          alreadyClosed: existing.stage === 'fechado',
+          soldAt: saleDateChanged ? submittedCloseDate : undefined,
+          actor: guard.userName,
+        });
+      } else if (affectsFinancialSale) {
+        await voidCrmFinancialSale(tx, saved, guard.userName);
+      }
+
       if (targetStage === 'fechado') {
         await suppressWhatsAppCallbacksForClosedPackage({
           db: tx,
@@ -1319,7 +1410,7 @@ export async function PUT(req: NextRequest) {
     dispatchGroupNoticeAfterCommit(updated.appointment?.evaluationGroupNoticeId);
 
     // ── Sync Client stage when pipeline moves ──
-    if (effectiveStage && existing.clientId) {
+    if (effectiveStage && existing.clientId && !(affectsFinancialSale && updated.saved.stage === 'fechado')) {
       const clientStage = pipelineToClientStage[effectiveStage];
       if (clientStage) {
         await prisma.client.update({
@@ -1377,6 +1468,7 @@ export async function PUT(req: NextRequest) {
     if (error instanceof EvaluationSchedulingError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
+    if (error instanceof CrmFinancialSaleError) return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof SaleItemValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
@@ -1405,14 +1497,22 @@ export async function DELETE(req: NextRequest) {
     return unitAccessDeniedResponse();
   }
 
-  await prisma.$transaction(async (tx) => {
+  const removed = await prisma.$transaction(async (tx) => {
+    if (crmFinancialSalesEnabled(existing.unit)) {
+      await tx.$queryRaw`SELECT id FROM "SalesPipeline" WHERE id = ${id} FOR UPDATE`;
+      if (await tx.crmFinancialSale.findUnique({ where: { pipelineDealId: id }, select: { pipelineDealId: true } })) {
+        return false;
+      }
+    }
     const holds = await tx.pipelineCommercialHold.findMany({ where: { dealId: id }, select: { conversationId: true } });
     const ids = holds.map((hold) => hold.conversationId);
     if (ids.length) await tx.$queryRaw`SELECT id FROM "WhatsAppConversation" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
     // Só a pausa deste negócio é retirada; pausas de outros negócios permanecem.
     await tx.salesPipeline.delete({ where: { id } });
     await refreshCommercialPauses(tx, ids);
+    return true;
   });
+  if (!removed) return NextResponse.json({ error: "Esta venda está no financeiro. Ajuste ou cancele o fechamento pelo CRM." }, { status: 409 });
 
   // Reset client stage to 'entrada' when pipeline entry is removed
   if (existing.clientId) {

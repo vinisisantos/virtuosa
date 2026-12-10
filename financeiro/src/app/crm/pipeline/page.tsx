@@ -865,6 +865,7 @@ export default function PipelinePage() {
           stageId: addStageId,
           pipelineId: pipeline.id,
           unit: addUnit || globalUnit || pipeline.unit,
+          ...(isClosedStage && (addUnit || globalUnit || pipeline.unit) === "SBC" ? { saleOperationId: addReferralKey } : {}),
           forceDuplicateName,
           forceDuplicatePhone: options.forceDuplicatePhone === true,
           forceScheduleConflict,

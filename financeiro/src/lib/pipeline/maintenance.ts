@@ -1,3 +1,4 @@
+import { crmFinancialSalesEnabled } from '@/lib/crm-financial-sale';
 import { prisma } from '@/lib/db';
 import { phoneLookupKey } from '@/lib/phone';
 import { pipelineStageKeyFromName } from '@/lib/pipeline/stages';
@@ -67,6 +68,9 @@ export async function syncPipelinePlacementsFromClientUnits(
   const deals = await prisma.salesPipeline.findMany({
     where: {
       clientId: { not: '' },
+      ...(crmFinancialSalesEnabled("SBC") ? {
+        NOT: [{ unit: "SBC", stage: "fechado" }, { crmFinancialSale: { isNot: null } }],
+      } : {}),
     },
     select: {
       id: true,

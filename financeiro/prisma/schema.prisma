@@ -424,6 +424,8 @@ model Client {
   referralsMade       ClientReferral[] @relation("ClientReferralReferrer")
   referralsReceived   ClientReferral[] @relation("ClientReferralReferred")
 
+  crmFinancialSales  CrmFinancialSale[]
+
   @@index([name])
   @@index([unit])
   @@index([originUnit])
@@ -958,6 +960,8 @@ model SalesPipeline {
   saleItems                   PipelineSaleItem[]
   referral                    ClientReferral?
 
+  crmFinancialSale            CrmFinancialSale?
+
   @@index([stage])
   @@index([clientId])
   @@index([assignedTo])
@@ -966,6 +970,26 @@ model SalesPipeline {
   @@index([pipelineId])
   @@index([stageId])
   @@index([unit, commercialStatus, nextContactAt])
+}
+
+model CrmFinancialSale {
+  pipelineDealId     String        @id
+  clientId           String
+  clientName         String
+  unit               String
+  soldAt             DateTime
+  totalCents         BigInt
+  items              Json
+  operationKey       String?       @unique
+  externalReference  String?       @unique
+  voidedAt           DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  deal               SalesPipeline @relation(fields: [pipelineDealId], references: [id], onDelete: Restrict)
+  client             Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+
+  @@index([unit, voidedAt, soldAt])
+  @@index([clientId, unit, soldAt])
 }
 
 model PipelineCommercialHold {

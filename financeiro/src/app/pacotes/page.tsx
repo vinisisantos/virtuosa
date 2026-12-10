@@ -1,6 +1,8 @@
 'use client';
 import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppHeader } from '@/components/app-header';
+import { CrmFinancialSalesPanel } from '@/components/finance/crm-financial-sales-panel';
+import { saoPauloDateKey } from '@/lib/date-filter';
 import { useGlobalUnit } from '@/contexts/UnitContext';
 import { useServiceCatalog } from '@/hooks/useServiceCatalog';
 import AuthGuard from '@/components/auth-guard';
@@ -317,6 +319,8 @@ export default function PacotesPage() {
             </AdminPrimaryAction>
           )}
         />
+
+        {globalUnit === "SBC" && <CrmFinancialSalesPanel month={saoPauloDateKey().slice(0, 7)} />}
 
         {/* KPIs */}
         <AdminKpiGrid

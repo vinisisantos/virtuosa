@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { NextRequest } from "next/server";
 
 import { prisma } from "@/lib/db";
@@ -206,6 +207,7 @@ export function isDealVisibleViaPipelineHandoff(
 export async function filterDealsByPipelineOwnerScope<T extends PipelineDealForOwner>(
   deals: T[],
   scope: PipelineOwnerScope | null,
+  database: Pick<Prisma.TransactionClient, "client"> = prisma,
 ): Promise<T[]> {
   if (!scope) return deals;
   if (!scope.ownerUserId) return [];
@@ -213,7 +215,7 @@ export async function filterDealsByPipelineOwnerScope<T extends PipelineDealForO
 
   const clientIds = [...new Set(deals.map((deal) => deal.clientId).filter(Boolean))];
   const clients = clientIds.length
-    ? await prisma.client.findMany({
+    ? await database.client.findMany({
         where: { id: { in: clientIds } },
         select: { id: true, phone: true },
       })
@@ -242,8 +244,9 @@ export async function filterDealsByPipelineOwnerScope<T extends PipelineDealForO
 export async function canAccessPipelineDeal(
   deal: PipelineDealForOwner,
   scope: PipelineOwnerScope | null,
+  database: Pick<Prisma.TransactionClient, "client"> = prisma,
 ) {
   if (!scope) return true;
-  const visible = await filterDealsByPipelineOwnerScope([deal], scope);
+  const visible = await filterDealsByPipelineOwnerScope([deal], scope, database);
   return visible.length > 0;
 }

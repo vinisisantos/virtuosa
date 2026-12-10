@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { AppHeader } from '@/components/app-header';
 import AuthGuard from '@/components/auth-guard';
+import { CrmFinancialSalesPanel } from '@/components/finance/crm-financial-sales-panel';
 import { toast } from '@/components/toast';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -403,6 +404,7 @@ export default function FichaPacientePage() {
         </div>
 
         {/* ═══ TAB: Informações ═══ */}
+        {tab === 'info' && client.unit === 'SBC' && <CrmFinancialSalesPanel key={client.id} clientId={client.id} />}
         {tab === 'info' && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
             {/* Personal Info — mobile-first card */}

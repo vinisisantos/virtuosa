@@ -5,6 +5,7 @@ import { AppHeader } from '@/components/app-header';
 import AuthGuard from '@/components/auth-guard';
 import { useDashboard, MONTHS, UNITS, fmt, cardS, Tab } from '@/hooks/useDashboard';
 import dynamic from 'next/dynamic';
+import { CrmFinancialSalesPanel } from '@/components/finance/crm-financial-sales-panel';
 import { isManualRevenue, isRevenuePending } from '@/lib/revenue';
 
 // Code-split: each tab loads its component on demand
@@ -151,6 +152,7 @@ function Skeleton({ width = '100%', height = 20, radius = 8 }: { width?: string 
 
 export default function DashboardPage() {
   const d = useDashboard();
+  const crmCompetence = `${d.selectedYear}-${String(d.selectedMonth + 1).padStart(2, "0")}`;
   const [rankingTab, setRankingTab] = useState('Todas');
   const [procSearch, setProcSearch] = useState('');
   const [clientSearch, setClientSearch] = useState('');
@@ -241,6 +243,9 @@ export default function DashboardPage() {
           })()}
 
           {/* ── Dashboard Overview ── */}
+          {d.selectedUnit === "SBC" && (d.activeTab === "dashboard" || d.activeTab === "sales") && (
+            <CrmFinancialSalesPanel key={`${crmCompetence}-${d.activeTab}`} month={crmCompetence} summary={d.activeTab === "dashboard"} />
+          )}
           {d.activeTab==='dashboard'&&(
             <div>
               {/* Compact Welcome Line */}

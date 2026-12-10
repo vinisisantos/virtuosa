@@ -1,3 +1,4 @@
+import { CrmFinancialSaleError, crmFinancialSalesEnabled, saveCrmFinancialSale, voidCrmFinancialSale } from "@/lib/crm-financial-sale";
 import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
 import { after, NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
@@ -233,7 +234,15 @@ async function syncPipelineFromEvaluationStatus(params: {
   if (params.status !== "fechou_pacote" && params.status !== "nao_fechou") return null;
 
   const pipelineDealId = getPipelineDealIdFromEvaluationNotes(params.evaluation.notes);
-  if (!pipelineDealId) return null;
+  const requiresFinancialLink = params.status === "fechou_pacote" && crmFinancialSalesEnabled(params.evaluation.unit);
+  if (requiresFinancialLink && pipelineDealId) {
+    await params.db.$queryRaw`SELECT id FROM "SalesPipeline" WHERE id = ${pipelineDealId} FOR UPDATE`;
+  }
+  const invalidLink = () => {
+    if (requiresFinancialLink) throw new CrmFinancialSaleError("Vincule a avaliação a uma oportunidade de São Bernardo antes de fechar o pacote.");
+    return null;
+  };
+  if (!pipelineDealId) return invalidLink();
 
   const deal = await params.db.salesPipeline.findUnique({
     where: { id: pipelineDealId },
@@ -251,7 +260,7 @@ async function syncPipelineFromEvaluationStatus(params: {
       source: true,
     },
   });
-  if (!deal || deal.unit !== params.evaluation.unit) return null;
+  if (!deal || deal.unit !== params.evaluation.unit) return invalidLink();
 
   const assignedUserId = getEvaluationAssignedUserIdFromNotes(params.evaluation.notes);
   const assignedUser = assignedUserId
@@ -325,6 +334,16 @@ async function syncPipelineFromEvaluationStatus(params: {
 
   if (params.status === "fechou_pacote" && classifiedSaleItems) {
     await replacePipelineSaleItems(params.db, updatedDeal.id, classifiedSaleItems);
+  }
+
+  if (params.status === "fechou_pacote") {
+    await saveCrmFinancialSale(params.db, updatedDeal, {
+      procedures: params.procedureNames ?? [],
+      alreadyClosed: deal.stage === "fechado",
+      actor: params.userName,
+    });
+  } else {
+    await voidCrmFinancialSale(params.db, updatedDeal, params.userName);
   }
 
   if (params.status === "fechou_pacote" && params.procedureNames?.length) {
@@ -563,6 +582,14 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Informe o valor fechado do pacote." }, { status: 400 });
       }
 
+      if (hasStatus && crmFinancialSalesEnabled(latest.unit) && isClosedPackageEvaluationStatus(latest.status)
+        && status !== "fechou_pacote" && status !== "nao_fechou") {
+        const linkedDeal = getPipelineDealIdFromEvaluationNotes(latest.notes);
+        if (linkedDeal && await tx.crmFinancialSale.findUnique({ where: { pipelineDealId: linkedDeal }, select: { pipelineDealId: true } })) {
+          throw new CrmFinancialSaleError("Ajuste ou cancele a venda antes de mudar o status da avaliação.");
+        }
+      }
+
       const scheduleChanged = Boolean(requestedStartTime && requestedStartTime.getTime() !== latest.startTime.getTime());
       if (scheduleChanged) requireAppointmentClientName(evaluationClientName ?? latest.clientName);
       const shouldResetConfirmation = scheduleChanged && !hasStatus && isConfirmedEvaluationStatus(latest.status);
@@ -754,6 +781,7 @@ export async function PATCH(req: NextRequest) {
     if (error instanceof EvaluationSchedulingError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
+    if (error instanceof CrmFinancialSaleError) return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof SaleItemValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }

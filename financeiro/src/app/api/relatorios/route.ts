@@ -1,3 +1,5 @@
+import { crmFinancialSalesEnabled } from "@/lib/crm-financial-sale";
+import { formatCurrency } from "@/lib/currency";
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { calculatePayrollTotal } from '@/lib/payroll-adjustments';
@@ -362,9 +364,29 @@ export async function GET(req: NextRequest) {
         const packages = await (prisma as any).package.findMany({ where: pkgWhere });
         const totalVendas = packages.reduce((s: number, p: any) => s + p.totalValue, 0);
         const totalPago = packages.reduce((s: number, p: any) => s + p.paidValue, 0);
+        const canReportSales = guard.isAdmin || guard.permissions?.dashboardRelatorios;
+        const crmSales = crmFinancialSalesEnabled(unitFilter) && canReportSales
+          ? await prisma.crmFinancialSale.aggregate({
+              where: {
+                unit: "SBC", voidedAt: null,
+                soldAt: startDate && endDate ? {
+                  gte: new Date(dateFrom + 'T00:00:00-03:00'),
+                  lt: new Date(new Date(dateTo + 'T00:00:00-03:00').getTime() + 86_400_000),
+                } : undefined,
+              },
+              _sum: { totalCents: true }, _count: true,
+            })
+          : null;
         return NextResponse.json({
           success: true, type, count: packages.length,
-          summary: { totalVendas, totalPago, totalPendente: totalVendas - totalPago, totalPackages: packages.length },
+          summary: {
+            totalVendas, totalPago, totalPendente: totalVendas - totalPago, totalPackages: packages.length,
+            ...(crmSales ? {
+              'Faturamento contratado no CRM': formatCurrency(Number(crmSales._sum.totalCents ?? 0) / 100),
+              'Vendas do CRM sem baixa informada': crmSales._count,
+            } : {}),
+          },
+          ...(crmSales ? { crmSalesCount: crmSales._count } : {}),
           data: packages,
         });
       }
