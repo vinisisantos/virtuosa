@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db';
 import { sendPushToAll } from '@/lib/push';
 import { requireUnitGuard, UnitAccessDeniedError, unitAccessDeniedResponse } from '@/lib/unit-guard';
 import { canAccessOrders, validateRecognizedOrderMutation } from '@/lib/automatic-costs';
+import { applyOrderEdit, automaticCostAudit, OrderEditConflict, type OrderEdit } from '@/lib/sbc-order-costs';
+import type { Order, Prisma } from '@prisma/client';
 
 /* ─── Field label map for UI-friendly audit ─── */
 const FIELD_LABELS: Record<string, string> = {
@@ -18,16 +20,16 @@ async function createAuditLogs(opts: {
   actorId?: string; actorName: string; approverId?: string; approverName?: string;
   productName: string; batchNumber?: number | null; unit?: string | null;
   changes: { field: string; oldValue: string | null; newValue: string | null }[];
-}) {
+}, db: Pick<Prisma.TransactionClient, 'orderAuditLog'> = prisma) {
   const { orderId, approvalId, action, reason, actorId, actorName, approverId, approverName, productName, batchNumber, unit, changes } = opts;
   if (changes.length === 0) {
     // No specific field changes — log as a general entry
-    await prisma.orderAuditLog.create({
+    await db.orderAuditLog.create({
       data: { orderId, approvalId, action, reason, actorId, actorName, approverId, approverName, productName, batchNumber, unit },
     });
     return;
   }
-  await prisma.orderAuditLog.createMany({
+  await db.orderAuditLog.createMany({
     data: changes.map(c => ({
       orderId, approvalId, action, field: c.field, oldValue: c.oldValue, newValue: c.newValue,
       reason, actorId, actorName, approverId, approverName, productName, batchNumber, unit,
@@ -36,10 +38,10 @@ async function createAuditLogs(opts: {
 }
 
 /* ─── Helper: compute field-level changes ─── */
-function computeChanges(currentOrder: any, updateFields: Record<string, any>): { field: string; oldValue: string | null; newValue: string | null }[] {
+function computeChanges(currentOrder: Order, updateFields: OrderEdit): { field: string; oldValue: string | null; newValue: string | null }[] {
   const changes: { field: string; oldValue: string | null; newValue: string | null }[] = [];
   for (const [key, newVal] of Object.entries(updateFields)) {
-    const oldVal = currentOrder[key];
+    const oldVal = currentOrder[key as keyof Order];
     const oldStr = oldVal !== null && oldVal !== undefined ? String(oldVal) : null;
     const newStr = newVal !== null && newVal !== undefined ? String(newVal) : null;
     if (oldStr !== newStr) {
@@ -187,7 +189,7 @@ export async function PUT(request: NextRequest) {
           throw e;
         }
 
-        const updateFields: Record<string, any> = {};
+        const updateFields: OrderEdit = {};
         if (productName !== undefined && productName !== currentOrder.productName) updateFields.productName = productName;
         if (quantity !== undefined && Number(quantity) !== currentOrder.quantity) updateFields.quantity = Number(quantity);
         if (urgency !== undefined && urgency !== currentOrder.urgency) updateFields.urgency = urgency;
@@ -212,7 +214,7 @@ export async function PUT(request: NextRequest) {
           isRecognized: Boolean(currentOrder.costRecognizedAt),
           nextStatus: typeof updateFields.status === 'string' ? updateFields.status : currentOrder.status,
           nextTotalPrice: Object.prototype.hasOwnProperty.call(updateFields, 'totalPrice')
-            ? updateFields.totalPrice as number | null
+            ? updateFields.totalPrice ?? null
             : currentOrder.totalPrice,
         });
         if (mutationValidationMessage) {
@@ -233,25 +235,29 @@ export async function PUT(request: NextRequest) {
         const effectiveCanEditDirect = canEditDirect || (changes.length > 0 && nonStatusChanges.length === 0);
 
         if (effectiveCanEditDirect) {
-            await prisma.order.update({ where: { id }, data: updateFields });
-            const approval = await prisma.orderApproval.create({
-                data: {
-                    orderId: id, requesterId: userId || null, requesterName: actor,
-                    changeType: 'direct_edit', changeData: JSON.stringify(updateFields),
-                    description: changeDescription, reason: reason || null, status: 'direto',
-                    reviewedBy: userId || null, reviewedByName: actor, reviewedAt: new Date(),
-                    unit: currentOrder.unit,
-                },
-            });
-            await createAuditLogs({
-                orderId: id, approvalId: approval.id, action: 'alteracao_direta', reason: reason || undefined,
-                actorId: userId, actorName: actor, productName: currentOrder.productName,
-                batchNumber: currentOrder.batchNumber, unit: currentOrder.unit, changes,
+            const order = await prisma.$transaction(async tx => {
+                const updatedOrder = await applyOrderEdit(tx, currentOrder, updateFields);
+                const approval = await tx.orderApproval.create({
+                    data: {
+                        orderId: id, requesterId: userId || null, requesterName: actor,
+                        changeType: 'direct_edit', changeData: JSON.stringify(updateFields),
+                        description: changeDescription, reason: reason || null, status: 'direto',
+                        reviewedBy: userId || null, reviewedByName: actor, reviewedAt: new Date(),
+                        unit: currentOrder.unit,
+                    },
+                });
+                await createAuditLogs({
+                    orderId: id, approvalId: approval.id, action: 'alteracao_direta', reason: reason || undefined,
+                    actorId: userId, actorName: actor, productName: currentOrder.productName,
+                    batchNumber: currentOrder.batchNumber, unit: currentOrder.unit,
+                    changes: [...changes, ...automaticCostAudit(currentOrder.costRecognizedAt, updatedOrder.costRecognizedAt)],
+                }, tx);
+                return { id, costRecognizedAt: updatedOrder.costRecognizedAt };
             });
             const pushBody = `${actor} alterou diretamente: ${currentOrder.productName}`;
             sendPushToAll('📦 Pedido Atualizado', pushBody, userId, currentOrder.unit).catch(() => {});
             notifyPedidosUsers('📦 Pedido Atualizado', `${actor} alterou o pedido "${currentOrder.productName}" diretamente.`, 'inventory_2', 'info', '/pedidos', currentOrder.unit || undefined, userId).catch(() => {});
-            return NextResponse.json({ success: true });
+            return NextResponse.json({ success: true, order });
         }
 
         const approval = await prisma.orderApproval.create({
@@ -273,6 +279,7 @@ export async function PUT(request: NextRequest) {
 
         return NextResponse.json({ success: false, pendingApproval: true, message: 'Solicitação enviada para aprovação.' });
     } catch (err) {
+        if (err instanceof OrderEditConflict) return NextResponse.json({ error: err.message }, { status: 409 });
         console.error('PUT order error:', err);
         return NextResponse.json({ error: 'Erro ao atualizar pedido' }, { status: 500 });
     }

@@ -7,20 +7,8 @@ import {
 import { prisma } from '@/lib/db';
 import { sendPushToAll } from '@/lib/push';
 import { canApproveOrderChanges, validateRecognizedOrderMutation } from '@/lib/automatic-costs';
+import { applyOrderEdit, automaticCostAudit, OrderEditConflict, type OrderEdit } from '@/lib/sbc-order-costs';
 import type { Prisma } from '@prisma/client';
-
-type ApprovedOrderUpdate = Pick<Prisma.OrderUncheckedUpdateInput,
-  | 'productName'
-  | 'quantity'
-  | 'urgency'
-  | 'status'
-  | 'notes'
-  | 'unitPrice'
-  | 'totalPrice'
-  | 'unit'
-  | 'estimatedArrival'
-  | 'sourceUrl'
->;
 
 /* ─── Helper: notify users with specific permission ─── */
 async function notifyUsersWithPerm(
@@ -142,7 +130,7 @@ export async function PUT(request: NextRequest) {
     if (action === 'aprovar') {
       // Apply changes to the order
       const changeData = JSON.parse(approval.changeData) as Record<string, unknown>;
-      const updateData: ApprovedOrderUpdate = {};
+      const updateData: OrderEdit = {};
       if (typeof changeData.productName === 'string') updateData.productName = changeData.productName;
       if (changeData.quantity !== undefined) updateData.quantity = Number(changeData.quantity);
       if (typeof changeData.urgency === 'string') updateData.urgency = changeData.urgency;
@@ -162,20 +150,12 @@ export async function PUT(request: NextRequest) {
         isRecognized: Boolean(currentOrder.costRecognizedAt),
         nextStatus: typeof updateData.status === 'string' ? updateData.status : currentOrder.status,
         nextTotalPrice: Object.prototype.hasOwnProperty.call(updateData, 'totalPrice')
-          ? updateData.totalPrice as number | null
+          ? updateData.totalPrice ?? null
           : currentOrder.totalPrice,
       });
       if (mutationValidationMessage) {
         return NextResponse.json({ error: mutationValidationMessage }, { status: 409 });
       }
-
-      await prisma.order.update({ where: { id: approval.orderId }, data: updateData });
-
-      // Mark approval as approved
-      await prisma.orderApproval.update({
-        where: { id: approvalId },
-        data: { status: 'aprovado', reviewedBy: userId, reviewedByName: userName || 'Aprovador', reviewedAt: new Date() },
-      });
 
       // Audit logs: one per changed field
       const changes: { field: string; oldValue: string | null; newValue: string | null }[] = [];
@@ -185,14 +165,23 @@ export async function PUT(request: NextRequest) {
         changes.push({ field: key, oldValue: oldVal != null ? String(oldVal) : null, newValue: newVal != null ? String(newVal) : null });
       }
 
-      await prisma.orderAuditLog.createMany({
-        data: (changes.length > 0 ? changes : [{ field: null, oldValue: null, newValue: null }]).map(c => ({
-          orderId: approval.orderId, approvalId: approval.id, action: 'alteracao_aprovada',
-          field: c.field, oldValue: c.oldValue, newValue: c.newValue, reason: reason || null,
-          actorId: approval.requesterId, actorName: approval.requesterName,
-          approverId: userId, approverName: userName || 'Aprovador',
-          productName, batchNumber: currentOrder.batchNumber, unit: currentOrder.unit,
-        })),
+      await prisma.$transaction(async tx => {
+        const reviewed = await tx.orderApproval.updateMany({
+          where: { id: approvalId, status: 'pendente' },
+          data: { status: 'aprovado', reviewedBy: userId, reviewedByName: userName || 'Aprovador', reviewedAt: new Date() },
+        });
+        if (reviewed.count !== 1) throw new OrderEditConflict();
+        const updatedOrder = await applyOrderEdit(tx, currentOrder, updateData);
+        changes.push(...automaticCostAudit(currentOrder.costRecognizedAt, updatedOrder.costRecognizedAt));
+        await tx.orderAuditLog.createMany({
+          data: (changes.length > 0 ? changes : [{ field: null, oldValue: null, newValue: null }]).map(c => ({
+            orderId: approval.orderId, approvalId: approval.id, action: 'alteracao_aprovada',
+            field: c.field, oldValue: c.oldValue, newValue: c.newValue, reason: reason || null,
+            actorId: approval.requesterId, actorName: approval.requesterName,
+            approverId: userId, approverName: userName || 'Aprovador',
+            productName, batchNumber: currentOrder.batchNumber, unit: currentOrder.unit,
+          })),
+        });
       });
 
       // Notifications
@@ -203,10 +192,11 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ success: true, message: 'Aprovação concedida e alterações aplicadas.' });
     } else {
       // Reject
-      await prisma.orderApproval.update({
-        where: { id: approvalId },
+      const reviewed = await prisma.orderApproval.updateMany({
+        where: { id: approvalId, status: 'pendente' },
         data: { status: 'recusado', reviewedBy: userId, reviewedByName: userName || 'Aprovador', reviewedAt: new Date() },
       });
+      if (reviewed.count !== 1) throw new OrderEditConflict();
 
       // Audit log
       await prisma.orderAuditLog.create({
@@ -226,6 +216,7 @@ export async function PUT(request: NextRequest) {
     }
   } catch (err) {
     if (err instanceof UnitAccessDeniedError) return unitAccessDeniedResponse(err);
+    if (err instanceof OrderEditConflict) return NextResponse.json({ error: err.message }, { status: 409 });
     console.error('PUT approval error:', err);
     return NextResponse.json({ error: 'Erro ao processar aprovação' }, { status: 500 });
   }

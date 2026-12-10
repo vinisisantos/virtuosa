@@ -140,6 +140,10 @@ export function useOrders() {
       if (!res.ok) {
         setOrders(prevOrders);
         toast(data?.error || 'Não foi possível atualizar o status.', 'error');
+      } else if (data.order) {
+        setOrders(previous => previous.map(order => order.id === id
+          ? { ...order, costRecognizedAt: data.order.costRecognizedAt }
+          : order));
       }
     } catch { fetchOrders(); }
   };

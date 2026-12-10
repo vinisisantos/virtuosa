@@ -160,7 +160,9 @@ function costStatus(row: CostRow) {
 }
 
 function automaticCostLabel(row: CostRow) {
-  return row.source === 'automatic-payroll' ? 'Automático · Folha' : 'Automático · Férias';
+  if (row.source === 'automatic-payroll') return 'Automático · Folha';
+  if (row.source === 'automatic-products') return 'Automático · Pedidos';
+  return 'Automático · Férias';
 }
 
 function CostStatus({ row }: { row: CostRow }) {
@@ -927,7 +929,7 @@ export function CustosUnificado({
     if (productOrders.length > 0 && productOrdersTotal > 0) {
       rows.push({
         id: `automatic-products-${selectedMonthKey}`,
-        name: 'Pedidos de produtos',
+        name: d.selectedUnit === 'SBC' ? 'Pedidos' : 'Pedidos de produtos',
         value: productOrdersTotal,
         periodTotal: productOrdersTotal,
         occurrenceCount: 1,
@@ -1462,7 +1464,8 @@ export function CustosUnificado({
   const totalPago = costRows.reduce((sum, row) => sum + row.paidPortion, 0);
   const totalLancado = costRows.reduce((sum, row) => sum + row.recognizedPortion, 0);
   const totalDespesas = totalPendente + totalPago + totalLancado;
-  const displayedExpenseRows = costRows.filter(row => !isProductExpenseCategory(row.category));
+  const displayedExpenseRows = costRows.filter(row => !isProductExpenseCategory(row.category)
+    || (d.selectedUnit === 'SBC' && row.source === 'automatic-products'));
   const automaticExpenseRows = displayedExpenseRows.filter(row => row.source.startsWith('automatic-'));
   const manualExpenseRows = displayedExpenseRows.filter(row => !row.source.startsWith('automatic-'));
   const totalAutomatic = costRows.reduce((sum, row) => row.source.startsWith('automatic-') ? sum + row.periodTotal : sum, 0);
