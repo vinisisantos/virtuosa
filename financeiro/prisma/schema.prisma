@@ -426,6 +426,7 @@ model Client {
   referralsReceived   ClientReferral[] @relation("ClientReferralReferred")
 
   crmFinancialSales  CrmFinancialSale[]
+  sbcIcmsProfile      SbcPatientIcmsProfile?
 
   @@index([name])
   @@index([unit])
@@ -436,6 +437,12 @@ model Client {
   @@index([unit, isActive, arrivedAt])
   @@index([unit, isActive, createdAt])
   @@index([manualOnlyPhoneKey])
+}
+
+model SbcPatientIcmsProfile {
+  clientId       String @id
+  taxpayerStatus String
+  client         Client @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 }
 
 model ClientReferral {

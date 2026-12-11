@@ -3,6 +3,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { AppHeader } from '@/components/app-header';
 import AuthGuard from '@/components/auth-guard';
 import { CrmFinancialSalesPanel } from '@/components/finance/crm-financial-sales-panel';
+import { SbcPatientIcmsCard } from '@/components/sbc-patient-icms-card';
+import { isSbcPatientIcmsStatus, type SbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-status';
 import { toast } from '@/components/toast';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -67,6 +69,7 @@ export default function FichaPacientePage() {
   const params = useParams();
   const clientId = params.id as string;
   const [client, setClient] = useState<Client | null>(null);
+  const [sbcIcmsStatus, setSbcIcmsStatus] = useState<SbcPatientIcmsStatus | null>();
   const [packages, setPackages] = useState<Package[]>([]);
   const [activePkg, setActivePkg] = useState<Package | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -141,10 +144,13 @@ export default function FichaPacientePage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const cRes = await fetch(`/api/clients?id=${clientId}`);
+      const cRes = await fetch(`/api/clients?id=${clientId}&includePatientIcms=1`);
       const cData = await cRes.json();
       const found: Client | null = (cData.clients || [])[0] || null;
       setClient(found);
+      setSbcIcmsStatus(cData.sbcIcmsStatus === null || isSbcPatientIcmsStatus(cData.sbcIcmsStatus)
+        ? cData.sbcIcmsStatus
+        : undefined);
 
       const pRes = await fetch(`/api/packages?search=${found?.name || ''}`);
       const pData = await pRes.json();
@@ -449,6 +455,10 @@ export default function FichaPacientePage() {
                   {client.cep && <><br />CEP: {client.cep}</>}
                 </div>
               </div>
+
+              {client.unit === 'SBC' && sbcIcmsStatus !== undefined && (
+                <SbcPatientIcmsCard key={client.id} clientId={client.id} initialStatus={sbcIcmsStatus} />
+              )}
 
               {/* Orçamento/Procedimentos */}
               {procedures.length > 0 && (

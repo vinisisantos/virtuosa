@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { getAuthFromRequest, hasPermission } from '@/lib/auth';
+import { isSbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-status';
+import { saveSbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-profile';
 import { requireUnitGuard, UnitAccessDeniedError, unitAccessDeniedResponse } from '@/lib/unit-guard';
 import { parseDateTimeRange } from '@/lib/date-filter';
 import { normalizeCampaignNameForWrite } from '@/lib/campaign-labels';
 import { cancelManualOnlyAutomationQueues, manualOnlyPhoneKey } from '@/lib/manual-only-contact';
+
+async function canAccessPatientIcms(req: NextRequest, unit: string) {
+  if (unit !== 'SBC') return false;
+  const user = await getAuthFromRequest(req);
+  return !!user && (hasPermission(user, 'dashboardVendas') || hasPermission(user, 'admin'));
+}
 
 /* GET — List clients with search + pagination */
 export async function GET(req: NextRequest) {
@@ -24,6 +33,16 @@ export async function GET(req: NextRequest) {
       // UNIT GUARD: Validate record belongs to user's unit
       if (!guard.isAdmin && client.unit !== guard.userUnit) {
         return NextResponse.json({ error: 'Acesso negado' }, { status: 403 });
+      }
+      if (url.searchParams.get('includePatientIcms') === '1' && await canAccessPatientIcms(req, client.unit)) {
+        const profile = await prisma.sbcPatientIcmsProfile.findFirst({
+          where: { clientId: client.id, client: { unit: 'SBC' } },
+          select: { taxpayerStatus: true },
+        });
+        return NextResponse.json({
+          clients: [client], total: 1, page: 1, limit: 1,
+          sbcIcmsStatus: profile?.taxpayerStatus ?? null,
+        });
       }
       return NextResponse.json({ clients: [client], total: 1, page: 1, limit: 1 });
     }
@@ -109,9 +128,17 @@ export async function POST(req: NextRequest) {
             cep, estado, cidade, bairro, rua, numero, complemento, pais,
             quoteValue, quoteData, paymentMethod, installments, closingDate,
             campaignName, campaignAttribution, arrivedAt,
-            force } = body;
+            force, sbcIcmsStatus } = body;
 
     if (!name) return NextResponse.json({ error: 'Nome obrigatório' }, { status: 400 });
+
+    const targetUnit = guard.createUnit(body.unit);
+    if (sbcIcmsStatus != null) {
+      if (!await canAccessPatientIcms(req, targetUnit)) return unitAccessDeniedResponse();
+      if (!isSbcPatientIcmsStatus(sbcIcmsStatus)) {
+        return NextResponse.json({ error: 'Situação no ICMS inválida' }, { status: 400 });
+      }
+    }
 
     // ── Duplicate detection (skip if force=true) ──
     if (!force) {
@@ -142,7 +169,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const targetUnit = guard.createUnit(body.unit);
     const client = await prisma.client.create({
       data: {
         name, phone, email, cpf, rg, birthdate, gender, profissao, estadoCivil,
@@ -162,6 +188,9 @@ export async function POST(req: NextRequest) {
         installments: installments ? parseInt(installments) : 1,
         closingDate: closingDate || null,
         cep, estado, cidade, bairro, rua, numero, complemento, pais: pais || 'Brasil',
+        ...(isSbcPatientIcmsStatus(sbcIcmsStatus)
+          ? { sbcIcmsProfile: { create: { taxpayerStatus: sbcIcmsStatus } } }
+          : {}),
       },
     });
 
@@ -189,7 +218,18 @@ export async function PUT(req: NextRequest) {
       if (e instanceof UnitAccessDeniedError) return unitAccessDeniedResponse();
       throw e;
     }
+    if ('sbcIcmsStatus' in data) {
+      if (!await canAccessPatientIcms(req, existing.unit)) return unitAccessDeniedResponse();
+      const status: unknown = data.sbcIcmsStatus;
+      if (Object.keys(data).length !== 1 || (status !== null && !isSbcPatientIcmsStatus(status))) {
+        return NextResponse.json({ error: 'Informe apenas uma situação válida no ICMS' }, { status: 400 });
+      }
+      const saved = await saveSbcPatientIcmsStatus(prisma, id, status);
+      if (!saved) return unitAccessDeniedResponse();
+      return NextResponse.json({ success: true, sbcIcmsStatus: status });
+    }
     if (!guard.isAdmin) delete data.unit;
+    delete data.sbcIcmsProfile;
     delete data.originUnit;
     delete data.manualOnly;
     delete data.manualOnlyPhoneKey;

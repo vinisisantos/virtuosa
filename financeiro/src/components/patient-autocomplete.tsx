@@ -1,6 +1,8 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { toast } from '@/components/toast';
+import { SbcPatientIcmsField } from '@/components/sbc-patient-icms-field';
+import type { SbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-status';
 import { normalizeAppointmentClientName, APPOINTMENT_CLIENT_NAME_ERROR } from '@/lib/appointment-client-name';
 
 /* ──────────────────────────────────────────────────────────────
@@ -59,6 +61,7 @@ interface PatientAutocompleteProps {
   required?: boolean;
   /** Available units for new patient creation */
   units?: string[];
+  allowSbcIcmsRegistration?: boolean;
 }
 
 /* ── Styles ── */
@@ -100,6 +103,7 @@ export function PatientAutocomplete({
   label,
   required = false,
   units = ['Osasco', 'SBC'],
+  allowSbcIcmsRegistration = false,
 }: PatientAutocompleteProps) {
   const [internalQuery, setQuery] = useState(value?.name || '');
   const query = nameValue ?? internalQuery;
@@ -117,6 +121,9 @@ export function PatientAutocomplete({
     unit: units[0] || 'Osasco', notes: '',
     cep: '', estado: '', cidade: '', bairro: '', rua: '', numero: '', complemento: '',
   });
+
+  const [sbcIcmsStatus, setSbcIcmsStatus] = useState<SbcPatientIcmsStatus | ''>('');
+  const showSbcIcmsField = allowSbcIcmsRegistration && createForm.unit === 'SBC';
 
   // Duplicate handling
   const [duplicates, setDuplicates] = useState<PatientData[]>([]);
@@ -198,6 +205,7 @@ export function PatientAutocomplete({
   };
 
   const openCreateModal = () => {
+    setSbcIcmsStatus('');
     setCreateForm(prev => ({
       ...prev,
       name: query,
@@ -225,6 +233,7 @@ export function PatientAutocomplete({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...createForm,
+          ...(showSbcIcmsField && sbcIcmsStatus ? { sbcIcmsStatus } : {}),
           stage: 'entrada',
           force: forceCreate,
         }),
@@ -657,6 +666,12 @@ export function PatientAutocomplete({
                       </select>
                     </div>
                   </div>
+
+                  {showSbcIcmsField && (
+                    <div style={{ marginBottom: 12 }}>
+                      <SbcPatientIcmsField value={sbcIcmsStatus} onChange={setSbcIcmsStatus} disabled={creating} />
+                    </div>
+                  )}
 
                   {/* Row 6: Unit */}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>

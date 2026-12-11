@@ -65,6 +65,7 @@ if (process.env.VERCEL_ENV === "production") {
     "prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql",
     "prisma/migrations/20261206180000_alice_sbc_unanswered/migration.sql",
     "prisma/migrations/20261210170000_sbc_order_purchase_costs/migration.sql",
+    "prisma/migrations/20261211014500_sbc_patient_icms_profile/migration.sql",
   ];
   for (const migration of requiredMigrations) {
     run("npx", ["prisma", "db", "execute", "--file", migration, "--url", migrationUrl], {

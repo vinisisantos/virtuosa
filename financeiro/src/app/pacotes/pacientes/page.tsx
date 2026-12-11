@@ -607,6 +607,7 @@ export default function PacientesPage() {
               onClear={() => {}}
               placeholder="Buscar ou cadastrar paciente..."
               allowCreate
+              allowSbcIcmsRegistration
               unit={globalUnit || undefined}
               units={UNITS}
             />
