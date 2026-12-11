@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from '@/components/toast';
 import { PatientAutocomplete, PatientData } from '@/components/patient-autocomplete';
 import { formatCurrency as fmt } from '@/lib/currency';
+import { SbcPatientRegistrationDialog } from './sbc-patient-registration-dialog';
 
 interface Client {
   id: string; name: string; phone: string | null; email: string | null;
@@ -25,12 +26,14 @@ export default function PacientesPage() {
   const [deleting, setDeleting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [registrationCandidate, setRegistrationCandidate] = useState<PatientData | null>(null);
+  const [pickerVersion, setPickerVersion] = useState(0);
   const [ageReference] = useState(() => Date.now());
   const router = useRouter();
 
-  const fetchContractStatuses = useCallback(async () => {
+  const fetchContractStatuses = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch('/api/contracts');
+      const res = await fetch(globalUnit === 'SBC' ? '/api/contracts?unit=SBC' : '/api/contracts', { signal });
       const data = await res.json();
       const contracts = data.contracts || [];
       const statusMap: Record<string, string> = {};
@@ -39,25 +42,35 @@ export default function PacientesPage() {
           statusMap[contract.clientName] = contract.status || 'gerado';
         }
       }
-      setContractStatusMap(statusMap);
+      if (!signal?.aborted) setContractStatusMap(statusMap);
     } catch { /* ignore */ }
-  }, []);
+  }, [globalUnit]);
 
-  const fetchClients = useCallback(async () => {
+  const fetchClients = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
+      if (globalUnit === 'SBC') {
+        const res = await fetch('/api/pacientes/sbc', { signal });
+        if (!res.ok) throw new Error('Falha ao carregar pacientes de SBC');
+        const data = await res.json();
+        if (signal?.aborted) return;
+        setClients(data.clients);
+        void fetchContractStatuses(signal);
+        return;
+      }
+
       // Active clients — shown in the list
       const unitParam = globalUnit ? `&unit=${encodeURIComponent(globalUnit)}` : '';
-      const cRes = await fetch(`/api/clients?limit=500${unitParam}`);
+      const cRes = await fetch(`/api/clients?limit=500${unitParam}`, { signal });
       const cData = await cRes.json();
       const registeredClients: Client[] = cData.clients || [];
 
       // All clients including soft-deleted — used only to prevent ghost reappearance
-      const allCRes = await fetch(`/api/clients?limit=2000&includeInactive=true${unitParam}`);
+      const allCRes = await fetch(`/api/clients?limit=2000&includeInactive=true${unitParam}`, { signal });
       const allCData = await allCRes.json();
       const allRegisteredClients: Client[] = allCData.clients || registeredClients;
 
-      const pRes = await fetch(`/api/packages?${globalUnit ? `unit=${encodeURIComponent(globalUnit)}` : ''}`);
+      const pRes = await fetch(`/api/packages?${globalUnit ? `unit=${encodeURIComponent(globalUnit)}` : ''}`, { signal });
       const pData = await pRes.json();
       const packages = pData.packages || [];
 
@@ -83,17 +96,31 @@ export default function PacientesPage() {
       }
 
       const allClients = [...registeredClients, ...pkgOnlyClients];
+      if (signal?.aborted) return;
       setClients(allClients);
-      void fetchContractStatuses();
-    } catch { /* ignore */ }
-    setLoading(false);
+      void fetchContractStatuses(signal);
+    } catch {
+      if (globalUnit === 'SBC' && !signal?.aborted) {
+        setClients([]);
+        toast('Não foi possível carregar os pacientes de São Bernardo.', 'error');
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
   }, [fetchContractStatuses, globalUnit]);
 
   useEffect(() => {
-    // Data updates happen after the async responses resolve.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchClients();
+    const controller = new AbortController();
+    void fetchClients(controller.signal);
+    return () => controller.abort();
   }, [fetchClients]);
+
+  function openPatient(patient: PatientData, message: string) {
+    setRegistrationCandidate(null);
+    setShowNewModal(false);
+    toast(message, 'success');
+    router.push(`/pacotes/pacientes/${patient.id}`);
+  }
 
   const filtered = clients.filter(c =>
     c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -599,15 +626,20 @@ export default function PacientesPage() {
               </button>
             </div>
             <PatientAutocomplete
-              onSelect={(patient: PatientData) => {
-                setShowNewModal(false);
-                toast(`Paciente "${patient.name}" selecionado!`, 'success');
-                router.push(`/pacotes/pacientes/${patient.id}`);
+              key={pickerVersion}
+              onSelect={(patient, selection) => {
+                if (globalUnit === 'SBC' && patient.unit === 'SBC' && selection === 'existing' &&
+                    !clients.some(client => client.id === patient.id)) {
+                  setRegistrationCandidate(patient);
+                  return;
+                }
+                openPatient(patient, `Paciente "${patient.name}" selecionado!`);
               }}
               onClear={() => {}}
               placeholder="Buscar ou cadastrar paciente..."
               allowCreate
               allowSbcIcmsRegistration
+              registerSbcPatientOnCreate
               unit={globalUnit || undefined}
               units={UNITS}
             />
@@ -616,6 +648,17 @@ export default function PacientesPage() {
             </p>
           </div>
         </div>
+      )}
+      {globalUnit === 'SBC' && registrationCandidate && (
+        <SbcPatientRegistrationDialog
+          clientId={registrationCandidate.id}
+          name={registrationCandidate.name}
+          onCancel={() => {
+            setRegistrationCandidate(null);
+            setPickerVersion(version => version + 1);
+          }}
+          onRegistered={() => openPatient(registrationCandidate, 'Paciente cadastrado em São Bernardo.')}
+        />
       )}
     </AuthGuard>
   );

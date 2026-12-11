@@ -427,6 +427,7 @@ model Client {
 
   crmFinancialSales  CrmFinancialSale[]
   sbcIcmsProfile      SbcPatientIcmsProfile?
+  sbcPatientRegistration SbcPatientRegistration?
 
   @@index([name])
   @@index([unit])
@@ -437,6 +438,12 @@ model Client {
   @@index([unit, isActive, arrivedAt])
   @@index([unit, isActive, createdAt])
   @@index([manualOnlyPhoneKey])
+}
+
+model SbcPatientRegistration {
+  clientId     String   @id
+  registeredAt DateTime @default(now())
+  client       Client   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 }
 
 model SbcPatientIcmsProfile {

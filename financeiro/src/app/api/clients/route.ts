@@ -1,18 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { getAuthFromRequest, hasPermission } from '@/lib/auth';
+import { canAccessSbcPatients } from '@/lib/sbc-patient-registration';
 import { isSbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-status';
 import { saveSbcPatientIcmsStatus } from '@/lib/sbc-patient-icms-profile';
 import { requireUnitGuard, UnitAccessDeniedError, unitAccessDeniedResponse } from '@/lib/unit-guard';
 import { parseDateTimeRange } from '@/lib/date-filter';
 import { normalizeCampaignNameForWrite } from '@/lib/campaign-labels';
 import { cancelManualOnlyAutomationQueues, manualOnlyPhoneKey } from '@/lib/manual-only-contact';
-
-async function canAccessPatientIcms(req: NextRequest, unit: string) {
-  if (unit !== 'SBC') return false;
-  const user = await getAuthFromRequest(req);
-  return !!user && (hasPermission(user, 'dashboardVendas') || hasPermission(user, 'admin'));
-}
 
 /* GET — List clients with search + pagination */
 export async function GET(req: NextRequest) {
@@ -34,7 +28,7 @@ export async function GET(req: NextRequest) {
       if (!guard.isAdmin && client.unit !== guard.userUnit) {
         return NextResponse.json({ error: 'Acesso negado' }, { status: 403 });
       }
-      if (url.searchParams.get('includePatientIcms') === '1' && await canAccessPatientIcms(req, client.unit)) {
+      if (url.searchParams.get('includePatientIcms') === '1' && await canAccessSbcPatients(req, client.unit)) {
         const profile = await prisma.sbcPatientIcmsProfile.findFirst({
           where: { clientId: client.id, client: { unit: 'SBC' } },
           select: { taxpayerStatus: true },
@@ -128,16 +122,17 @@ export async function POST(req: NextRequest) {
             cep, estado, cidade, bairro, rua, numero, complemento, pais,
             quoteValue, quoteData, paymentMethod, installments, closingDate,
             campaignName, campaignAttribution, arrivedAt,
-            force, sbcIcmsStatus } = body;
+            force, sbcIcmsStatus, registerSbcPatient } = body;
 
     if (!name) return NextResponse.json({ error: 'Nome obrigatório' }, { status: 400 });
 
     const targetUnit = guard.createUnit(body.unit);
-    if (sbcIcmsStatus != null) {
-      if (!await canAccessPatientIcms(req, targetUnit)) return unitAccessDeniedResponse();
-      if (!isSbcPatientIcmsStatus(sbcIcmsStatus)) {
-        return NextResponse.json({ error: 'Situação no ICMS inválida' }, { status: 400 });
-      }
+    const shouldRegister = registerSbcPatient === true;
+    if ((sbcIcmsStatus != null || shouldRegister) && !await canAccessSbcPatients(req, targetUnit)) {
+      return unitAccessDeniedResponse();
+    }
+    if (sbcIcmsStatus != null && !isSbcPatientIcmsStatus(sbcIcmsStatus)) {
+      return NextResponse.json({ error: 'Situação no ICMS inválida' }, { status: 400 });
     }
 
     // ── Duplicate detection (skip if force=true) ──
@@ -188,6 +183,7 @@ export async function POST(req: NextRequest) {
         installments: installments ? parseInt(installments) : 1,
         closingDate: closingDate || null,
         cep, estado, cidade, bairro, rua, numero, complemento, pais: pais || 'Brasil',
+        ...(shouldRegister ? { sbcPatientRegistration: { create: {} } } : {}),
         ...(isSbcPatientIcmsStatus(sbcIcmsStatus)
           ? { sbcIcmsProfile: { create: { taxpayerStatus: sbcIcmsStatus } } }
           : {}),
@@ -219,7 +215,7 @@ export async function PUT(req: NextRequest) {
       throw e;
     }
     if ('sbcIcmsStatus' in data) {
-      if (!await canAccessPatientIcms(req, existing.unit)) return unitAccessDeniedResponse();
+      if (!await canAccessSbcPatients(req, existing.unit)) return unitAccessDeniedResponse();
       const status: unknown = data.sbcIcmsStatus;
       if (Object.keys(data).length !== 1 || (status !== null && !isSbcPatientIcmsStatus(status))) {
         return NextResponse.json({ error: 'Informe apenas uma situação válida no ICMS' }, { status: 400 });
@@ -230,6 +226,7 @@ export async function PUT(req: NextRequest) {
     }
     if (!guard.isAdmin) delete data.unit;
     delete data.sbcIcmsProfile;
+    delete data.sbcPatientRegistration;
     delete data.originUnit;
     delete data.manualOnly;
     delete data.manualOnlyPhoneKey;

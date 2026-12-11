@@ -37,7 +37,7 @@ interface PatientAutocompleteProps {
   /** Currently selected patient (controlled) */
   value?: PatientData | null;
   /** Callback when a patient is selected */
-  onSelect: (patient: PatientData) => void;
+  onSelect: (patient: PatientData, selection?: 'existing' | 'new') => void;
   /** Callback when selection is cleared */
   onClear?: () => void;
   /** Placeholder text */
@@ -62,6 +62,7 @@ interface PatientAutocompleteProps {
   /** Available units for new patient creation */
   units?: string[];
   allowSbcIcmsRegistration?: boolean;
+  registerSbcPatientOnCreate?: boolean;
 }
 
 /* ── Styles ── */
@@ -104,6 +105,7 @@ export function PatientAutocomplete({
   required = false,
   units = ['Osasco', 'SBC'],
   allowSbcIcmsRegistration = false,
+  registerSbcPatientOnCreate = false,
 }: PatientAutocompleteProps) {
   const [internalQuery, setQuery] = useState(value?.name || '');
   const query = nameValue ?? internalQuery;
@@ -189,11 +191,11 @@ export function PatientAutocomplete({
     }, 300);
   };
 
-  const handleSelect = (patient: PatientData) => {
+  const handleSelect = (patient: PatientData, selection: 'existing' | 'new' = 'existing') => {
     setSelected(patient);
     setQuery(patient.name);
     setShowDropdown(false);
-    onSelect(patient);
+    onSelect(patient, selection);
   };
 
   const handleClear = () => {
@@ -233,6 +235,7 @@ export function PatientAutocomplete({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...createForm,
+          ...(registerSbcPatientOnCreate && createForm.unit === 'SBC' ? { registerSbcPatient: true } : {}),
           ...(showSbcIcmsField && sbcIcmsStatus ? { sbcIcmsStatus } : {}),
           stage: 'entrada',
           force: forceCreate,
@@ -253,7 +256,7 @@ export function PatientAutocomplete({
         setShowCreateModal(false);
         setShowDupWarning(false);
         const newPatient: PatientData = data.client;
-        handleSelect(newPatient);
+        handleSelect(newPatient, 'new');
       } else {
         toast(data.error || 'Erro ao cadastrar', 'error');
       }
@@ -267,7 +270,9 @@ export function PatientAutocomplete({
     setShowDupWarning(false);
     setShowCreateModal(false);
     handleSelect(dup);
-    toast('Paciente existente selecionado!', 'success');
+    if (!registerSbcPatientOnCreate || createForm.unit !== 'SBC') {
+      toast('Paciente existente selecionado!', 'success');
+    }
   };
 
   const getInitials = (name: string) =>
