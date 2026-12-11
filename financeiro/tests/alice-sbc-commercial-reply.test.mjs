@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { SBC_CHRISTMAS_OFFERS } from "#lib/natal-sbc";
 import { sbcCommercialReply } from "../src/lib/ai-assistant/autonomy/sbc-commercial-reply.ts";
 
 function context(body, prompt = {}, prior = []) {
@@ -23,4 +24,24 @@ test("distingue preço da papada e responde sobre fotos sem atribuir um volume",
   assert.equal(sbcCommercialReply(context("Qual valor na papada ?")), null);
   const reply = sbcCommercialReply(context("Esse de 60ml vc tem foto", {}, [{ fromMe: true, body: "Opções do Glúteos Perfeitos" }]));
   assert.match(reply, /não identificam quantos ml/);
+});
+
+test("Alice se apresenta e usa a pergunta certa na primeira mensagem padrão das ofertas de Natal", () => {
+  for (const offer of SBC_CHRISTMAS_OFFERS) {
+    const prompt = { CAMPANHA: offer.name };
+    const welcome = { fromMe: true, respondedByName: "Automação de recepção", body: "Recebemos seu contato." };
+    const reply = sbcCommercialReply(context(offer.opening, prompt, [welcome]));
+    assert.match(reply, /^Oi! Tudo bem\? Sou a Alice, da Virtuosa de São Bernardo\./u);
+    assert.equal(reply.split("\n\n")[1], offer.qualification);
+
+    const previous = { fromMe: true, respondedByName: "Alice", body: reply };
+    assert.equal(sbcCommercialReply(context(offer.opening, prompt, [previous])), null);
+    assert.equal(sbcCommercialReply(context("Quero tratar o abdômen. Quanto fica?", prompt, [previous])), null);
+    assert.equal(sbcCommercialReply(context(offer.opening, prompt, [{ id: "question", fromMe: false, body: "Aceita Pix?" }])), null);
+    assert.equal(sbcCommercialReply(context(`${offer.opening} Vocês aceitam Pix?`, prompt)), null);
+    assert.equal(sbcCommercialReply(context(offer.opening, { ...prompt, UNIDADE: "Osasco" })), null);
+    assert.equal(sbcCommercialReply({ ...context(offer.opening, prompt), handoffReason: "clinical_safety" }), null);
+  }
+  const [ultraformer, pacotao] = SBC_CHRISTMAS_OFFERS;
+  assert.equal(sbcCommercialReply(context(ultraformer.opening, { CAMPANHA: pacotao.name })), null);
 });

@@ -1,4 +1,5 @@
-import { sbcChristmasPromptOffer } from "@/lib/natal-sbc";
+import { sbcChristmasOfferFromOpening, sbcChristmasPromptOffer } from "@/lib/natal-sbc";
+import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
@@ -17,7 +18,15 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
     const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
     if (clinic) return `${clinic.clinicName} fica na ${clinic.address}.\n📍 ${clinic.locationUrl}`;
   }
-  if (sbcChristmasPromptOffer(context.prompt)) return null;
+  const christmas = sbcChristmasPromptOffer(context.prompt);
+  if (christmas) {
+    const opening = sbcChristmasOfferFromOpening(context.source.body, "SBC");
+    // Primeira entrada isolada. Se já houve resposta ou o lead acrescentou uma dúvida,
+    // a geração usa o histórico e a ficha da campanha para continuar o atendimento.
+    if (opening?.name !== christmas.name || history.some(message => message.fromMe)
+      || context.memoryRuntime?.guard.presentationAt || sbcConversationPresentation(context.prompt)?.introduced) return null;
+    return `Oi! Tudo bem? Sou a Alice, da Virtuosa de São Bernardo. Vou te ajudar por aqui.\n\n${christmas.qualification}`;
+  }
   const opening = pinkFridaySbcOfferFromPrefilledMessage(context.source.body, "SBC");
   if (opening?.key === "botox") {
     return "Oi! Sou a Alice, da Virtuosa de São Bernardo. Usamos Dysport no terço superior, que inclui as linhas da testa, entre as sobrancelhas e ao redor dos olhos. Quer que eu te ajude a encontrar um horário para uma avaliação gratuita?";

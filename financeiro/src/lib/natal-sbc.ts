@@ -7,13 +7,17 @@ export const SBC_CHRISTMAS_OFFERS = [
   {
     name: "ULTRAFORMER DE NATAL",
     adId: "120251538065080006",
+    tag: "Ultraformer MPT",
     opening: "Quero mais informações sobre o ULTRAFORMER MPT.",
+    qualification: "Me conta: qual região você mais gostaria de tratar hoje com o Ultraformer e o que mais te incomoda nela? Flacidez no rosto, papada, abdômen, braços, interno de coxa, glúteos ou outra área?",
     document: "knowledge/natal-sbc-ultraformer.md",
   },
   {
     name: "PACOTÃO DE NATAL",
     adId: "120251538151500006",
+    tag: "Pacotão de Natal",
     opening: "Quero garantir meu PACOTÃO DE NATAL!",
+    qualification: "Me conta: qual região do corpo você mais quer transformar com esse pacote e o que mais te incomoda hoje? Gordura localizada no abdômen, flancos, culote, celulite, inchaço ou flacidez?",
     document: "knowledge/natal-sbc-pacotao.md",
   },
 ] as const;

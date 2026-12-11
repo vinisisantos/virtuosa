@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { existsSync } from "node:fs";
 import test from "node:test";
+import { SBC_CHRISTMAS_OFFERS } from "#lib/natal-sbc";
 import { activateFixture, database, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
 import { runnerFixture } from "./fixtures/alice-autonomy-runner.mjs";
 import { ALICE_KNOWLEDGE as FIXTURE_KNOWLEDGE } from "./fixtures/alice-test-knowledge.mjs";
@@ -40,6 +41,26 @@ const { validateAliceAutonomousTurn } = await import("../src/lib/ai-assistant/au
 const { loadAliceAutonomousContext } = await import("../src/lib/ai-assistant/autonomy/context.ts");
 const { processAliceAutonomousTurn, runAliceAutonomousBatch } = await import("../src/lib/ai-assistant/autonomy/runner.ts");
 const { sbcPumpTablePrice } = await import("../src/lib/ai-assistant/autonomy/gluteos-price-reply.ts");
+
+for (const offer of SBC_CHRISTMAS_OFFERS) test(`recepção de Natal envia abertura de Alice uma vez para ${offer.name}`, async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => {
+      const context = await loadContext(...args);
+      const source = { ...context.source, type: "text", body: offer.opening };
+      return { ...context, source, messages: [source], handoffReason: null,
+        prompt: { ...context.prompt, UNIDADE: "SBC", CAMPANHA: offer.name } };
+    };
+    f.deps.schedule = async () => assert.fail("a abertura não pede agendamento");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Sou a Alice/u);
+    assert.ok(f.state.sends[0].endsWith(offer.qualification));
+    assert.equal((await f.readChat()).aiMode, "agent");
+  } finally { await f.pg.close(); }
+});
 
 test("responde ao pedido de endereço de SBC após atendimento manual sem chamar o modelo ou reservar", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);

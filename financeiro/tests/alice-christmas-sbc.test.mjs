@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SBC_CHRISTMAS_OFFERS, SBC_CHRISTMAS_PRICES_HEADING, SBC_CHRISTMAS_VALIDITY_RULE, sbcChristmasLeadOffer } from "#lib/natal-sbc";
+import { addClientTag } from "#lib/client-tags";
+import { SBC_CHRISTMAS_OFFERS, SBC_CHRISTMAS_PRICES_HEADING, SBC_CHRISTMAS_VALIDITY_RULE, sbcChristmasLeadOffer, sbcChristmasOffer } from "#lib/natal-sbc";
 import { campaignFromPrefilledMetaLeadMessage, campaignNameFromMetaAdAndTrackSignals } from "#lib/campaign-track-mapping";
 import { CORE_DOCUMENTS, selectAliceKnowledgeDocuments } from "#lib/ai-assistant/alice-knowledge-selection";
 import { applySbcPromotionValidity, latestAliceCampaignOpening, sameDayAdPromotionReply, sbcPromotionValidityInstructions } from "#lib/ai-assistant/promotion-validity";
@@ -34,6 +35,24 @@ test("recebe os dois anúncios pelos IDs e pelas frases aprovadas somente em SBC
     }
   }
   assert.equal(campaignNameFromMetaAdAndTrackSignals(ultraformer.adId, pacotao.adId, null, "SBC"), ultraformer.name);
+});
+
+test("grava a tag de cada anúncio sem apagar tags do lead e sem duplicar", () => {
+  for (const [offer, expected] of [[ultraformer, "Ultraformer MPT"], [pacotao, "Pacotão de Natal"]]) {
+    const byId = campaignNameFromMetaAdAndTrackSignals(offer.adId, null, null, "SBC");
+    const byMessage = campaignFromPrefilledMetaLeadMessage(offer.opening, "SBC").campaignName;
+    for (const campaign of [byId, byMessage]) {
+      const tag = sbcChristmasOffer("SBC", campaign)?.tag;
+      assert.equal(tag, expected);
+      assert.equal(addClientTag(null, tag), expected);
+      const previous = "Já fez avaliação";
+      const tagged = addClientTag(previous, tag);
+      assert.equal(tagged, `${previous},${expected}`);
+      assert.equal(addClientTag(tagged, tag), tagged);
+      for (const unit of ["Osasco", "SCS"]) assert.equal(sbcChristmasOffer(unit, campaign), null);
+    }
+  }
+  assert.equal(sbcChristmasOffer("SBC", "Ultraformer"), null);
 });
 
 test("reentrada com nova etiqueta não reutiliza preço do ID antigo", () => {
@@ -86,7 +105,10 @@ test("as duas fichas reais cabem no escopo e preservam as campanhas anteriores",
     assert.ok(size <= 40_000, `${campaignName} — ${size}`);
     if (unit === "SBC") {
       const christmas = SBC_CHRISTMAS_OFFERS.find(offer => offer.name === campaignName);
-      if (christmas) assert.ok(selected.some(doc => doc.source === christmas.document));
+      if (christmas) {
+        const ficha = selected.find(doc => doc.source === christmas.document);
+        assert.ok(ficha?.content.includes(christmas.qualification));
+      }
     }
   }
   const packageDoc = documents.find(d => d.path === pacotao.document);

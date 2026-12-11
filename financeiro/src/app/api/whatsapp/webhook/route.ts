@@ -2296,6 +2296,9 @@ async function processMessage(
       || fallbackCampaignName
     : null;
 
+  const campaignTag = sbcChristmasOffer(leadUnit, campaignName)?.tag
+    || (campaignName === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME ? campaignName : null);
+
   // ─── Diagnóstico: registrar estrutura de mensagens de anúncio ────────────────
   // Guarda um resumo leve apenas quando o CTWA nao foi classificado. Formulários
   // diretos sem campanha sempre são diagnosticados: é a única forma de separar,
@@ -2404,9 +2407,7 @@ async function processMessage(
             campaignName: campaignName || messageKeywordCampaignName || undefined,
             campaignId: campaignTrackId || undefined,
             campaignAttribution: hasCampaignSignal ? "automatic_meta" : undefined,
-            ...(campaignName === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME
-              ? { tags: BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME }
-              : {}),
+            ...(campaignTag ? { tags: campaignTag } : {}),
             fbclid: adSourceUrl || undefined,
             stage: "entrada",
             arrivedAt: timestamp,
@@ -2446,6 +2447,9 @@ async function processMessage(
             shouldApplyCanonicalAdCampaign ||
             shouldApplyPrefilledMetaCampaign);
         campaignWasUpdated = shouldSetCampaign;
+        const tagToAdd = campaignTag
+          || (campaignNameForUpdate === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME ? campaignNameForUpdate : null);
+        const tags = tagToAdd ? addClientTag(client.tags, tagToAdd) : client.tags;
         client = await prisma.client.update({
           where: { id: client.id },
           data: {
@@ -2456,9 +2460,6 @@ async function processMessage(
                   campaignId: campaignTrackId || undefined,
                   ...(hasCampaignSignal ? { campaignAttribution: "automatic_meta" } : {}),
                   fbclid: adSourceUrl || undefined,
-                  ...(campaignNameForUpdate === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME
-                    ? { tags: addClientTag(client.tags, BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME) }
-                    : {}),
                 }
               : hasCampaignSignal
                 ? {
@@ -2466,14 +2467,9 @@ async function processMessage(
                     campaignId: campaignTrackId || undefined,
                     campaignAttribution: "automatic_meta",
                     ...(adSourceUrl && !client.fbclid ? { fbclid: adSourceUrl } : {}),
-                    ...(campaignName === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME
-                      ? { tags: addClientTag(client.tags, BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME) }
-                      : {}),
                   }
                 : {}),
-            ...(!shouldSetCampaign && campaignNameForUpdate === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME
-              ? { tags: addClientTag(client.tags, BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME) }
-              : {}),
+            ...(tags !== client.tags ? { tags } : {}),
             // só corrige a unidade se a atual for inválida/oculta — não bagunça
             // um cliente que já está numa unidade visível correta.
             ...(!client.unit || !commercialLeadUnit(client.unit) ? { unit: leadUnit } : {}),
