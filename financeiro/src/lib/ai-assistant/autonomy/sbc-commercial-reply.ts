@@ -1,3 +1,4 @@
+import { sbcChristmasPromptOffer } from "@/lib/natal-sbc";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
@@ -16,6 +17,7 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
     const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
     if (clinic) return `${clinic.clinicName} fica na ${clinic.address}.\n📍 ${clinic.locationUrl}`;
   }
+  if (sbcChristmasPromptOffer(context.prompt)) return null;
   const opening = pinkFridaySbcOfferFromPrefilledMessage(context.source.body, "SBC");
   if (opening?.key === "botox") {
     return "Oi! Sou a Alice, da Virtuosa de São Bernardo. Usamos Dysport no terço superior, que inclui as linhas da testa, entre as sobrancelhas e ao redor dos olhos. Quer que eu te ajude a encontrar um horário para uma avaliação gratuita?";

@@ -1,3 +1,4 @@
+import { sbcChristmasOfferFromOpening, sbcChristmasPromptOffer, SBC_CHRISTMAS_VALIDITY_RULE } from "@/lib/natal-sbc";
 import type { AiAssistantGeneration } from "@/lib/ai-assistant/provider";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { aliceCampaignOffer, aliceCampaignOpening, pinkFridaySbcPromptOffer, pinkFridaySbcConditionActive, pinkFridaySbcPromptNow } from "@/lib/pink-friday-sbc";
@@ -27,6 +28,8 @@ export function latestAliceCampaignOpening(
     const message = messages[index];
     if (message.fromMe || (message.type && message.type !== "text")
       || (from && message.timestamp < from) || message.timestamp > targetAt || message.timestamp > now) continue;
+    const christmas = sbcChristmasOfferFromOpening(message.body, unit);
+    if (christmas) return { name: christmas.name, offer: null, timestamp: message.timestamp };
     const opening = aliceCampaignOpening(message.body, unit);
     if (opening) return { name: opening.name, offer: opening, timestamp: message.timestamp };
     if (unit === "Osasco") {
@@ -72,6 +75,7 @@ function adValidityReply(asksDeadline: boolean, asksActive: boolean) {
 }
 
 export function sbcPromotionValidityInstructions(input: unknown) {
+  if (sbcChristmasPromptOffer(input)) return SBC_CHRISTMAS_VALIDITY_RULE;
   const promotion = pinkFridaySbcPromptOffer(input);
   const sameDayAd = adReceivedToday(input);
   const arrivalRule = sameDayAd ? "\n" + adTodayInstructions : "";
@@ -142,6 +146,7 @@ function promotionQuestionReply(input: unknown, requireSameDayAd = false) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;
   if (prompt.UNIDADE !== "SBC" && prompt.UNIDADE !== "Osasco") return null;
+  if (sbcChristmasPromptOffer(prompt)) return null;
   const messages = questionTexts(prompt);
   const campaignName = typeof prompt.CAMPANHA === "string" ? prompt.CAMPANHA : "";
   if (!messages.length || classifyAliceHandoff({ unit: "SBC", campaignName, incomingMessages: messages })) return null;

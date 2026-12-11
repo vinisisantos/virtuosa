@@ -1,4 +1,5 @@
 import { lipoLaserCampaignFromAdId, lipoLaserCampaignFromPrefilledMessage, lipoLaserCampaignFromSourceUrl } from "./lipo-laser-campaigns.ts";
+import { sbcChristmasOffer, sbcChristmasOfferFromOpening } from "./natal-sbc.ts";
 import { pinkFridaySbcOffer, pinkFridaySbcOfferFromPrefilledMessage } from "./pink-friday-sbc.ts";
 
 export const FACIAL_FILLER_CAMPAIGN_NAME = "Preenchimento Facial";
@@ -52,6 +53,8 @@ export function campaignFromPrefilledMetaLeadMessage(
   const normalizedMessage = normalizePrefilledMetaLeadMessage(message);
 
   if (!normalizedUnit || !ACTIVE_CAMPAIGN_UNITS.has(normalizedUnit)) return null;
+  const christmas = sbcChristmasOfferFromOpening(message, unit);
+  if (christmas) return { campaignName: christmas.name, campaignTrackId: null };
   const pinkFriday = pinkFridaySbcOfferFromPrefilledMessage(message, unit);
   if (pinkFriday) return { campaignName: pinkFriday.name, campaignTrackId: null };
   const lipoLaserCampaign = lipoLaserCampaignFromPrefilledMessage(message, unit);
@@ -268,6 +271,8 @@ export function campaignNameFromExactMetaAdId(
   unit?: string | null,
 ) {
   if (!adId) return null;
+  const christmas = sbcChristmasOffer(unit, null, adId);
+  if (christmas) return christmas.name;
   const pinkFriday = pinkFridaySbcOffer(unit, null, adId);
   if (pinkFriday) return pinkFriday.name;
   const lipoLaserCampaign = lipoLaserCampaignFromAdId(adId, unit);
@@ -352,7 +357,7 @@ export function campaignNameFromMetaSignals(
   unit?: string | null,
 ) {
   const exactCampaign = campaignNameFromExactMetaAdId(trackId, unit);
-  if (pinkFridaySbcOffer(unit, exactCampaign)) return exactCampaign;
+  if (sbcChristmasOffer(unit, exactCampaign) || pinkFridaySbcOffer(unit, exactCampaign)) return exactCampaign;
   if (exactCampaign === GLUTEO_ESQUENTA_PINK_FRIDAY_CAMPAIGN_NAME) return exactCampaign;
   const lipoLaserCampaign = lipoLaserCampaignFromAdId(trackId, unit);
   if (lipoLaserCampaign) return lipoLaserCampaign;
@@ -378,6 +383,8 @@ export function campaignNameFromMetaAdAndTrackSignals(
   sourceUrl?: string | null,
   unit?: string | null,
 ) {
+  const christmas = sbcChristmasOffer(unit, null, adId) || sbcChristmasOffer(unit, null, trackId);
+  if (christmas) return christmas.name;
   const pinkFriday = [adId, trackId].map((id) => pinkFridaySbcOffer(unit, null, id)).filter((offer) => offer !== null);
   if (pinkFriday.length) return pinkFriday.every((offer) => offer.key === pinkFriday[0].key) ? pinkFriday[0].name : null;
   const exactCampaign = [adId, trackId]

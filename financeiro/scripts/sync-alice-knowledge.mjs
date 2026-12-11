@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = resolve(root, "src/generated/alice-knowledge.ts");
 const repository = "vinisisantos/virtuosa-agent";
-const revision = "f943e149e5b9269245858a9035f4145020391ee2";
+const revision = "4ad42b0f2b2c7343b69754731239993ccc0d03ad";
 const maxDocumentBytes = 60_000;
 const maxTotalBytes = 180_000;
 const approvedDocuments = new Set([
@@ -17,6 +17,7 @@ const approvedDocuments = new Set([
   "knowledge/tecnologias-corporais.md", "workflows/follow-up.md", "workflows/human-handoff.md",
   "knowledge/pink-friday-sbc.md", "knowledge/pink-friday-sbc-botox.md",
   "knowledge/pink-friday-sbc-gluteos.md", "knowledge/pink-friday-sbc-combo.md", "knowledge/pink-friday-sbc-endolaser.md",
+  "knowledge/natal-sbc-ultraformer.md", "knowledge/natal-sbc-pacotao.md",
   "workflows/new-lead.md", "workflows/objections.md", "workflows/qualification.md",
   "workflows/roteiro-procedimentos.md", "workflows/scheduling.md",
 ]);

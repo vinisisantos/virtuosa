@@ -1,0 +1,47 @@
+import { normalizeCampaignText } from "./campaign-labels.ts";
+
+export const SBC_CHRISTMAS_PRICES_HEADING = "## Natal SBC — dezembro de 2026";
+export const SBC_CHRISTMAS_DOCUMENT_PREFIX = "knowledge/natal-sbc-";
+
+export const SBC_CHRISTMAS_OFFERS = [
+  {
+    name: "ULTRAFORMER DE NATAL",
+    adId: "120251538065080006",
+    opening: "Quero mais informações sobre o ULTRAFORMER MPT.",
+    document: "knowledge/natal-sbc-ultraformer.md",
+  },
+  {
+    name: "PACOTÃO DE NATAL",
+    adId: "120251538151500006",
+    opening: "Quero garantir meu PACOTÃO DE NATAL!",
+    document: "knowledge/natal-sbc-pacotao.md",
+  },
+] as const;
+
+export type SbcChristmasOffer = typeof SBC_CHRISTMAS_OFFERS[number];
+
+const isSbc = (unit?: string | null) => unit?.trim().toLowerCase() === "sbc";
+
+export function sbcChristmasOffer(unit?: string | null, name?: string | null, adId?: string | null) {
+  if (!isSbc(unit)) return null;
+  const nameKey = normalizeCampaignText(name);
+  return SBC_CHRISTMAS_OFFERS.find(offer => offer.adId === adId?.trim())
+    ?? SBC_CHRISTMAS_OFFERS.find(offer => normalizeCampaignText(offer.name) === nameKey)
+    ?? null;
+}
+
+export function sbcChristmasOfferFromOpening(message?: string | null, unit?: string | null) {
+  if (!isSbc(unit)) return null;
+  const text = normalizeCampaignText(message);
+  return SBC_CHRISTMAS_OFFERS.find(offer => normalizeCampaignText(offer.opening) === text) ?? null;
+}
+
+export function sbcChristmasPromptOffer(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const prompt = input as Record<string, unknown>;
+  if (typeof prompt.UNIDADE !== "string" || typeof prompt.CAMPANHA !== "string") return null;
+  return sbcChristmasOffer(prompt.UNIDADE, prompt.CAMPANHA);
+}
+
+export const SBC_CHRISTMAS_VALIDITY_RULE =
+  "As condições desta campanha de SBC valem enquanto o anúncio estiver ativo. A chegada pelo anúncio ou pela sua frase de abertura não confirma veiculação atual. Ao responder sobre valores, identifique-os como a condição do anúncio e não prometa preço futuro. Se perguntarem se ainda está ativo e não houver confirmação, indique que a equipe de SBC pode conferir. Não dê data de término. Diferencie o prazo da oferta do prazo de uso do pacote.";

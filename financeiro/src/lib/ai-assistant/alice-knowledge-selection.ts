@@ -1,6 +1,8 @@
-type AliceDocument = { path: string; content: string };
-import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING, type PinkFridaySbcOffer } from "../pink-friday-sbc.ts";
+import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING } from "../pink-friday-sbc.ts";
 
+import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, sbcChristmasOffer } from "../natal-sbc.ts";
+
+type AliceDocument = { path: string; content: string };
 export const CORE_DOCUMENTS = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"];
 const SBC_MANUAL = "knowledge/manual-atendimento-sbc.md";
 const GENERAL_DOCUMENTS = [
@@ -26,13 +28,17 @@ const PROCEDURE_DOCUMENTS = new Set([
   "knowledge/reticulado-corporal.md",
 ]);
 
+function withoutChristmasPrices(content: string) {
+  return content.split(SBC_CHRISTMAS_PRICES_HEADING)[0];
+}
+
 function regularPrices(content: string) {
-  return content.split(PINK_FRIDAY_SBC_PRICES_HEADING)[0].trim();
+  return withoutChristmasPrices(content).split(PINK_FRIDAY_SBC_PRICES_HEADING)[0].trim();
 }
 
 // Em Osasco a mesma oferta tem o preço de SBC mesmo com outro nome de campanha.
 function osascoPrices(content: string) {
-  const [regular, promotions] = content.split(PINK_FRIDAY_SBC_PRICES_HEADING);
+  const [regular, promotions] = withoutChristmasPrices(content).split(PINK_FRIDAY_SBC_PRICES_HEADING);
   const current = regular.includes("## Exceções oficiais de SBC")
     ? regular.replace(/^\| (?:Glúteos Perfeitos (?:60|120) ml|Reticulado corporal 100 ml \(glúteos\)) \|.*$/gmu, "")
     : regular;
@@ -41,31 +47,45 @@ function osascoPrices(content: string) {
     ? "## Ofertas equivalentes em Osasco\n\n" + promotions.slice(offersStart).trim() : ""].filter(Boolean).join("\n\n");
 }
 
-function promotionPrices(content: string, offer: PinkFridaySbcOffer) {
-  const section = content.split(PINK_FRIDAY_SBC_PRICES_HEADING)[1];
-  const entry = section?.split(/^### /m).find((part) => part.startsWith(`${offer.name}\n`));
-  return entry ? `# Valores exclusivos de ${offer.name}\n\n${entry.trim()}` : null;
-}
+type OfferDocuments = {
+  name: string;
+  document: string;
+  pricesHeading: string;
+  rules?: string;
+};
 
-function selectPromotionDocuments(byPath: Map<string, AliceDocument>, offer: PinkFridaySbcOffer) {
-  const prices = promotionPrices(byPath.get("knowledge/prices.md")?.content || "", offer);
-  const manual = byPath.get(SBC_MANUAL);
-  if (!prices || !manual) return null;
-  // O manual compartilhado contém preços antigos: a promoção recebe só a seção
-  // comercial própria; as demais orientações e políticas de SBC são preservadas.
-  const promotionManual = manual.content.replace(/## Informações comerciais fornecidas pela clínica\n[\s\S]*?(?=\n## |$)/u,
-    "## Informações comerciais desta conversa\nUse somente a oferta Pink Friday identificada e a seção de preços selecionada. Não importe condições de outras campanhas.\n");
-  const paths = [...CORE_DOCUMENTS, SBC_MANUAL, "knowledge/clinic.md", "knowledge/prices.md", "knowledge/payments.md",
-    PINK_FRIDAY_SBC_RULES, offer.document, "workflows/scheduling.md"];
-  const required = new Set([...CORE_DOCUMENTS, SBC_MANUAL, "knowledge/clinic.md", "knowledge/prices.md", "knowledge/payments.md",
-    PINK_FRIDAY_SBC_RULES, offer.document]);
-  const selected = paths.flatMap((path) => {
+function selectOfferDocuments(byPath: Map<string, AliceDocument>, offer: OfferDocuments) {
+  const fullPrices = byPath.get("knowledge/prices.md")?.content || "";
+  const content = offer.pricesHeading === PINK_FRIDAY_SBC_PRICES_HEADING ? withoutChristmasPrices(fullPrices) : fullPrices;
+  const section = content.split(offer.pricesHeading)[1]?.split(/^## /mu)[0];
+  const entry = section?.split(/^### /mu).find((part) => part.startsWith(`${offer.name}\n`));
+  const prices = entry ? `# Valores exclusivos de ${offer.name}\n\n${entry.trim()}` : null;
+  if (!prices) return null;
+
+  const required = [...CORE_DOCUMENTS, SBC_MANUAL, "knowledge/clinic.md", "knowledge/prices.md",
+    "knowledge/payments.md", ...(offer.rules ? [offer.rules] : []), offer.document];
+  if (!required.every((path) => byPath.has(path))) return null;
+
+  const selected = [...required, "workflows/scheduling.md"].flatMap((path) => {
     const document = byPath.get(path);
     if (!document) return [];
-    return [{ source: path, content: path === "knowledge/prices.md" ? prices : path === SBC_MANUAL ? promotionManual : document.content }];
+    let selectedContent = document.content;
+    if (path === "knowledge/prices.md") selectedContent = prices;
+    if (path === SBC_MANUAL) {
+      selectedContent = selectedContent.replace(/## Informações comerciais fornecidas pela clínica\n[\s\S]*?(?=\n## |$)/u,
+        "## Informações comerciais desta conversa\nUse somente a oferta identificada e a seção de preços selecionada. Não importe condições de outras campanhas.\n");
+      if (offer.pricesHeading === SBC_CHRISTMAS_PRICES_HEADING) {
+        selectedContent = selectedContent.replace(/^Sobre o sinal,.*$/mu,
+          "A avaliação é gratuita e obrigatória antes do tratamento nestas duas ofertas. Encaminhe a contratação e o pagamento à equipe.");
+      }
+    }
+    if (path === "knowledge/payments.md" && offer.pricesHeading === SBC_CHRISTMAS_PRICES_HEADING) {
+      selectedContent = selectedContent.replace(/^## À vista[\s\S]*?(?=^## |(?![\s\S]))/mu,
+        "## À vista\nSiga a condição da campanha selecionada em prices.md.\n\n");
+    }
+    return [{ source: path, content: selectedContent }];
   });
-  if ([...required].some((path) => !selected.some((document) => document.source === path))
-    || selected.some((document) => document.source !== "knowledge/prices.md" && /R\s*\$\s*\d/u.test(document.content))
+  if (selected.some((document) => document.source !== "knowledge/prices.md" && /R\s*\$\s*\d/u.test(document.content))
     || selected.length > MAX_DOCUMENTS || selected.reduce((sum, document) => sum + document.content.length, 0) > MAX_CHARS) return null;
   return selected;
 }
@@ -113,10 +133,12 @@ export function selectAliceKnowledgeDocuments(params: {
       if (content !== doc.content) byPath.set(path, { ...doc, content });
     }
   }
+  const christmas = sbcChristmasOffer(params.unit, params.campaignName);
+  if (christmas) return selectOfferDocuments(byPath, { ...christmas, pricesHeading: SBC_CHRISTMAS_PRICES_HEADING });
   const promotion = aliceCampaignOffer(params.unit, params.campaignName);
-  if (promotion) return selectPromotionDocuments(byPath, promotion);
+  if (promotion) return selectOfferDocuments(byPath, { ...promotion, pricesHeading: PINK_FRIDAY_SBC_PRICES_HEADING, rules: PINK_FRIDAY_SBC_RULES });
   for (const path of byPath.keys()) {
-    if (path.startsWith("knowledge/pink-friday-sbc")) byPath.delete(path);
+    if (path.startsWith("knowledge/pink-friday-sbc") || path.startsWith(SBC_CHRISTMAS_DOCUMENT_PREFIX)) byPath.delete(path);
   }
   if (params.unit === "Osasco") {
     const prices = byPath.get("knowledge/prices.md");

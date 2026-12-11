@@ -12,6 +12,7 @@ import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-pol
 import type { AliceGuardContext } from "@/lib/alice/guards";
 import type { AliceAutonomousContext, LegacyAliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
+import { sbcChristmasOffer } from "@/lib/natal-sbc";
 import { latestPinkFridayOpeningToday } from "@/lib/ai-assistant/promotion-validity";
 
 export type AliceMemoryRuntime = { scope: AliceMemoryScope; guard: AliceGuardContext };
@@ -39,8 +40,10 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const history = await projectAliceAudioHistory(rows, scope.conversationId, scope.instanceId, database);
   if (history.length > 1_000) throw new Error("alice_history_budget_exceeded");
   if (history.findLast((message) => !message.fromMe)?.id !== turn.sourceMessageId) throw new Error("alice_history_source_changed");
-  const currentOffer = latestPinkFridayOpeningToday(rows, now, context.source.timestamp);
-  const campaign = currentOffer?.name || (typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada");
+  const legacyCampaign = typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada";
+  const currentOffer = sbcChristmasOffer(scope.unidade, legacyCampaign)
+    ? null : latestPinkFridayOpeningToday(rows, now, context.source.timestamp);
+  const campaign = currentOffer?.name || legacyCampaign;
   await getOrCreateMemory(scope, { nome: context.contactName, campanhaOrigem: context.originCampaignName }, database);
   const memory = await observeAliceHistory(scope, history, turn.sourceMessageId, database);
   const appointment = await currentAliceAppointment(scope, context.conversation.contact.phone, database);

@@ -12,6 +12,7 @@ import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai
 import { saoPauloDateKey } from "#lib/date-filter";
 import { osascoEvaluationSlots } from "@/lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { sbcChristmasOffer } from "@/lib/natal-sbc";
 import { arrivedFromPinkFridayOpeningToday, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
 type ContextMessage = {
@@ -138,8 +139,10 @@ export async function loadAliceSuggestionContext(params: {
     text: sanitizeAiAssistantText(latestCustomerMessage.body, names),
   } : null;
   const now = new Date();
-  const currentOffer = unit === "Osasco" ? latestAliceCampaignOpening(messages, now, targetMessage?.timestamp, unit) : null;
-  const campaignName = currentOffer?.name || sanitizeAiAssistantText(params.campaignName || "", names).slice(0, 160);
+  const opening = latestAliceCampaignOpening(messages, now, targetMessage?.timestamp, unit);
+  const currentOffer = unit === "Osasco" || sbcChristmasOffer(unit, opening?.name) ? opening : null;
+  const campaignName = sbcChristmasOffer(unit, params.campaignName)?.name || currentOffer?.name
+    || sanitizeAiAssistantText(params.campaignName || "", names).slice(0, 160);
   const safetyMessages = [
     ...pendingRawMessages.map((message) => message.body),
     ...(targetMessage ? [targetMessage.body] : []),
@@ -159,6 +162,7 @@ export async function loadAliceSuggestionContext(params: {
     clinicalReply,
     promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-nome-em-cadastro-v8",
     arrivedByAdToday,
+    campaignName,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),
     targetMessage: targetMessage ? [targetMessage.id, targetMessage.body, targetMessage.timestamp.toISOString()] : null,
   });
