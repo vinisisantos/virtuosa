@@ -37,6 +37,16 @@ test('Inbox retorna três tags independentes para o mesmo telefone em uma única
   assert.deepEqual(data.conversations.map(c=>c.campaignName),['Glúteo Perfeito','Harmonização de Mamas']);
   assert.equal(queries,1);assert.deepEqual(clientWhere.unit.in,['SBC','Osasco']);
 });
+test('mostra as etiquetas de Natal em SBC sem trocar os nomes das campanhas',async()=>{
+  for(const [name,tag] of [['ULTRAFORMER DE NATAL','Ultraformer MPT'],['PACOTÃO DE NATAL','Pacotão de Natal']]) {
+    clients=clients.map(c=>({...c,campaignName:name}));
+    queries=0;
+    const [sbc,osasco]=(await load('?unit=SBC')).conversations;
+    assert.deepEqual([sbc.campaignName,sbc.campaignTag],[name,tag]);
+    assert.deepEqual([osasco.campaignName,osasco.campaignTag],[name,null]);
+    assert.equal(queries,1);
+  }
+});
 test('sem cadastro da unidade, não herda campanha da outra',async()=>{
   clients=clients.filter(c=>c.unit==='Osasco');conversations=conversations.filter(c=>c.instanceId==='SBC');
   const data=await load();assert.equal(data.conversations[0].campaignName,null);assert.equal(queries,1);

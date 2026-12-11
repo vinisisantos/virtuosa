@@ -34,6 +34,7 @@ export interface Conversation {
   closedByName?: string | null;
   satisfactionScore?: number | null;
   campaignName?: string | null;
+  campaignTag?: string | null;
   lastDispatch?: DispatchSnapshot | null;
   campaignUrl?: string | null;
   campaignAccountOrigin?: "secondary" | null;

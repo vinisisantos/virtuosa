@@ -3190,10 +3190,10 @@ function ConversationItem({
             {conv.lastDispatch && !selectionMode && <DispatchBadge onClick={() => onDispatch(conv.lastDispatch!)} />}
             {conv.campaignName && <span
               className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ring-1 ring-inset ${campaignTagStyle(conv.campaignName)}`}
-              title={`Campanha: ${conv.campaignName}`}
+              title={`Campanha: ${conv.campaignTag || conv.campaignName}`}
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-80" />
-              <span className="truncate">{conv.campaignName}</span>
+              <span className="truncate">{conv.campaignTag || conv.campaignName}</span>
             </span>}
             {conv.campaignUrl && (
               <span
@@ -6793,9 +6793,13 @@ export default function InboxPage() {
   const visibleUnreadCount = isLeadsOsascoInbox ? conversationQueueCounts.unreadDdd11 : unreadCount;
 
   // Etiquetas (campanhas) presentes nas conversas — alimentam o filtro.
-  const availableTags = [...new Set(
-    conversations.map((c) => c.campaignName).filter(Boolean) as string[]
-  )].sort();
+  const campaignLabels = new Map<string, string>();
+  for (const { campaignName, campaignTag } of conversations) {
+    if (campaignName && (campaignTag || !campaignLabels.has(campaignName))) {
+      campaignLabels.set(campaignName, campaignTag || campaignName);
+    }
+  }
+  const availableTags = [...campaignLabels.keys()].sort();
 
   const filtered = conversations.filter((c) => {
     // Tab filter
@@ -7570,6 +7574,7 @@ export default function InboxPage() {
                     <button
                       key={tag}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         setTagFilter((current) => (
                           active ? current.filter((item) => item !== tag) : [...current, tag]
@@ -7583,7 +7588,7 @@ export default function InboxPage() {
                       </span>
                       <span className={`inline-flex min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${campaignTagStyle(tag)}`}>
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-80" />
-                        <span className="truncate">{tag}</span>
+                        <span className="truncate">{campaignLabels.get(tag)}</span>
                       </span>
                     </button>
                   );

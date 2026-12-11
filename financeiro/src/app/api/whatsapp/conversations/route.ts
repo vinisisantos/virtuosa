@@ -7,6 +7,7 @@ import { getInstancePresentationSettings } from "@/lib/whatsapp/instance-present
 import { matchesBrazilianDddBucket, type BrazilianDddBucket } from "@/lib/whatsapp/phone-ddd";
 
 import { campaignUrlFromClient, pickBestCampaignClient } from "@/lib/campaign-client-selection";
+import { sbcChristmasOffer } from "@/lib/natal-sbc";
 import { campaignClientKey } from "@/lib/whatsapp/lead-client-selection";
 import { resolveInboxConversationUnit } from "@/lib/whatsapp/conversation-unit";
 import { dispatchSnapshot, dispatchUnitEnabled } from "@/lib/whatsapp/dispatch";
@@ -883,6 +884,7 @@ export async function GET(req: NextRequest) {
     }
     const campaignByPhone = new Map<string, {
       name: string | null;
+      tag: string | null;
       url: string | null;
       accountOrigin: ReturnType<typeof campaignAccountOriginFromTrackId>;
     }>();
@@ -895,6 +897,7 @@ export async function GET(req: NextRequest) {
       if (!best?.campaignName && !accountOrigin) continue;
       campaignByPhone.set(phoneKey, {
         name: best?.campaignName || null,
+        tag: sbcChristmasOffer(best?.unit, best?.campaignName)?.tag || null,
         url: campaignUrlFromClient(best),
         accountOrigin,
       });
@@ -942,6 +945,7 @@ export async function GET(req: NextRequest) {
         activeFollowUp: followUps[0] || null,
         ...(includeCampaigns ? {
           campaignName: campaign?.name || null,
+          campaignTag: campaign?.tag || null,
           campaignUrl: campaign?.url || null,
           campaignAccountOrigin: campaign?.accountOrigin || instanceAccountOrigin || null,
         } : {}),
