@@ -1,4 +1,4 @@
-import { normalizeCampaignText } from "./campaign-labels.ts";
+import { isGenericCampaignName, normalizeCampaignText } from "./campaign-labels.ts";
 
 export const SBC_CHRISTMAS_PRICES_HEADING = "## Natal SBC — dezembro de 2026";
 export const SBC_CHRISTMAS_DOCUMENT_PREFIX = "knowledge/natal-sbc-";
@@ -28,6 +28,12 @@ export function sbcChristmasOffer(unit?: string | null, name?: string | null, ad
   return SBC_CHRISTMAS_OFFERS.find(offer => offer.adId === adId?.trim())
     ?? SBC_CHRISTMAS_OFFERS.find(offer => normalizeCampaignText(offer.name) === nameKey)
     ?? null;
+}
+
+export function sbcChristmasLeadOffer(unit: string, name?: string | null, adId?: string | null) {
+  // Uma nova abertura sem metadados atualiza a etiqueta, mas pode deixar o ID anterior no cadastro.
+  return sbcChristmasOffer(unit, name)
+    || (isGenericCampaignName(name) ? sbcChristmasOffer(unit, null, adId) : null);
 }
 
 export function sbcChristmasOfferFromOpening(message?: string | null, unit?: string | null) {

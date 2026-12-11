@@ -18,7 +18,7 @@ import { aliceMemoryEnabled } from "@/lib/alice/runtime-memory";
 import { loadAliceMemoryContext, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
-import { sbcChristmasOffer } from "@/lib/natal-sbc";
+import { sbcChristmasLeadOffer, sbcChristmasOffer } from "@/lib/natal-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { arrivedFromIdentifiedAdToday, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
@@ -61,14 +61,14 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   }) : [];
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
   const lead = matches.length === 1 ? matches[0] : undefined;
-  const christmasAd = sbcChristmasOffer(unit, null, lead?.campaignId);
-  const originCampaignName = christmasAd?.name || sbcChristmasOffer(unit, lead?.campaignName)?.name
+  const christmasLead = sbcChristmasLeadOffer(unit, lead?.campaignName, lead?.campaignId);
+  const originCampaignName = christmasLead?.name
     || pinkFridaySbcOffer(unit, lead?.campaignName, lead?.campaignId)?.name || lead?.campaignName || "Não identificada";
   const opening = latestAliceCampaignOpening(rows, now, source.timestamp, unit);
   const sameDayOpening = Boolean(opening && saoPauloDateKey(opening.timestamp) === saoPauloDateKey(now));
   const christmasOpening = sbcChristmasOffer(unit, opening?.name);
   const unclassified = originCampaignName === "Não identificada" || isGenericCampaignName(originCampaignName);
-  const campaignName = christmasAd?.name || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified))
+  const campaignName = christmasLead?.name || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified))
     ? opening.name : originCampaignName);
   const arrivedByAdToday = sameDayOpening
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);

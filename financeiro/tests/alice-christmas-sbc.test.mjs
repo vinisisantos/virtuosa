@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SBC_CHRISTMAS_OFFERS, SBC_CHRISTMAS_PRICES_HEADING, SBC_CHRISTMAS_VALIDITY_RULE } from "#lib/natal-sbc";
+import { SBC_CHRISTMAS_OFFERS, SBC_CHRISTMAS_PRICES_HEADING, SBC_CHRISTMAS_VALIDITY_RULE, sbcChristmasLeadOffer } from "#lib/natal-sbc";
 import { campaignFromPrefilledMetaLeadMessage, campaignNameFromMetaAdAndTrackSignals } from "#lib/campaign-track-mapping";
 import { CORE_DOCUMENTS, selectAliceKnowledgeDocuments } from "#lib/ai-assistant/alice-knowledge-selection";
 import { applySbcPromotionValidity, latestAliceCampaignOpening, sameDayAdPromotionReply, sbcPromotionValidityInstructions } from "#lib/ai-assistant/promotion-validity";
@@ -34,6 +34,13 @@ test("recebe os dois anúncios pelos IDs e pelas frases aprovadas somente em SBC
     }
   }
   assert.equal(campaignNameFromMetaAdAndTrackSignals(ultraformer.adId, pacotao.adId, null, "SBC"), ultraformer.name);
+});
+
+test("reentrada com nova etiqueta não reutiliza preço do ID antigo", () => {
+  assert.equal(sbcChristmasLeadOffer("SBC", pacotao.name, ultraformer.adId), pacotao);
+  assert.equal(sbcChristmasLeadOffer("SBC", "Via link", pacotao.adId), pacotao);
+  assert.equal(sbcChristmasLeadOffer("SBC", "Glúteos Perfeitos", pacotao.adId), null);
+  assert.equal(sbcChristmasLeadOffer("Osasco", pacotao.name, pacotao.adId), null);
 });
 
 test("carrega só a ficha e o preço da campanha, sem propagar Natal aos outros atendimentos", () => {
