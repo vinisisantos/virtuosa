@@ -24,7 +24,7 @@ function fixture(messages = [reply, reentry, earlier], count = 1) {
     $queryRaw: async (strings, ...values) => {
       reads.push(values);
       assert.match(strings.join("?"), /"conversationId"=\?/u);
-      assert.match(strings.join("?"), /LIMIT 3/u);
+      assert.match(strings.join("?"), /LIMIT 4/u);
       return [...messages];
     },
     $executeRaw: async (strings, ...values) => { writes.push({ sql: strings.join("?"), values }); return count; },
@@ -93,4 +93,16 @@ test("uma alteração concorrente do nome encerra a atualização sem sobrescrev
   const f = fixture(undefined, 0);
   assert.equal(await captureSbcEvaluationContactName(input, f.database, now), false);
   assert.equal(f.writes.length, 1);
+});
+
+test("atualiza o apelido numérico somente após uma resposta válida ao pedido de nome", async () => {
+  const question = { ...earlier, timestamp: new Date("2026-12-07T17:39:00Z"), body: "A avaliação ainda não foi agendada. Para registrar sua avaliação no seu nome, como você se chama?" };
+  const address = { ...reentry, body: "Me passa o endereço e um ponto de referência" };
+  const candidate = { ...input, contact: { ...input.contact, name: "Apelido1234" } };
+  const f = fixture([reply, address, question]);
+  assert.equal(await captureSbcEvaluationContactName(candidate, f.database, now), true);
+  assert.ok(f.writes[0].values.includes("Apelido1234"), "compara com o cadastro antes de atualizar");
+  const differentContext = fixture([reply, { ...address, body: "Prefiro reagendar" }, question]);
+  assert.equal(await captureSbcEvaluationContactName(candidate, differentContext.database, now), false);
+  assert.equal(differentContext.writes.length, 0);
 });

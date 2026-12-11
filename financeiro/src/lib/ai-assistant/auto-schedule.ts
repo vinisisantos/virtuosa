@@ -97,8 +97,11 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
   return null;
 }
 
-export function looksLikeSchedulingExchange(messages: RecentMessage[], options: { allowHumanOffer?: boolean; allowDirectRequest?: boolean; allowNameReply?: boolean; availableSlots?: readonly string[] } = {}) {
-  return selectSbcSchedulingExchange(messages, new Date(), options) !== null;
+export function looksLikeSchedulingExchange(messages: RecentMessage[], options: {
+  allowHumanOffer?: boolean; allowDirectRequest?: boolean; allowNameReply?: boolean;
+  allowNameLocationQuestion?: boolean; availableSlots?: readonly string[];
+} = {}, now = new Date()) {
+  return selectSbcSchedulingExchange(messages, now, options) !== null;
 }
 
 export async function tryAliceAutoSchedule(params: {
@@ -127,7 +130,7 @@ export async function tryAliceAutoSchedule(params: {
   const autonomyKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
   // Pedido direto da cliente só vale no modo autônomo; nas sugestões a equipe decide.
   const exchangeOptions = { allowNameReply: Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }),
-    allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim),
+    allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim), allowNameLocationQuestion: sbc,
     state: params.autonomyClaim ? params.schedulingState ?? null : null };
   const exchange = selectSbcSchedulingExchange(params.messages, new Date(), exchangeOptions);
   if (!exchange || (params.targetMessageId && params.targetMessageId !== exchange.reply.id)) return { status: "not_applicable" };
@@ -168,7 +171,7 @@ export async function tryAliceAutoSchedule(params: {
   function nameFromHistory(messages: RecentMessage[]) {
     if (!autonomy || registeredName) return null;
     const now = new Date();
-    return nameGivenForEvaluation(messages, now) || (sbc ? recentSelfReportedEvaluationName(messages, now) : null);
+    return nameGivenForEvaluation(messages, now, { allowLocationQuestion: sbc }) || (sbc ? recentSelfReportedEvaluationName(messages, now) : null);
   }
   const suppliedName = nameFromHistory(params.messages);
   const clientName = registeredName || suppliedName;

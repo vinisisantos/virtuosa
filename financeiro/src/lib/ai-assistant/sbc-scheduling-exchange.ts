@@ -3,7 +3,7 @@ import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOpti
 import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
 import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
-import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTemporalReference, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
+import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTemporalReference, isEvaluationLocationRequest, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
@@ -103,7 +103,7 @@ export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
 }
 
 type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly string[]; allowHumanOffer?: boolean;
-  allowDirectRequest?: boolean; state?: SchedulingState | null };
+  allowDirectRequest?: boolean; allowNameLocationQuestion?: boolean; state?: SchedulingState | null };
 
 /**
  * Escolha que só existe somada ao que a cliente disse antes: o dia veio em uma
@@ -127,27 +127,36 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   const history = messages.slice(-30);
   const followups: T[] = [];
   const answers: T[] = [];
+  const nameLocationQuestions: string[] = [];
   let procedureAnswer: string | null = null;
   let nameAnswer: string | null = null;
   let choiceTime = now;
+  const isNameQuestion = (body?: string) => options.allowNameReply
+    && (body === SBC_EVALUATION_NAME_QUESTION || body === SBC_PENDING_NAME_QUESTION);
   while (options.allowDirectRequest) {
-    const question = history.at(-2), answer = history.at(-1);
-    if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION
-      || options.allowNameReply && (question.body === SBC_EVALUATION_NAME_QUESTION || question.body === SBC_PENDING_NAME_QUESTION))) break;
+    const sideQuestion = history.at(-2);
+    const asksLocation = options.allowNameLocationQuestion === true && isNameQuestion(history.at(-3)?.body)
+      && sideQuestion && !sideQuestion.fromMe && (!sideQuestion.type || sideQuestion.type === 'text')
+      && isEvaluationLocationRequest(sideQuestion.body);
+    const questionIndex = history.length - (asksLocation ? 3 : 2);
+    const question = history[questionIndex], answer = history.at(-1);
+    if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION || isNameQuestion(question.body))) break;
     if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
       || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
+    const replies = history.slice(questionIndex + 1);
     if (question.body === SBC_PROCEDURE_QUESTION) {
       if (procedureAnswer !== null) return null;
       procedureAnswer = answer.body.trim();
     } else {
       if (nameAnswer !== null) return null;
-      nameAnswer = nameGivenForEvaluation([question, answer], now);
+      nameAnswer = nameGivenForEvaluation([question, ...replies], now, { allowLocationQuestion: Boolean(asksLocation) });
       if (!nameAnswer) return null;
+      if (asksLocation) nameLocationQuestions.unshift(sideQuestion.body);
     }
     followups.unshift(question);
-    answers.unshift(answer);
-    history.splice(-2);
+    answers.unshift(...replies);
+    history.splice(questionIndex);
     const selectedAt = history.at(-1)?.timestamp;
     if (!selectedAt) return null;
     choiceTime = selectedAt;
@@ -159,7 +168,8 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   if (!exchange.slot || offerExpired(exchange.offer, last, now) || offerExpired(exchange.reply, last, now)
     || !(options.availableSlots ?? sbcEvaluationOptionsOn(exchange.slot.slice(0, 10), now)).includes(exchange.slot)) return null;
   return { ...exchange, reply: last, replies: [...exchange.replies, ...answers],
-    continuationMessages: [...exchange.continuationMessages, ...followups], procedureAnswer, nameAnswer };
+    continuationMessages: [...exchange.continuationMessages, ...followups],
+    pendingQuestions: [...exchange.pendingQuestions, ...nameLocationQuestions], procedureAnswer, nameAnswer };
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {

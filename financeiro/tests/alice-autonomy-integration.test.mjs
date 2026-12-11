@@ -1399,3 +1399,41 @@ test("retomada sem resposta fundamentada avisa a equipe sem enviar mensagem padr
     assert.equal((await f.readTurn()).error, "sbc_unanswered_requires_team");
   } finally { await f.pg.close(); }
 });
+
+test("a Alice usa o serviço de agenda ao receber o nome depois de uma pergunta de localização em SBC", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const load = f.deps.loadContext;
+    const start = new Date("2026-12-10T23:39:00Z");
+    f.deps.now = () => start;
+    f.deps.validate = async () => true;
+    const msg = (id, body, fromMe, seconds) => ({
+      id, body, fromMe, type: "text", status: "delivered", respondedByName: fromMe ? "Alice" : null,
+      timestamp: new Date(+start - seconds * 1000),
+    });
+    const source = msg("source-a", "Elisa Andrade Neves", false, 44);
+    const location = "Me passa o endereço e um ponto de referência";
+    f.deps.loadContext = async (...args) => ({ ...await load(...args), source, handoffReason: null, messages: [
+      msg("offer", "Tenho 12/12/2026 às 8h, 9h ou 11h. Qual prefere?", true, 142),
+      msg("choice", "9h", false, 105),
+      msg("ask", "A avaliação ainda não foi agendada. Para registrar sua avaliação no seu nome, como você se chama?", true, 70),
+      msg("where", location, false, 63),
+      source,
+    ] });
+    f.deps.generate = async () => assert.fail("uma escolha já identificada não deve voltar para geração livre");
+    let bookings = 0;
+    f.deps.schedule = async ({ turn }) => {
+      bookings++;
+      assert.equal(turn.sourceMessageId, source.id);
+      await f.pg.query(`INSERT INTO "AliceAutoSchedule"(id,"conversationId","replyMessageId","appointmentId",state)
+        VALUES ('ledger','conversation-a','source-a','appointment','submitted')`);
+      return { status: "booked", confirmation: "submitted", startTime: "2026-12-12T12:00:00.000Z", pendingQuestions: [location],
+        confirmationMessage: { messageId: "provider-confirmation", messageRowId: "booking-outbound", sentAt: start } };
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "queued", (await f.readTurn()).error);
+    assert.equal(bookings, 1);
+    assert.equal((await f.readTurn()).appointmentId, "appointment");
+    assert.equal((await f.readChat()).aiMode, "agent");
+    assert.deepEqual((await f.readTurn()).messagesJson.questions, [location]);
+  } finally { await f.pg.close(); }
+});

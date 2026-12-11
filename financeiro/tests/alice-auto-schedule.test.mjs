@@ -670,3 +670,30 @@ test("SBC permite outros clientes no mesmo horário e mantém a idempotência da
   }
   assert.equal(bookings.length, 4);
 });
+
+test("SBC agenda com o nome dado depois do pedido de localização e conserva a dúvida até confirmar", async () => {
+  const location = "Me passa o endereço e um ponto de referência";
+  const options = {
+    autonomy: true, clientName: "Apelido1234", contactName: "Apelido1234",
+    now: "2026-12-10T23:39:00Z", slot: "2026-12-12T09:00",
+    offerBody: "Para o sábado, temos horários disponíveis em 12/12/2026: 8h, 9h ou 11h. Qual prefere?",
+    afterOffer: [{ fromMe: false, body: "9h" }, { fromMe: true, body: nameReply.SBC_PENDING_NAME_QUESTION }],
+    beforeReply: [location], replyBody: "Elisa Andrade Neves",
+  };
+  const f = fixture(options);
+  const result = await f.run();
+  assert.equal(result.status, "booked");
+  assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-12T12:00:00.000Z");
+  assert.equal(f.state.appointmentInput.deal.clientName, "Elisa Andrade Neves");
+  assert.equal(f.state.clientPatch.name, "Elisa Andrade Neves");
+  assert.equal(f.state.contactPatch.name, "Elisa Andrade Neves");
+  assert.deepEqual(result.pendingQuestions, [location]);
+  assert.equal(f.state.confirmationSawIntent, true);
+  assert.equal(f.state.sent, 1);
+  await f.run();
+  assert.equal(f.state.sent, 1);
+
+  const changed = fixture({ ...options, changedPart: true });
+  assert.notEqual((await changed.run()).status, "booked");
+  assert.equal(changed.state.sent, 0);
+});

@@ -578,3 +578,33 @@ test("mantém dia e hora da própria cliente quando ela cita seu pedido inequív
   const changed=[...items.slice(0,-1),{...items.at(-1),quotedMessageId:"different"}];
   assert.equal(selectSbcSchedulingExchange(changed,clock,{allowDirectRequest:true}),null);
 });
+
+test("SBC preserva o horário quando a cliente pergunta a localização antes de informar o nome", async () => {
+  const { SBC_PENDING_NAME_QUESTION } = await import("#lib/ai-assistant/evaluation-name-reply");
+  const clock = new Date("2026-12-10T23:39:00Z");
+  const msg = (id, body, fromMe, seconds) => ({
+    id, messageId: `wa-${id}`, body, fromMe, status: "delivered", type: "text",
+    respondedByName: fromMe ? "Alice" : null, timestamp: new Date(+clock - seconds * 1000),
+  });
+  const offer = msg("offer", "Para o sábado, temos horários disponíveis em 12/12/2026: 8h, 9h ou 11h. Qual prefere?", true, 142);
+  const choice = msg("choice", "9h", false, 105);
+  const ask = msg("ask", SBC_PENDING_NAME_QUESTION, true, 70);
+  const location = msg("location", "Me passa o endereço e um ponto de referência", false, 63);
+  const name = msg("name", "Elisa Andrade Neves", false, 44);
+  const options = { allowDirectRequest: true, allowNameReply: true, allowNameLocationQuestion: true };
+  const replay = (messages, selected = options, now = clock) => selectSbcSchedulingExchange(messages, now, selected);
+  const messages = [offer, choice, ask, location, name];
+  const result = replay(messages);
+  assert.equal(result?.slot, "2026-12-12T09:00");
+  assert.equal(result?.reply.id, "name");
+  assert.equal(result?.nameAnswer, "Elisa Andrade Neves");
+  assert.deepEqual(result?.pendingQuestions, [location.body]);
+  for (const interruption of ["Não vou conseguir", "Qual o valor do tratamento?", "Me passa o endereço, mas preciso ver se consigo", "Pode ser às 11h?"]) {
+    assert.equal(replay([offer, choice, ask, { ...location, body: interruption }, name])?.slot ?? null, null);
+  }
+  assert.equal(replay([offer, choice, ask, location])?.slot ?? null, null);
+  assert.equal(replay([offer, choice, ask, { ...location, quotedMessageId: "wa-other" }, name])?.slot ?? null, null);
+  assert.equal(replay([offer, choice, { ...ask, respondedByName: "Equipe" }, location, name])?.slot ?? null, null);
+  assert.equal(replay(messages, { ...options, allowNameLocationQuestion: false })?.slot ?? null, null);
+  assert.equal(replay(messages, options, new Date("2026-12-12T13:00:00Z"))?.slot ?? null, null);
+});

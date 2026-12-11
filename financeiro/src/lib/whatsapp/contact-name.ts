@@ -5,7 +5,7 @@ type ContactNameMessage = {
   senderName?: unknown;
 };
 
-function isAlphanumericProfileName(text: string) {
+export function isAlphanumericProfileName(text: string) {
   // Apelidos compactos são válidos no perfil, mas não são nomes civis
   // extraídos de uma mensagem. Preservar os dígitos evita inventar um nome.
   return text.length <= 50 &&

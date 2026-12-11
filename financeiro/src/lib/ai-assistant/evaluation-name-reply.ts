@@ -1,5 +1,6 @@
 import { extractLeadName, isInsideLeadNameReplyWindow } from '#lib/whatsapp/lead-name';
 import { normalizeAppointmentClientName } from '#lib/appointment-client-name';
+import { isEvaluationLocationRequest } from '#lib/ai-assistant/evaluation-reply-segments';
 
 export const SBC_EVALUATION_NAME_QUESTION = 'Para registrar sua avaliação no seu nome, como você se chama?';
 
@@ -22,13 +23,21 @@ const otherIntent = /\b(?:sim|nao|pode|posso|prefiro|dia|segunda|terca|quarta|qu
 
 // Usa a resposta inteira à pergunta de identificação. Uma ressalva, nova escolha
 // ou recusa na mesma mensagem não pode virar nome nem autorizar a vaga anterior.
-export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date, questionMaxHours = 24) {
+export function nameGivenForEvaluation(messages: readonly NameMessage[], now: Date, {
+  questionMaxHours = 24, allowLocationQuestion = false,
+}: { questionMaxHours?: number; allowLocationQuestion?: boolean } = {}) {
   const questionIndex = messages.findLastIndex(m => m.fromMe && asksName.test(m.body));
   const question = messages[questionIndex];
   const firstReply = messages[questionIndex + 1];
   const afterAdOpening = firstReply && !firstReply.fromMe && !firstReply.quotedMessageId
     && /^olá! vim pel[oa] .+ posso ter mais informações sobre isso\?$/iu.test(firstReply.body.trim());
-  const answer = messages[questionIndex + (afterAdOpening ? 2 : 1)];
+  const answerIndex = questionIndex + (afterAdOpening ? 2 : 1);
+  const candidateReply = messages[answerIndex];
+  const locationQuestion = allowLocationQuestion && candidateReply && !candidateReply.fromMe
+    && (!candidateReply.type || candidateReply.type === 'text') && !['deleted', 'error'].includes(candidateReply.status)
+    && (!candidateReply.quotedMessageId || candidateReply.quotedMessageId === question?.messageId)
+    && isEvaluationLocationRequest(candidateReply.body);
+  const answer = messages[answerIndex + (locationQuestion ? 1 : 0)];
   if (!question || !answer || answer.fromMe || (answer.type && answer.type !== 'text')
     || !['sent', 'delivered', 'read', 'played'].includes(question.status)
     || ['deleted', 'error'].includes(answer.status) || !question.timestamp || !answer.timestamp

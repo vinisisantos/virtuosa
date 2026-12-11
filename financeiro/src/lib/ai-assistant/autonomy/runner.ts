@@ -386,7 +386,9 @@ export async function processAliceAutonomousTurn(
       // Com avaliação já marcada, um novo dia e horário é remarcação e segue para a conversa normal.
       const allowDirectRequest = !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS;
       if (!staleScheduling && allowDirectRequest && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
-        && looksLikeSchedulingExchange(context.messages, { allowDirectRequest, allowNameReply: true, availableSlots })) {
+        && looksLikeSchedulingExchange(context.messages, {
+          allowDirectRequest, allowNameReply: true, allowNameLocationQuestion: turn.unit === "SBC", availableSlots,
+        }, now())) {
         if (!deps.schedule) return human("model_requested", "trusted_booking_unavailable");
         // O serviço de agenda pode enviar a confirmação antes de devolver seu resultado.
         externalSendStarted = true;

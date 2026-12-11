@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { nameGivenForEvaluation } from "@/lib/ai-assistant/evaluation-name-reply";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { extractLeadName } from "@/lib/whatsapp/lead-name";
-import { shouldUpdateContactName } from "@/lib/whatsapp/contact-name";
+import { isAlphanumericProfileName, shouldUpdateContactName } from "@/lib/whatsapp/contact-name";
 
 type NameMessage = Parameters<typeof nameGivenForEvaluation>[0][number] & { id: string };
 
@@ -14,11 +14,13 @@ export async function captureSbcEvaluationContactName(params: {
   text: string;
 }, database: Pick<typeof prisma, "$queryRaw" | "$executeRaw"> = prisma, now = new Date()) {
   const { contact, conversationId, instanceId, sourceMessageId, text } = params;
+  // O nome dado em resposta à pergunta de cadastro tem precedência sobre um apelido com dígitos.
+  const existingName = isAlphanumericProfileName(contact.name?.trim() || "") ? null : contact.name;
   if (instanceId !== ALICE_AUTONOMY_INSTANCE_ID
-    || !shouldUpdateContactName(contact.name, extractLeadName(text, { allowBareName: true }), contact.phone)) return false;
+    || !shouldUpdateContactName(existingName, extractLeadName(text, { allowBareName: true }), contact.phone)) return false;
 
   // Ler a pergunta, a resposta e uma eventual reabertura de campanha, mesmo
-  // quando outra mensagem da pessoa já chegou durante o processamento da fila.
+  // quando a cliente também pediu a localização na mesma sequência.
   const messages = await database.$queryRaw<NameMessage[]>`
     WITH source AS (
       SELECT id, timestamp, "createdAt" FROM "WhatsAppMessage"
@@ -29,12 +31,12 @@ export async function captureSbcEvaluationContactName(params: {
     FROM source JOIN "WhatsAppMessage" m ON m."conversationId"=${conversationId}
     WHERE (m.timestamp,m."createdAt",m.id)<=(source.timestamp,source."createdAt",source.id)
       AND m.status NOT IN ('deleted','error') AND m.type<>'reaction'
-    ORDER BY m.timestamp DESC,m."createdAt" DESC,m.id DESC LIMIT 3
+    ORDER BY m.timestamp DESC,m."createdAt" DESC,m.id DESC LIMIT 4
   `;
   if (messages[0]?.id !== sourceMessageId) return false;
   // A janela de identificação é separada da validade de uma oferta de horário.
-  const name = nameGivenForEvaluation(messages.reverse(), now, 7 * 24);
-  if (!name || !shouldUpdateContactName(contact.name, name, contact.phone)) return false;
+  const name = nameGivenForEvaluation(messages.reverse(), now, { questionMaxHours: 7 * 24, allowLocationQuestion: true });
+  if (!name || !shouldUpdateContactName(existingName, name, contact.phone)) return false;
 
   // A lista incremental do Inbox usa o timestamp da conversa. Atualize-o
   // junto do contato e adquira as travas na mesma ordem do agendamento.
