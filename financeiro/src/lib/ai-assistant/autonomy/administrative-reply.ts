@@ -1,0 +1,54 @@
+import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { isEvaluationLocationRequest } from "@/lib/ai-assistant/evaluation-reply-segments";
+import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
+
+const normalize = (body: string) => body.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
+  .replace(/[,:\s]+/gu, " ").trim()
+  .replace(/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|por favor|pfv|gostaria de saber|quero saber)(?: |$))+/u, "")
+  .replace(/ (?:por favor|por fv|pfv|por gentileza)$/u, "");
+
+const address = /^(?:a?onde (?:voces |vcs )?(?:ficam?|estao(?: localizad[oa]s)?|fica localizada)(?: a (?:clinica|unidade|virtuosa))?|(?:voces |vcs )?ficam? a?onde|qual (?:e )?(?:o |a )?(?:endereco|localizacao)(?: da (?:clinica|unidade))?)$/u;
+const parking = /^(?:(?:voces |vcs |a clinica )?(?:tem|possuem|ha) )?(?:vaga de )?estacionamento(?: ai| na clinica)?$/u;
+const free = /^(?:(?:a )?avaliacao (?:e (?:gratuita|gratis|paga|cobrada|sem custo)|tem (?:algum )?custo|custa quanto)|quanto (?:custa|e) (?:a )?avaliacao|(?:voces |vcs )?cobra[m]? (?:pela |a )avaliacao|qual (?:e )?o valor da avaliacao)$/u;
+const payment = /^(?:(?:voce[s]? |vcs? )?(?:oferece[m]? parcelamento|tem parcelamento|parcela[m]?|aceita[m]? cartao(?: de credito)?|da (?:pra|para) parcelar|posso parcelar)(?: (?:para |pra |d)?o (?:procedimento|tratamento))?(?: no cartao)?|(?:quais (?:sao )?(?:as )?)?(?:formas|opcoes|condicoes) de pagamento|como (?:posso pagar|funciona o pagamento))$/u;
+
+// Cada pergunta precisa caber na lista. Uma única dúvida técnica, preço ou condição individual exclui o bloco.
+export function administrativeTopics(texts: string[]) {
+  const topics = new Set<"address" | "parking" | "free" | "payment">();
+  for (const text of texts.flatMap(body => body.split(/[?!.;\n]+/u)).map(normalize)) {
+    if (!text) continue;
+    for (const part of text.split(/ e (?=(?:tem |voces |vcs |qual |quais |a avaliacao |onde |estacionamento))/u)) {
+      if (address.test(part) || isEvaluationLocationRequest(part)) topics.add("address");
+      else if (parking.test(part)) topics.add("parking");
+      else if (free.test(part)) topics.add("free");
+      else if (payment.test(part)) topics.add("payment");
+      else return null;
+    }
+  }
+  return topics.size ? topics : null;
+}
+
+export function administrativeReply(context: AliceAutonomousContext) {
+  if (context.bookingFollowup || context.memoryRuntime?.guard.fear || context.prompt.ANEXOS_NAO_INTERPRETADOS
+    || context.handoffReason === "clinical_safety" || context.source.type !== "text") return null;
+  const unit = context.prompt.UNIDADE;
+  if (unit !== "SBC" && unit !== "Osasco") return null;
+  const clinic = getEvaluationScheduleUnitConfig({ unit, instanceId: context.conversation.instance.id });
+  if (!clinic) return null;
+  const history = context.catalogHistory || context.messages;
+  const last = history.findLastIndex(m => m.fromMe && m.respondedByName !== "Automação de recepção"
+    && ["sent", "delivered", "read", "played"].includes(m.status));
+  const pending = history.slice(last + 1).filter(m => !m.fromMe);
+  if (pending.at(-1)?.id !== context.source.id || pending.some(m => m.type !== "text" || !m.body.trim())) return null;
+  const topics = administrativeTopics(pending.map(m => m.body));
+  if (!topics) return null;
+  const replies = [];
+  if (topics.has("free")) replies.push("A avaliação é gratuita e sem compromisso. 😊");
+  if (topics.has("payment")) {
+    replies.push("Você pode parcelar no cartão de crédito. O número de parcelas depende da oferta. Também aceitamos Pix e débito. O boleto parcelado está sujeito à análise de crédito.");
+  }
+  if (topics.has("address")) replies.push("A " + clinic.clinicName + " fica na " + clinic.address + ".\n📍 " + clinic.locationUrl);
+  if (topics.has("parking")) replies.push(unit === "SBC" ? "Temos três vagas em frente à clínica."
+    : "Sobre o estacionamento em Osasco, a equipe da unidade precisa confirmar a disponibilidade.");
+  return replies.join("\n\n");
+}

@@ -2,7 +2,6 @@ import { sbcChristmasOfferFromOpening, aliceChristmasPromptOffer } from "@/lib/n
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
-import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const price = /\b(?:valor|preco|quanto|custa)\b/u;
@@ -14,10 +13,6 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
   const pending = history.slice(history.findLastIndex(message => message.fromMe) + 1);
   if (pending.length !== 1 || pending[0].id !== context.source.id || context.source.type !== "text") return null;
   const text = normalize(context.source.body);
-  if (/^(?:(?:a?onde (?:vcs|voces) (?:estao(?: localizad[oa]s)?|ficam))|(?:a?onde fica (?:a clinica|a unidade))|(?:qual (?:e )?o endereco(?: da clinica| da unidade)?))[?!., ]*$/u.test(text)) {
-    const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
-    if (clinic) return `${clinic.clinicName} fica na ${clinic.address}.\n📍 ${clinic.locationUrl}`;
-  }
   const christmas = aliceChristmasPromptOffer(context.prompt);
   if (christmas) {
     const opening = sbcChristmasOfferFromOpening(context.source.body, "SBC");

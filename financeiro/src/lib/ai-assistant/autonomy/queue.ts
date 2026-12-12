@@ -1,5 +1,6 @@
 import { sbcEvaluationTimeWindow } from "#lib/ai-assistant/sbc-evaluation-preferences";
-import { latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
+import { administrativeTopics } from "@/lib/ai-assistant/autonomy/administrative-reply";
+import { explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
@@ -34,8 +35,12 @@ export async function isAliceAutonomyActive(params: { conversationId: string; in
 export async function pauseAliceForHuman(conversationId: string, database = prisma, instanceId: string = ALICE_AUTONOMY_INSTANCE_ID) {
   if (!autonomousUnit(instanceId)) return 0;
   return database.$transaction(async (tx) => {
+    // Responder depois de escolher Manual não pode converter uma pausa explícita em temporária.
     const paused = await tx.whatsAppConversation.updateMany({
-      where: { id: conversationId, instanceId },
+      where: { id: conversationId, instanceId, OR: [
+        { aiMode: "agent" }, { aiModeUpdatedBy: null },
+        { aiModeUpdatedBy: { in: ["human-takeover", "alice-handoff", "alice-weekend-ended", "alice-global-pause"] } },
+      ] },
       data: { aiMode: "manual", aiModeUpdatedAt: new Date(), aiModeUpdatedBy: "human-takeover" },
     });
     if (paused.count) await tx.aliceAutonomousTurn.updateMany({
@@ -99,11 +104,18 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     if (!aliceAutonomyConversationEligible({ ...conversation, aiMode: "agent" })) return { queued: false, reason: "conversation_paused" };
     // Sugestões e Manual explícito continuam sob controle humano.
     let canResumeConversation = false;
-    if (unit === "SBC" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff" && params.origin === "inbound") {
+    const afterHandoff = conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff" && params.origin === "inbound";
+    const nextTopic = afterHandoff && source.type === "text"
+      ? latestAliceCampaignOpening([{ ...source, fromMe: false }], now, source.timestamp, unit)?.name || explicitAliceTopic(source.body) : null;
+    const newCommercialQuestion = afterHandoff && source.type === "text"
+      && Boolean(nextTopic || administrativeTopics([source.body]))
+      && !classifyAliceHandoff({ unit, campaignName: nextTopic, incomingMessages: [source.body] });
+    if (unit === "SBC" && afterHandoff) {
       const priorTurn = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
         select: { sourceMessageId: true, status: true, error: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
       if (priorTurn && priorTurn.sourceMessageId !== source.id && ["needs_human", "failed"].includes(priorTurn.status)
-        && aliceCanContinueAfterSoftHandoff(priorTurn.error || "")) {
+        && (aliceCanContinueAfterSoftHandoff(priorTurn.error || "")
+          || priorTurn.error === "unsupported_procedure" && newCommercialQuestion)) {
         const escalated = await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
         canResumeConversation = !escalated;
       } else if (priorTurn && priorTurn.sourceMessageId !== source.id && ["needs_human", "failed"].includes(priorTurn.status)
@@ -125,12 +137,18 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         }
       }
     }
-    // O pedido novo inicia o atendimento da confirmação. Uma intervenção posterior tem precedência.
-    if (unit === "SBC" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "human-takeover" && conversation.aiModeUpdatedAt && params.origin === "inbound") {
+    if (conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "human-takeover"
+      && conversation.aiModeUpdatedAt && params.origin === "inbound" && source.timestamp > conversation.aiModeUpdatedAt) {
       const lastTeam = await tx.whatsAppMessage.findFirst({ where: { conversationId: params.conversationId, fromMe: true,
-        timestamp: { gt: conversation.aiModeUpdatedAt, lte: source.timestamp }, status: { notIn: ["deleted","failed","error"] } },
-        orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { messageId: true, respondedBy: true } });
-      if (lastTeam && !lastTeam.respondedBy) {
+        timestamp: { gt: conversation.aiModeUpdatedAt }, status: { notIn: ["deleted","failed","error"] } },
+        orderBy: [{ timestamp: "desc" }, { id: "desc" }], select: { messageId: true, respondedBy: true, timestamp: true, status: true } });
+      // A hora da mensagem, não a da execução do worker, determina se houve uma nova entrada após a pausa.
+      if (lastTeam?.respondedBy && ["sent", "delivered", "read", "played"].includes(lastTeam.status)
+        && source.type === "text" && source.body.trim() && +source.timestamp - +lastTeam.timestamp >= 5 * 60_000
+        && !classifyAliceHandoff({ unit, incomingMessages: [source.body] })) {
+        canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId,
+          unidade: unit, escalarHumano: true }, select: { id: true } });
+      } else if (unit === "SBC" && lastTeam && !lastTeam.respondedBy && lastTeam.timestamp <= source.timestamp) {
         const request = await tx.automationLog.findFirst({ where: { result: "success", automation: { unit: "SBC", triggerType: "evaluation_confirmation_request" },
           AND: [{ triggerData: { path: ["confirmationMessageId"], equals: lastTeam.messageId } },
             { triggerData: { path: ["conversationId"], equals: params.conversationId } }, { triggerData: { path: ["instanceId"], equals: params.instanceId } }] }, select: { id: true } });
@@ -141,14 +159,11 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         });
       }
     }
-    if (unit === "Osasco" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff"
-      && source.type === "text" && params.origin === "inbound") {
+    if (unit === "Osasco" && afterHandoff && source.type === "text") {
       const prior = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { sourceMessageId: true, error: true, status: true } });
-      const newOpening = latestAliceCampaignOpening([{ ...source, fromMe: false }], now, source.timestamp, unit);
-      if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human" && newOpening
-        && ["osasco_team_review", "unsupported_procedure", "model_requested"].includes(prior.error || "")
-        && !classifyAliceHandoff({ unit, campaignName: newOpening.name, incomingMessages: [source.body] })) {
+      if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human" && newCommercialQuestion
+        && ["osasco_team_review", "unsupported_procedure", "model_requested"].includes(prior.error || "")) {
         canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId,
           unidade: unit, escalarHumano: true }, select: { id: true } });
       } else if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human"
@@ -169,7 +184,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     }
     if (unit === "Osasco" && conversation.aiModeUpdatedBy === "human-takeover" && conversation.aiModeUpdatedAt) {
       const start = weekendStart(now);
-      canResumeConversation = !!start && conversation.aiModeUpdatedAt < start;
+      canResumeConversation ||= !!start && conversation.aiModeUpdatedAt < start;
     }
     const canEnroll = conversation.aiMode === "manual"
       && ((unit === "Osasco" && conversation.aiModeUpdatedBy === "alice-weekend-ended") || conversation.aiModeUpdatedBy === "alice-global-pause" || (!conversation.aiModeUpdatedAt && !conversation.aiModeUpdatedBy)
@@ -225,7 +240,9 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     if (unit === "Osasco") {
       if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
         && source.type === "text" && turn.origin === "inbound" && ["needs_human","failed"].includes(turn.status)
-        && ["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")) {
+        && (["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")
+          || turn.error === "unsupported_procedure" && turn.status === "needs_human" && turn.attempts === 1
+            && !turn.generationStartedAt && administrativeTopics([source.body]))) {
         const resumed = await tx.$executeRaw`
           UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
             "messagesJson"=NULL,"availableAt"=${now},"updatedAt"=${now}

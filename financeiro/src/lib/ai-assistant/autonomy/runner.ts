@@ -42,6 +42,7 @@ import { asksAboutPriceOrPayment, isAliceSbcSchedulingPrompt, isSbcSchedulingPro
   sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
+import { administrativeReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, classifyAliceHandoff, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
@@ -304,7 +305,7 @@ export async function processAliceAutonomousTurn(
     };
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
-    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : sbcCommercialReply(context);
+    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : administrativeReply(context) || sbcCommercialReply(context);
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
       const currentClinical = classifyAliceHandoff({ unit: "SBC", incomingMessages: incoming.map(m => m.body) }) === "clinical_safety";

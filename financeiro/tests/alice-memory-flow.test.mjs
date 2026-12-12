@@ -290,6 +290,13 @@ test("Osasco usa memória e agenda local, preserva a origem e não apresenta a A
     const legacy = await load();
     assert.equal(sbcConversationPresentation(legacy.prompt).introduced, true);
     assert.equal(legacy.handoffReason, null);
+    await f.pg.query('UPDATE "WhatsAppMessage" SET body=$1 WHERE id=$2', ["Agora quero saber sobre o Botox", "ad"]);
+    const spontaneous = await load();
+    assert.equal(spontaneous.handoffReason, null);
+    assert.equal(spontaneous.prompt.CAMPANHA, "Botox");
+    assert.equal(spontaneous.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE, false);
+    assert.equal(spontaneous.originCampaignName, "Preenchimento facial");
+    await f.pg.query('UPDATE "WhatsAppMessage" SET body=$1 WHERE id=$2', ["Quero mais informações sobre os GLÚTEOS PERFEITOS!", "ad"]);
     enableMemory();
     const context = await load();
     assert.equal(context.handoffReason, null);

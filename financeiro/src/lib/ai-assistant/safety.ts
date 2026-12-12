@@ -32,6 +32,11 @@ function normalizeForSafety(value: string) {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
+export function unsupportedAliceProcedure(text: string) {
+  const normalized = normalizeForSafety(text);
+  return UNSUPPORTED_PROCEDURE_PATTERNS.some(pattern => pattern.test(normalized));
+}
+
 export const SBC_PREGNANCY_CONTEXT_QUESTION = "Entendi, obrigada por me contar. Você se refere a uma gestação anterior ou está grávida ou amamentando atualmente? A equipe vai acompanhar seu atendimento para te orientar.";
 
 // Só a pergunta prévia sobre preenchimento recebe a orientação específica no encaminhamento.
@@ -69,7 +74,6 @@ export function classifyAliceHandoff(params: {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
   const commercialText = params.procedureMessages
     ? normalizeForSafety([...params.procedureMessages, params.campaignName || ""].join(" ")) : text;
-  if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(commercialText))) return "unsupported_procedure";
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
   if (hasActivePostoperativeDrain(incoming) || params.unit === "SBC" && /\b(?:glicemia|hipoglicemia|hiperglicemia)\b/u.test(incoming)) return "clinical_safety";
   if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
@@ -84,6 +88,7 @@ export function classifyAliceHandoff(params: {
     return MINOR_ADMINISTRATIVE_CONTEXT.test(eligibility) ? eligibility.replace(/\b(?:posso|pode)\b/gu, "") : eligibility;
   }).join(" ");
   if (PROCEDURE_ELIGIBILITY.test(eligibilityText)) return "clinical_safety";
+  if (unsupportedAliceProcedure(commercialText)) return "unsupported_procedure";
   return null;
 }
 

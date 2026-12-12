@@ -113,7 +113,7 @@ test("um pedido de terça a quinta às 10h retorna apenas o dia livre na agenda 
   assert.deepEqual(offer?.slots, ["2026-12-09T10:00"]);
 });
 
-test("só uma nova campanha identificada retoma o bloqueio comercial de Osasco, nunca o atendimento humano ou clínico", async () => {
+test("uma nova campanha ou pergunta administrativa retoma o bloqueio comercial, nunca o atendimento humano ou clínico", async () => {
   const { pg, adapter } = await database({ memory: true });
   const now = new Date("2026-12-12T14:00:00Z");
   try {
@@ -134,6 +134,52 @@ test("só uma nova campanha identificada retoma o bloqueio comercial de Osasco, 
       await pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"='manual', "aiModeUpdatedBy"=$1, "aiModeUpdatedAt"=$2`, [owner, now]);
       await pg.query('UPDATE "AliceAutonomousTurn" SET error=$1', [reason]);
       assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, expected, owner + reason);
+    }
+    await pg.query('DELETE FROM "AliceAutonomousTurn" WHERE "sourceMessageId"=$1', ["new"]);
+    await pg.query('UPDATE "WhatsAppConversation" SET "aiMode"=$1, "aiModeUpdatedBy"=$2', ["manual","alice-handoff"]);
+    await pg.query('UPDATE "WhatsAppMessage" SET body=$1 WHERE id=$2', ["Onde fica","new"]);
+    assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, true);
+    await pg.query('UPDATE "AliceAutonomousTurn" SET status=$1,error=$2,attempts=1 WHERE "sourceMessageId"=$3', ["needs_human","unsupported_procedure","new"]);
+    const explicit = { ...input, resumeHumanPauseBy: "alice-autonomy" };
+    assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, false);
+    await pg.query('UPDATE "AliceAutonomousTurn" SET "providerMessageIds"=$1 WHERE "sourceMessageId"=$2', ['["sent"]',"new"]);
+    assert.equal((await enqueueAliceAutonomousTurn(explicit, adapter, now)).queued, false);
+    await pg.query('UPDATE "AliceAutonomousTurn" SET "providerMessageIds"=$1 WHERE "sourceMessageId"=$2', ['[]',"new"]);
+    assert.equal((await enqueueAliceAutonomousTurn(explicit, adapter, now)).queued, true);
+  } finally { await pg.close(); }
+});
+
+test("pergunta nova após resposta humana respeita cinco minutos, Manual explícito e escalonamento", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  const now = new Date("2026-12-12T18:49:00Z");
+  try {
+    await pg.exec(await readFile(new URL("../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql", import.meta.url), "utf8"));
+    await activateFixture(pg, osasco, now);
+    await pg.query('UPDATE "WhatsAppInstance" SET unit=$1 WHERE id=$2', ["Osasco", osasco]);
+    await pg.query('UPDATE "AppSetting" SET value=$1 WHERE key=$2',
+      [JSON.stringify({ enabled: true, instanceId: osasco, activatedAt: "2026-12-12T03:00:00Z" }), configKey]);
+    const input = { instanceId: osasco, conversationId: "conversation-a", sourceMessageId: "new", timestamp: now, origin: "inbound" };
+    await pg.query('INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId",timestamp,"createdAt",body) VALUES ($1,$2,$1,$3,$3,$4)',
+      ["new",input.conversationId,now,"Onde fica"]);
+    await pg.query('INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId",timestamp,"createdAt",body,"fromMe","respondedBy",status) VALUES ($1,$2,$1,$3,$3,$4,true,$5,$6)',
+      ["operator",input.conversationId,new Date(+now-360000),"Vamos marcar uma avaliação?","user","sent"]);
+    for (const [owner, age, escalated, expected] of [
+      ["user", 360, false, false], ["human-takeover", 240, false, false],
+      ["human-takeover", 360, true, false], ["human-takeover", 360, false, true],
+    ]) {
+      const sent = new Date(+now-age*1000);
+      await pg.query('UPDATE "WhatsAppConversation" SET "aiMode"=$1, "aiModeUpdatedBy"=$2, "aiModeUpdatedAt"=$3', ["manual",owner,new Date(+sent-500)]);
+      await pg.query('UPDATE "WhatsAppMessage" SET timestamp=$1 WHERE id=$2',[sent,"operator"]);
+      if (owner === "user") {
+        await pauseAliceForHuman(input.conversationId, adapter, osasco);
+        assert.equal((await pg.query('SELECT "aiModeUpdatedBy" FROM "WhatsAppConversation" WHERE id=$1', [input.conversationId])).rows[0].aiModeUpdatedBy, owner);
+      }
+      if (escalated) {
+        await pg.exec(await readFile(new URL("../prisma/migrations/20261212163000_alice_memory_osasco/migration.sql", import.meta.url), "utf8"));
+        await pg.query('INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt") VALUES ($1,$2,$3,true,$4)',
+          ["hold",input.conversationId,"Osasco",now]);
+      } else await pg.query('DELETE FROM "LeadMemory" WHERE id=$1', ["hold"]);
+      assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, expected);
     }
   } finally { await pg.close(); }
 });

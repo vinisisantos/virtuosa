@@ -12,7 +12,7 @@ import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { phoneLookupKey } from "@/lib/phone";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { sanitizeAiAssistantText, resolveAiAssistantContactName, resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
-import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { classifyAliceHandoff, unsupportedAliceProcedure } from "@/lib/ai-assistant/safety";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceMemoryEnabled } from "@/lib/alice/runtime-memory";
@@ -22,7 +22,7 @@ import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcChristmasLeadOffer, sbcChristmasOffer } from "@/lib/natal-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
-import { arrivedFromIdentifiedAdToday, belongsToCurrentCampaign, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
+import { arrivedFromIdentifiedAdToday, belongsToCurrentCampaign, explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
 async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = prisma, now = new Date()) {
   const unit = autonomousUnit(turn.instanceId);
@@ -69,10 +69,16 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const sameDayOpening = Boolean(opening && saoPauloDateKey(opening.timestamp) === saoPauloDateKey(now));
   const christmasOpening = sbcChristmasOffer(unit, opening?.name);
   const unclassified = originCampaignName === "Não identificada" || isGenericCampaignName(originCampaignName);
-  const campaignName = christmasLead?.name || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified))
+  const subject = rows.findLast(m => !m.fromMe && m.type === "text" && !m.quotedMessageId
+    && (!opening || m.timestamp > opening.timestamp) && m.timestamp <= source.timestamp && explicitAliceTopic(m.body));
+  const topic = subject && (unsupportedAliceProcedure(originCampaignName)
+    || rows.some(m => !m.fromMe && m.timestamp < subject.timestamp && unsupportedAliceProcedure(m.body)))
+    ? explicitAliceTopic(subject.body) : null;
+  const topicStart = topic ? subject?.timestamp : opening?.timestamp;
+  const campaignName = topic || christmasLead?.name || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified))
     ? opening.name : originCampaignName);
-  const arrivedByAdToday = sameDayOpening
-    || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now);
+  const arrivedByAdToday = !topic && (sameDayOpening
+    || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now));
   const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
   const resolveName = unit === "SBC" ? resolveSbcAliceContactName : resolveAiAssistantContactName;
   const contactName = resolveName(crmName) || resolveName(conversation.contact.name);
@@ -82,7 +88,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const pending = textMessages.slice(lastTeam + 1).filter((message) => !message.fromMe);
   const incoming = messages.filter((message) => !message.fromMe);
   // Um anúncio novo muda o assunto comercial, mas não apaga o histórico de segurança clínica.
-  const procedureMessages = incoming.filter(message => belongsToCurrentCampaign(message, opening?.timestamp, pending.includes(message)));
+  const procedureMessages = incoming.filter(message => belongsToCurrentCampaign(message, topicStart, pending.includes(message)));
   const introduced = messages.some(message => message.fromMe && message.type === "text"
     && ["sent", "delivered", "read", "played"].includes(message.status) && containsAliceIntroduction(message.body));
   const mediaTextContext = aliceMediaTextContext(messages, source.id);
@@ -105,7 +111,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   }
   return {
     conversation, messages, source, mediaTextContext, originCampaignName,
-    contactName, appointment, campaignOpenedAt: opening?.timestamp,
+    contactName, appointment, campaignOpenedAt: topicStart, explicitTopic: topic,
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),

@@ -23,6 +23,24 @@ const { sbcSchedulingContinuityReply } = await import('../src/lib/ai-assistant/a
 const { aliceAutonomySchedulingFailure, aliceAutonomySchedulingTextValid } = await import('../src/lib/ai-assistant/autonomy/content-policy.ts');
 const { LEADS_OSASCO_INSTANCE_ID: osasco } = await import('../src/lib/ai-assistant/autonomy/unit-window.ts');
 
+test("perguntas administrativas de Osasco independem da campanha e usam somente os fatos da unidade", async () => {
+  const f = await osascoFixture("Gostaria de saber o endereço por fv");
+  try {
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async () => {
+      const ctx = await load();
+      return { ...ctx, handoffReason: "unsupported_procedure", messages: [
+        { ...ctx.source, id: "other", body: "Você oferece parcelamento para o procedimento?" }, ctx.source] };
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /parcelar.*cartão/i);
+    assert.match(f.state.sends[0], /Eloy Cândido Lopes, 61/);
+    assert.doesNotMatch(f.state.sends[0], /São Bernardo|R\$|\d+x/);
+  } finally { await f.pg.close(); }
+});
+
 async function osascoFixture(body, secondAnswer) {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   await f.pg.exec(await readFile(new URL('../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql', import.meta.url), 'utf8'));

@@ -22,6 +22,17 @@ export function belongsToCurrentCampaign(message: { timestamp: Date }, opening: 
   return !opening || message.timestamp >= opening || (pending && +opening - +message.timestamp < 24 * 60 * 60_000);
 }
 
+// Um pedido espontâneo pode mudar o assunto. Não é evidência de chegada por anúncio ou de preço promocional.
+export function explicitAliceTopic(body: string) {
+  const text = body.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
+    .replace(/[!.,?]+/gu, " ").replace(/\s+/gu, " ").trim();
+  const match = /^(?:(?:oi|ola|bom dia|boa tarde|boa noite|agora) )*(?:eu )?(?:quero|queria|gostaria de|tenho interesse (?:em|no|na|nos)|voces fazem|qual (?:e )?o (?:valor|preco) d[oa]s?|quanto custa) (?:(?:saber (?:mais )?sobre|(?:mais )?informacoes (?:de|sobre)|fazer|agendar (?:uma )?avaliacao (?:de|para)) )?(?:(?:o|a|os) )?(gluteos? perfeitos?|botox|endo ?laser|lipo ?laser|gordura localizada)$/u.exec(text);
+  if (!match) return null;
+  if (match[1].startsWith("gluteo")) return "Glúteo Perfeito";
+  if (match[1] === "botox") return "Botox";
+  return match[1] === "gordura localizada" ? "Gordura Localizada" : "Endolaser";
+}
+
 export function latestAliceCampaignOpening(
   messages: readonly { body: string; fromMe: boolean; timestamp: Date; type?: string }[],
   now: Date,

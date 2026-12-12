@@ -2,6 +2,34 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyAliceHandoff } from "../src/lib/ai-assistant/safety.ts";
 import { selectAliceKnowledgeDocuments } from "../src/lib/ai-assistant/alice-knowledge-selection.ts";
+import { administrativeReply } from "../src/lib/ai-assistant/autonomy/administrative-reply.ts";
+import { explicitAliceTopic } from "../src/lib/ai-assistant/promotion-validity.ts";
+import { LEADS_OSASCO_INSTANCE_ID, LEADS_SBC_INSTANCE_ID } from "../src/lib/whatsapp/evaluation-schedule-confirmation-message.ts";
+
+test("o pedido administrativo é fechado, local e não inclui orientação clínica ou condições específicas", () => {
+  for (const [unit, id, address, parking] of [["Osasco",LEADS_OSASCO_INSTANCE_ID,/Eloy/,/confirmar/],
+    ["SBC",LEADS_SBC_INSTANCE_ID,/Nações Unidas/,/três vagas/]]) {
+    const reply = (texts, extra = {}) => {
+      const messages = texts.map((body,i) => ({ type:"text", id:String(i), body, fromMe:false }));
+      return administrativeReply({ conversation:{ instance:{ id } }, source:messages.at(-1), messages,
+        handoffReason:"unsupported_procedure", prompt:{ UNIDADE:unit }, ...extra });
+    };
+    assert.match(reply(["Oi! Onde fica?"]),address);
+    assert.match(reply(["Qual o endereço e tem estacionamento?"]),parking);
+    assert.match(reply(["Bom dia","A avaliação é cobrada?"]),/gratuita/);
+    assert.match(reply(["Quais são as formas de pagamento?"]),/análise de crédito/);
+    assert.equal(reply(["Onde fica?"],{ handoffReason:"clinical_safety" }),null);
+    assert.equal(reply(["Onde fica?"],{ conversation:{instance:{id:"outra"}} }),null);
+    for (const body of ["Qual produto?", "Em quantas vezes parcela?", "Estou grávida", "Qual o valor?", "Quero cancelar", "Quero preenchimento facial"]) {
+      assert.equal(reply(["Onde fica?",body]),null,body);
+    }
+    assert.equal(classifyAliceHandoff({unit,campaignName:"Preenchimento facial",incomingMessages:["Onde fica? Estou grávida"]}),"clinical_safety");
+  }
+  assert.equal(explicitAliceTopic("Gostaria de informações sobre Lipo Laser"), "Endolaser");
+  assert.equal(explicitAliceTopic("Tenho interesse nos Glúteos Perfeitos"), "Glúteo Perfeito");
+  assert.equal(explicitAliceTopic("Não quero Botox"), null);
+  assert.equal(explicitAliceTopic("Quero Botox ou preenchimento facial"), null);
+});
 
 test("pergunta administrativa de menor em SBC pode receber a política sem confirmação de elegibilidade",() => {
   for (const text of [

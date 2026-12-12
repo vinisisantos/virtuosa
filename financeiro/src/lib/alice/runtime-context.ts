@@ -45,7 +45,7 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   if (history.length > 1_000) throw new Error("alice_history_budget_exceeded");
   if (history.findLast((message) => !message.fromMe)?.id !== turn.sourceMessageId) throw new Error("alice_history_source_changed");
   const legacyCampaign = typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada";
-  const currentOffer = unit === "Osasco" || sbcChristmasOffer(scope.unidade, legacyCampaign)
+  const currentOffer = context.explicitTopic || unit === "Osasco" || sbcChristmasOffer(scope.unidade, legacyCampaign)
     ? null : latestPinkFridayOpeningToday(rows, now, context.source.timestamp);
   const campaign = currentOffer?.name || legacyCampaign;
   await getOrCreateMemory(scope, { nome: context.contactName, campanhaOrigem: context.originCampaignName }, database);
@@ -57,8 +57,9 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const unanswered = pending.length ? pending : [context.source];
   const current = unanswered.filter(message => belongsToCurrentCampaign(message, context.campaignOpenedAt, true));
   const arrivedByAdToday = Boolean(currentOffer) || context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true;
+  const episode = history.filter(m => !m.fromMe && belongsToCurrentCampaign(m, context.campaignOpenedAt, false));
   const knowledge = unit === "Osasco" ? context.prompt.BASE_ALICE : buildAliceKnowledgeContext({ unit, campaignName: campaign,
-    messageText: [...current, ...history.filter((message) => !message.fromMe).slice(0, 2)].map((message) => message.body).join(" "), now, arrivedByAdToday });
+    messageText: [...current, ...episode.slice(0, 2)].map((message) => message.body).join(" "), now, arrivedByAdToday });
   const prompt = { ...buildAliceContext({ scope, memory, history, knowledge: knowledge || {}, campaignName: campaign,
     contactName: context.contactName, evaluationOptions: unit === "Osasco" ? context.prompt.HORARIOS_OSASCO ?? [] : buildSbcEvaluationOptions(now),
     appointment, autonomous: true, now }),

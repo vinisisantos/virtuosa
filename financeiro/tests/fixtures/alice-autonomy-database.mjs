@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 const migrationUrl = new URL("../../prisma/migrations/20261109010000_alice_autonomous_turns/migration.sql", import.meta.url);
 const quote = (key) => Prisma.raw(`"${key}"`);
 const condition = (key, value) => {
+  if (key === "OR" && Array.isArray(value)) return Prisma.sql`(${Prisma.join(value.map(whereSql), " OR ")})`;
   if (value === null) return Prisma.sql`${quote(key)} IS NULL`;
   if (value && typeof value === "object" && !(value instanceof Date)) {
     if ("in" in value) return Prisma.sql`${quote(key)} IN (${Prisma.join(value.in)})`;
