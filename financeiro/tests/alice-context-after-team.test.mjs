@@ -6,7 +6,8 @@ import ts from "typescript";
 import { AiAssistantError, aiAssistantDigest } from "#lib/ai-assistant/policy";
 import { saoPauloDateKey } from "#lib/date-filter";
 import * as promotionValidity from "#lib/ai-assistant/promotion-validity";
-import { classifyAliceHandoff } from "#lib/ai-assistant/safety";
+import { classifyAliceHandoff, sbcGlutealDiabetesReply } from "#lib/ai-assistant/safety";
+import { sbcChristmasOffer } from "#lib/natal-sbc";
 import { sbcConversationPresentation } from "#lib/ai-assistant/conversation-presentation";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "../src/lib/ai-assistant/evaluation-name-reply.ts";
 
@@ -27,7 +28,8 @@ function fixture(unit, messages, target = null) {
     "@/lib/ai-assistant/config": { loadAiAssistantConfig: async () => ({ enabled: true }) },
     "@/lib/ai-assistant/alice-knowledge": { buildAliceConversationKnowledge: (input) => { knowledgeRequests.push(input); return { documents: [] }; } },
     "@/lib/ai-assistant/runtime": { requireAliceLiveRuntime: () => {} },
-    "@/lib/ai-assistant/safety": { classifyAliceHandoff },
+    "@/lib/ai-assistant/safety": { classifyAliceHandoff, sbcGlutealDiabetesReply },
+    "@/lib/natal-sbc": { sbcChristmasOffer },
     "@/lib/ai-assistant/privacy": { resolveAiAssistantContactName: () => null, sanitizeAiAssistantText: (value) => value },
     "@/lib/ai-assistant/sbc-scheduling-policy": { buildSbcEvaluationOptions: () => ["2026-11-09T10:30"] },
     "@/lib/ai-assistant/evaluation-name-reply": { EVALUATION_NAME_ALREADY_KNOWN },
