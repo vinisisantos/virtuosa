@@ -73,6 +73,29 @@ function setup(unit='Osasco') {
   conversations=[];contacts=[];logs=[];messages=[];sends=[];writes=0;providerFails=false;
 }
 beforeEach(()=>setup());
+test('só SBC registra o recibo da remarcação e do lembrete, sem repetir o envio', async () => {
+  const { sendEvaluationDayReminder } = await import('../src/lib/whatsapp/evaluation-day-reminder.ts');
+  const { sendEvaluationRescheduleNotification } = await import('../src/lib/whatsapp/evaluation-reschedule-notification.ts');
+  for (const unit of ['SBC', 'Osasco']) {
+    for (const kind of ['rescheduleMessageId', 'reminderMessageId']) {
+      setup(unit);
+      const conversation = { id:'test-chat', instanceId:instance.id, contact:{ phone:client.phone }, lastKnownJid:null };
+      conversations.push(conversation);
+      const result = kind === 'reminderMessageId'
+        ? await sendEvaluationDayReminder({ automation, appointment, instance, conversation, source:'automatic' })
+        : (await sendEvaluationRescheduleNotification({ ...appointment, appointmentId:appointment.id,
+            previousStartTime:new Date(+appointment.startTime - 86400000) })).status;
+      assert.equal(result, 'sent');
+      assert.equal(sends.length, 1);
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].result, 'success');
+      assert.equal(logs[0].triggerData[kind], unit === 'SBC' ? messages[0].messageId : undefined);
+      assert.equal(logs[0].triggerData.conversationId, conversation.id);
+      assert.equal(logs[0].triggerData.instanceId, instance.id);
+      assert.equal(logs[0].triggerData.appointmentId, appointment.id);
+    }
+  }
+});
 async function request(method='GET', options={}) {
   const {role='VENDEDOR',unit=appointment?.unit||'Osasco',permissions={crm:true},authenticated=true}=options;
   const token=authenticated?await signToken({userId:'operator',name:'Operador Teste',email:'synthetic@example.invalid',role,unit,permissions}):null;

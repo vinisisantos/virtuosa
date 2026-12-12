@@ -129,8 +129,9 @@ export async function sendEvaluationDayReminder(params: {
     });
     if (claim.status === "already_sent") return "already_sent" as const;
 
+    let reminderMessageId: string;
     try {
-      await sendAutomationText({
+      const sent = await sendAutomationText({
         dbInstance: instance,
         conversationId: conversation.id,
         contactPhone: conversation.contact.phone,
@@ -138,6 +139,7 @@ export async function sendEvaluationDayReminder(params: {
         message,
         respondedByName: params.respondedByName || "Automação de agenda",
       });
+      reminderMessageId = sent.messageId;
     } catch (error) {
       await markEvaluationMessageFailed(claim.logId, error);
       throw error;
@@ -157,7 +159,7 @@ export async function sendEvaluationDayReminder(params: {
           data: {
             result: "success",
             error: null,
-            triggerData,
+            triggerData: unitConfig.unit === "SBC" ? { ...triggerData, reminderMessageId } : triggerData,
           },
         }),
       ]);

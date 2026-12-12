@@ -8,6 +8,8 @@ const condition = (key, value) => {
   if (value === null) return Prisma.sql`${quote(key)} IS NULL`;
   if (value && typeof value === "object" && !(value instanceof Date)) {
     if ("in" in value) return Prisma.sql`${quote(key)} IN (${Prisma.join(value.in)})`;
+    if ("notIn" in value) return Prisma.sql`${quote(key)} NOT IN (${Prisma.join(value.notIn)})`;
+    if ("gt" in value && "lte" in value) return Prisma.sql`${quote(key)} > ${value.gt} AND ${quote(key)} <= ${value.lte}`;
     if ("not" in value) return Prisma.sql`${quote(key)} <> ${value.not}`;
     if ("lt" in value) return Prisma.sql`${quote(key)} < ${value.lt}`;
     if ("lte" in value) return Prisma.sql`${quote(key)} <= ${value.lte}`;
@@ -52,6 +54,11 @@ export function queueDatabase(pg) {
       updateMany: updateMany("WhatsAppConversation"),
     },
     whatsAppMessage: { findFirst: findFirst("WhatsAppMessage"), findMany: findMany("WhatsAppMessage") },
+    automationLog: { findFirst: async ({ where }) => (await query(Prisma.sql`
+      SELECT l.id FROM "AutomationLog" l JOIN "Automation" a ON a.id=l."automationId"
+      WHERE l.result=${where.result} AND a.unit=${where.automation.unit} AND a."triggerType"=${where.automation.triggerType}
+        AND ${Prisma.join(where.AND.map(({ triggerData }) => Prisma.sql`l."triggerData"->>${triggerData.path[0]}=${triggerData.equals}`), " AND ")}
+      LIMIT 1`)).rows[0] || null },
     aliceAutoSchedule: { findUnique: ({ where }) => findFirst("AliceAutoSchedule")({ where: where.conversationId_replyMessageId }) },
     leadMemory: { findFirst: ({ where }) => findFirst("LeadMemory")({ where }) },
     client: { findMany: async () => [], findFirst: async () => null },

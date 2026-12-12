@@ -99,7 +99,7 @@ export async function sendEvaluationRescheduleNotification(params: {
       template: messageTemplate,
     });
 
-    await sendAutomationText({
+    const sent = await sendAutomationText({
       dbInstance: instance,
       conversationId: conversation.id,
       contactPhone: conversation.contact.phone,
@@ -132,6 +132,7 @@ export async function sendEvaluationRescheduleNotification(params: {
               unit: unitConfig.unit,
               previousStartTime: params.previousStartTime.toISOString(),
               startTime: params.startTime.toISOString(),
+              ...(unitConfig.unit === "SBC" && { rescheduleMessageId: sent.messageId }),
             },
             result: "success",
           },

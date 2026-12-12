@@ -3,6 +3,7 @@ import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
 import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
+import { canResumeAfterSbcBooking } from "@/lib/ai-assistant/autonomy/sbc-after-booking";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -94,7 +95,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     });
     if (latest?.id !== source.id) return { queued: false, reason: "superseded" };
     if (!aliceAutonomyConversationEligible({ ...conversation, aiMode: "agent" })) return { queued: false, reason: "conversation_paused" };
-    // Sugestões e Manual explícito continuam sob controle humano; só o Manual ainda não configurado pode entrar automaticamente.
+    // Sugestões e Manual explícito continuam sob controle humano.
     let canResumeConversation = false;
     if (unit === "SBC" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff" && params.origin === "inbound") {
       const priorTurn = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
@@ -132,6 +133,10 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
           AND: [{ triggerData: { path: ["confirmationMessageId"], equals: lastTeam.messageId } },
             { triggerData: { path: ["conversationId"], equals: params.conversationId } }, { triggerData: { path: ["instanceId"], equals: params.instanceId } }] }, select: { id: true } });
         if (request) canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
+        else canResumeConversation = await canResumeAfterSbcBooking(tx, {
+          conversationId: params.conversationId, instanceId: params.instanceId, phone: conversation.contact.phone,
+          pausedAt: conversation.aiModeUpdatedAt, lastMessageId: lastTeam.messageId, source, now,
+        });
       }
     }
     if (unit === "Osasco" && conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff"
