@@ -5,7 +5,8 @@ import { NextRequest } from "next/server.js";
 
 const state = globalThis.aliceSequenceApi = {};
 const replacements = {
-  "next/server": `export { NextRequest, NextResponse } from ${JSON.stringify(import.meta.resolve("next/server.js"))};`,
+  "@/lib/ai-assistant/autonomy/worker": "export function dispatchActivatedAliceTurn() { throw new Error('disparo inesperado'); }",
+  "next/server": `export { after, NextRequest, NextResponse } from ${JSON.stringify(import.meta.resolve("next/server.js"))};`,
   "@/lib/db": "export const prisma = globalThis.aliceSequenceApi.db;",
   "@/lib/auth": "export const getUserFromHeaders = () => ({ userId: 'operator' });",
   "@/lib/ai-assistant/access": "export function requireAliceAuthorizedUser() {}",

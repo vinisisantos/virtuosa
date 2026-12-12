@@ -52,6 +52,7 @@ test('leitura de período não apaga relógios, perguntas extras, condições ou
 
 test('worker responde com novas opções da tarde sem tentar reservar nem insistir na manhã', async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
+  f.state.clock = now;
   try {
     const load = f.deps.loadContext;
     f.deps.loadContext = async (...args) => ({ ...await load(...args), source: reply('Na parte da tarde teria?'),
@@ -82,6 +83,7 @@ test('continuação pontual preserva recibo anterior e envia apenas a nova ofert
         "providerMessageIds"='["old-provider"]',"messagesJson"=$1,attempts=1 WHERE id='turn-a'`,
       [JSON.stringify([SBC_BOOKING_CHOICE_CLARIFICATION, newOffer])]);
     } });
+    f.state.clock = now;
     try {
       const scope = { conversationId: f.claim.turn.conversationId, instanceId: f.claim.turn.instanceId, unidade: 'SBC' };
       const load = f.deps.loadContext;
