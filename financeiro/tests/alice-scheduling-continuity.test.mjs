@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerHooks } from 'node:module';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { runnerFixture } from './fixtures/alice-autonomy-runner.mjs';
 import { structuredOutput } from './fixtures/alice-structured-output.mjs';
 
@@ -20,6 +21,75 @@ const { processAliceAutonomousTurn } = await import('../src/lib/ai-assistant/aut
 const { getOrCreateMemory } = await import('../src/lib/alice/memory.ts');
 const { sbcSchedulingContinuityReply } = await import('../src/lib/ai-assistant/autonomy/scheduling-continuity.ts');
 const { aliceAutonomySchedulingFailure, aliceAutonomySchedulingTextValid } = await import('../src/lib/ai-assistant/autonomy/content-policy.ts');
+const { LEADS_OSASCO_INSTANCE_ID: osasco } = await import('../src/lib/ai-assistant/autonomy/unit-window.ts');
+
+async function osascoFixture(body, secondAnswer) {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  await f.pg.exec(await readFile(new URL('../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql', import.meta.url), 'utf8'));
+  f.state.clock = new Date('2026-12-12T17:54:00Z');
+  await f.pg.query('INSERT INTO "WhatsAppInstance" (id,unit) VALUES ($1,$2)', [osasco, 'Osasco']);
+  await f.pg.query('UPDATE "WhatsAppConversation" SET "instanceId"=$1 WHERE id=$2', [osasco, f.claim.turn.conversationId]);
+  await f.pg.query('UPDATE "AliceAutonomousTurn" SET "instanceId"=$1,unit=$2', [osasco, 'Osasco']);
+  Object.assign(f.claim.turn, { instanceId: osasco, unit: 'Osasco' });
+  // O relógio do banco de teste pode estar fora da janela de fim de semana.
+  f.deps.validate = async () => (await f.readChat()).aiMode === 'agent';
+  const source = { id: f.claim.turn.sourceMessageId, body, type: 'text', fromMe: false, timestamp: new Date(+f.state.clock - 45000) };
+  const question = { id: 'offer', body: 'Você prefere vir segunda (14/12) ou terça (15/12)?', type: 'text',
+    fromMe: true, status: 'read', respondedByName: 'Alice', timestamp: new Date(+f.state.clock - 660000) };
+  const grid = ['2026-12-14T10:00','2026-12-14T11:00','2026-12-14T14:00','2026-12-15T16:00'];
+  f.deps.loadContext = async () => ({ conversation: await f.readChat(), source, messages: [question, source],
+    prompt: { UNIDADE: 'Osasco', HORARIOS_OSASCO: grid, MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: body }] } });
+  const generate = f.deps.generate;
+  f.deps.generate = async context => {
+    const metrics = await generate();
+    if (context.schedulingRetry) {
+      f.state.retryGrid = context.prompt.HORARIOS_OSASCO;
+      if (secondAnswer instanceof Error) throw secondAnswer;
+      return { ...metrics, messages: [secondAnswer] };
+    }
+    return { ...metrics, messages: ['Segunda-feira, 14/12, das 10h às 14h. Opções: 10h ou 11h.'] };
+  };
+  return { ...f, grid };
+}
+
+test('Osasco responde a consulta de segunda sem gerar texto, reservar ou repetir envio', async () => {
+  const f = await osascoFixture('Segunda vc tem qual horário');
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.equal(f.state.generations, 0);
+    assert.match(f.state.sends[0], /14\/12\/2026.*10h.*11h.*14h/u);
+    assert.doesNotMatch(f.state.sends[0], /15\/12|16h/u);
+    assert.equal((await f.readTurn()).appointmentId, null);
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'skipped');
+    assert.equal(f.state.sends.length, 1);
+  } finally { await f.pg.close(); }
+});
+
+test('Osasco valida a segunda resposta com a grade original e preserva a pergunta adicional', async () => {
+  const answer = 'A avaliação é gratuita. Na segunda-feira, 14/12/2026, temos 10h ou 14h. Qual prefere?';
+  const f = await osascoFixture('E o valor da avaliação? Segunda tem qual horário?', answer);
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.deepEqual(f.state.retryGrid, f.grid);
+    assert.deepEqual(f.state.sends, [answer]);
+    assert.equal(f.state.generations, 2);
+    assert.equal((await f.readChat()).aiMode, 'agent');
+  } finally { await f.pg.close(); }
+});
+
+test('Osasco passa para a equipe se a segunda resposta também falha, sem enviar oferta indevida', async () => {
+  for (const attempt of ['Segunda-feira, 14/12/2026, às 16h?', new Error('timeout')]) {
+    const f = await osascoFixture('E o valor da avaliação? Segunda tem qual horário?', attempt);
+    try {
+      assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'needs_human');
+      assert.equal((await f.readChat()).aiMode, 'manual');
+      assert.equal((await f.readTurn()).error, 'osasco_team_review');
+      assert.equal(f.state.handoffs.length, 1);
+      assert.equal(f.state.handoffs[0].unit, 'Osasco');
+      assert.deepEqual(f.state.sends, []);
+    } finally { await f.pg.close(); }
+  }
+});
 
 async function fixture() {
   const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });

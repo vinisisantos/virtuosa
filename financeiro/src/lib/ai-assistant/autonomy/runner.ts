@@ -144,6 +144,7 @@ export async function processAliceAutonomousTurn(
   };
   const scheduleFailure = async (stage: "retry_budget" | "retry_error" | "retry_invalid", reason: string | null = null) => {
     await auditSchedulingFailure(stage, reason);
+    if (turn.instanceId === LEADS_OSASCO_INSTANCE_ID) return human("model_requested", "osasco_team_review");
     return await finish("failed", "schedule_option_expired_or_invalid") ? "failed" : "skipped";
   };
   const generationTotals = { inputTokens: 0, outputTokens: 0, generationMs: 0, costMicroUsd: 0,
@@ -355,7 +356,7 @@ export async function processAliceAutonomousTurn(
     const osascoInquiry = availableSlots && !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS
       && (!context.handoffReason || context.handoffReason === "model_requested") && !staleScheduling
       && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text")
-      ? osascoEvaluationInquiryReply(pending.map(message => message.body), availableSlots) : null;
+      ? osascoEvaluationInquiryReply(pending.map(message => message.body), availableSlots, context.prompt, now()) : null;
     if (context.handoffReason && !canClarifyAdImage && !clinicalReply && !needsWrittenAudio && !osascoInquiry && !commercialReply) return human(context.handoffReason);
     let payload: AliceTurnPayload | null = bookingFollowup?.payload || readAliceTurnPayload(turn.messagesJson);
     let messages = payload?.proposal.resposta || bookingFollowup?.messages || (Array.isArray(turn.messagesJson) ? turn.messagesJson.filter((value): value is string => typeof value === "string") : []);
@@ -549,9 +550,9 @@ export async function processAliceAutonomousTurn(
           await finish("skipped", "conversation_changed_before_schedule_retry");
           return "skipped";
         }
+        // Osasco valida até o dia da semana pela grade local. A recuperação de SBC pede uma resposta sem horários.
         const retryContext = { ...context, schedulingRetry: true,
-          // A segunda tentativa precisa responder sem sugerir um horário que já falhou na validação.
-          prompt: { ...context.prompt, ...(context.prompt.UNIDADE === "Osasco" ? { HORARIOS_OSASCO: [] } : { HORARIOS_SBC: [] }) } };
+          prompt: context.prompt.UNIDADE === "Osasco" ? context.prompt : { ...context.prompt, HORARIOS_SBC: [] } };
         let retried: AutonomousGeneration;
         try {
           retried = await deps.generate(retryContext, undefined, AbortSignal.timeout(retryBudgetMs));
