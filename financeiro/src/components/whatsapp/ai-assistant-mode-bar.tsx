@@ -55,7 +55,7 @@ export function AiAssistantModeBar({ mode, unit, changingMode, osascoTakeoverAva
       </span>
     </div>
     {unit === "SBC" && mode === "agent" && <section className={styles.agentState} aria-label="Controle do atendimento autônomo">
-      <div><strong>Alice em modo autônomo nesta conversa</strong><p>A ativação retoma a mensagem pendente sem espera programada. Depois, a Alice aguarda 30 s para novas mensagens e 3 s entre complementos. Ao assumir ou responder manualmente, a Alice pausa.</p></div>
+      <div><strong>Alice em modo autônomo nesta conversa</strong><p>A ativação retoma a mensagem pendente sem espera programada. A Alice agrupa novas mensagens por 5 s e aguarda 3 s entre complementos. Ao assumir ou responder manualmente, a Alice pausa.</p></div>
       <div className={styles.agentActions}><button type="button" className={styles.agentButton} disabled={changingMode} onClick={() => void onChange("manual")}><CirclePause size={16} aria-hidden="true" /> Assumir atendimento</button><Link href="/crm/alice" className={styles.agentLink}>Ver acompanhamento</Link></div>
     </section>}
     {confirming && mode !== "agent" && <section className={styles.agentState} aria-label="Confirmar modo autônomo">

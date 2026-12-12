@@ -1,4 +1,4 @@
-import { ALICE_AUTONOMY_DELAY_MS } from "@/lib/ai-assistant/autonomy/policy";
+const ALICE_ATTACHMENT_WINDOW_MS = 30_000;
 
 type Message = {
   id: string; fromMe: boolean; type: string; body: string; timestamp: Date; createdAt?: Date;
@@ -17,8 +17,8 @@ export function aliceMediaTextContext(history: readonly Message[], sourceMessage
     const age = source.timestamp.getTime() - message.timestamp.getTime();
     const ingestionAge = source.createdAt && message.createdAt
       ? source.createdAt.getTime() - message.createdAt.getTime() : age;
-    if (message.fromMe || !Number.isFinite(age) || age < 0 || age > ALICE_AUTONOMY_DELAY_MS
-      || !Number.isFinite(ingestionAge) || ingestionAge < 0 || ingestionAge > ALICE_AUTONOMY_DELAY_MS) return null;
+    if (message.fromMe || !Number.isFinite(age) || age < 0 || age > ALICE_ATTACHMENT_WINDOW_MS
+      || !Number.isFinite(ingestionAge) || ingestionAge < 0 || ingestionAge > ALICE_ATTACHMENT_WINDOW_MS) return null;
     if (message.type === "text" && message.body.trim()) {
       return { textMessageId: message.id, attachmentMessageIds: attachments,
         instruction: ALICE_UNREAD_MEDIA_INSTRUCTION };

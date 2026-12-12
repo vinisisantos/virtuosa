@@ -351,10 +351,10 @@ test("fila de respostas não fica disponível publicamente pelo Supabase", async
   } finally { await pg.close(); }
 });
 
-test("primeira resposta usa a última entrada como referência e o lote antigo também espera trinta segundos", () => {
+test("novas mensagens são agrupadas por cinco segundos e o lote antigo ainda espera trinta segundos", () => {
   const first = new Date("2026-11-09T03:00:00.000Z");
-  assert.equal(aliceAutonomyAvailableAt(first, new Date("2026-11-09T03:00:05.000Z")).toISOString(), "2026-11-09T03:00:30.000Z");
-  assert.equal(aliceAutonomyAvailableAt(new Date("2026-11-09T03:00:12.000Z"), new Date("2026-11-09T03:00:15.000Z")).toISOString(), "2026-11-09T03:00:42.000Z");
+  assert.equal(aliceAutonomyAvailableAt(first, new Date("2026-11-09T03:00:05.000Z")).toISOString(), "2026-11-09T03:00:05.000Z");
+  assert.equal(aliceAutonomyAvailableAt(new Date("2026-11-09T03:00:12.000Z"), new Date("2026-11-09T03:00:15.000Z")).toISOString(), "2026-11-09T03:00:17.000Z");
   assert.equal(aliceAutonomyAvailableAt(first, new Date("2026-11-09T03:01:00.000Z")).toISOString(), "2026-11-09T03:01:00.000Z");
   assert.equal(aliceAutonomyAvailableAt(first, new Date("2026-11-09T03:01:00.000Z"), true).toISOString(), "2026-11-09T03:01:30.000Z");
 });
@@ -366,7 +366,7 @@ test("ativação exige a caixa de SBC e marco válido sem aceitar alterações n
   assert.equal(parseAliceAutonomyConfig(JSON.stringify({ ...enabled, activatedAt: "invalid" })).enabled, false);
   assert.equal(parseAliceAutonomyConfig("invalid json").enabled, false);
   const attemptedOverride = parseAliceAutonomyConfig(JSON.stringify({ ...enabled, initialDelayMs: 0, complementDelayMs: 0, monthlyLimitMicroUsd: 100 }));
-  assert.equal(attemptedOverride.initialDelayMs, 30_000);
+  assert.equal(attemptedOverride.initialDelayMs, 5_000);
   assert.equal(attemptedOverride.complementDelayMs, 3_000);
   assert.equal(attemptedOverride.monthlyLimitMicroUsd, null);
 });
@@ -482,7 +482,7 @@ test("retomada recente de horário sem escolha exata não repete reserva nem ult
   } finally { await pg.close(); }
 });
 
-test("replay conserva um único turno e nova entrada substitui a resposta pendente sem antecipar os trinta segundos", async () => {
+test("replay conserva um único turno e nova entrada substitui a resposta pendente sem antecipar os cinco segundos", async () => {
   const { pg, adapter } = await database();
   const now = new Date();
   const input = { conversationId: "conversation-a", instanceId: ALICE_AUTONOMY_INSTANCE_ID, sourceMessageId: "source-a", timestamp: now, origin: "inbound" };
@@ -499,7 +499,7 @@ test("replay conserva um único turno e nova entrada substitui a resposta penden
     assert.notEqual(next.turnId, first.turnId);
     const rows = (await pg.query('SELECT "sourceMessageId",status,"availableAt",error FROM "AliceAutonomousTurn" ORDER BY "sourceMessageId"')).rows;
     assert.equal(rows[0].status, "queued");
-    assert.equal(rows[0].availableAt.getTime(), now.getTime() + 30_000);
+    assert.equal(rows[0].availableAt.getTime(), now.getTime() + 5_000);
     assert.equal(rows[1].status, "skipped");
     assert.equal(rows[1].error, "new_customer_message");
   } finally { await pg.close(); }
@@ -1127,7 +1127,7 @@ test("orientação clínica e procedimento sem base são triados antes de consul
   }
 });
 
-test("entrada nova durante a geração invalida a saída antiga e abre outro prazo de trinta segundos", async () => {
+test("entrada nova durante a geração invalida a saída antiga e abre outro prazo de cinco segundos", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {
     f.state.onGenerate = async () => {
@@ -1141,7 +1141,7 @@ test("entrada nova durante a geração invalida a saída antiga e abre outro pra
     assert.equal((await f.readTurn()).error, "new_customer_message");
     const pending = (await f.pg.query('SELECT status,"availableAt" FROM "AliceAutonomousTurn" WHERE "sourceMessageId"=\'new-customer\'')).rows[0];
     assert.equal(pending.status, "queued");
-    assert.equal(pending.availableAt.getTime(), f.state.clock.getTime() + 30_000);
+    assert.equal(pending.availableAt.getTime(), f.state.clock.getTime() + 5_000);
   } finally { await f.pg.close(); }
 });
 

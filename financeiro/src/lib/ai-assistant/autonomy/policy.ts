@@ -5,7 +5,8 @@ export const ALICE_AUTONOMY_CONFIG_KEY = "alice_autonomous_sbc_v1";
 export const ALICE_AUTONOMY_UNIT = "SBC";
 export const ALICE_AUTONOMY_INSTANCE_ID = LEADS_SBC_INSTANCE_ID;
 export const ALICE_AUTONOMY_MODEL = "claude-sonnet-4-6";
-export const ALICE_AUTONOMY_DELAY_MS = 30_000;
+export const ALICE_AUTONOMY_DELAY_MS = 5_000;
+const ALICE_BACKLOG_DELAY_MS = 30_000;
 export const ALICE_AUTONOMY_COMPLEMENT_MS = 3_000;
 export const ALICE_AUTONOMY_LEASE_MS = 120_000;
 export const ALICE_AUTONOMY_RECOVERY_WINDOW_MS = 100 * 60 * 60 * 1000;
@@ -54,7 +55,7 @@ export type AliceAutonomyConfig = {
   activatedAt: string | null;
   instanceId: string;
   backlogAnchorConversationId: string | null;
-  initialDelayMs: 30_000;
+  initialDelayMs: typeof ALICE_AUTONOMY_DELAY_MS;
   complementDelayMs: 3_000;
   monthlyLimitMicroUsd: null;
 };
@@ -79,7 +80,7 @@ export function parseAliceAutonomyConfig(value: string | null | undefined, insta
 }
 
 export function aliceAutonomyAvailableAt(receivedAt: Date, now = new Date(), backlog = false) {
-  return new Date(backlog ? now.getTime() + ALICE_AUTONOMY_DELAY_MS
+  return new Date(backlog ? now.getTime() + ALICE_BACKLOG_DELAY_MS
     : Math.max(now.getTime(), receivedAt.getTime() + ALICE_AUTONOMY_DELAY_MS));
 }
 
