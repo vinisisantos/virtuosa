@@ -33,7 +33,7 @@ export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
 
 export function buildSbcEvaluationOptions(now: Date, days = 7): string[] {
   const first = saoPauloDateKey(now);
-  const count = Math.min(7, Math.max(1, Math.floor(days)));
+  const count = Math.min(SBC_SCHEDULING_HORIZON_DAYS + 1, Math.max(1, Math.floor(days)));
   const slots: string[] = [];
   for (let day = 0; day < count; day += 1) {
     slots.push(...sbcEvaluationOptionsOn(addDays(first, day), now));

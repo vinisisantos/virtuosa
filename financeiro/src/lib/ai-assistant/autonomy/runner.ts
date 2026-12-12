@@ -26,16 +26,19 @@ import { applyCurrentAliceMemory } from "@/lib/alice/runtime-memory";
 import { currentAliceAppointment, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
 import { prepareAliceAudioTurn } from "@/lib/alice/audio/prepare";
 import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answered-read";
-import { recordAliceSchedulingOffer } from "@/lib/ai-assistant/scheduling-state-repository";
+import { recordAliceSchedulingChoice, recordAliceSchedulingOffer, recordAliceSchedulingPrompt } from "@/lib/ai-assistant/scheduling-state-repository";
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
-import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, sbcSchedulingChoiceReply,
+  thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcReportedTimePreference, sbcReportedTimeReply } from "@/lib/ai-assistant/autonomy/reported-appointment";
-import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
-import { sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
+import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
+import { asksAboutPriceOrPayment, isAliceSbcSchedulingPrompt, isSbcSchedulingPromptBody,
+  sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
+import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, classifyAliceHandoff, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
@@ -89,7 +92,8 @@ export type AliceAutonomyDependencies = {
   loadCatalogPhotos: typeof loadAliceCatalogPhotos;
   prepareCatalogImage: typeof prepareAliceCatalogImage;
   handoff: typeof routeAliceHandoff;
-  schedule?: (params: { req: NextRequest; turn: AliceAutonomousTurn; context: AliceAutonomousContext; claimToken: string }) => Promise<AliceAutoScheduleResult>;
+  schedule?: (params: { req: NextRequest; turn: AliceAutonomousTurn; context: AliceAutonomousContext; claimToken: string;
+    schedulingState?: SchedulingState | null }) => Promise<AliceAutoScheduleResult>;
 };
 
 const defaults: AliceAutonomyDependencies = {
@@ -213,6 +217,22 @@ export async function processAliceAutonomousTurn(
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
+    const lastSchedulingPrompt = context.messages.findLast((message) => message.fromMe);
+    let schedulingState: SchedulingState | null = null;
+    if (turn.unit === "SBC" && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
+      && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
+      && context.source.type === "text" && pending.length <= 1 && pending.at(-1)?.id === context.source.id
+      && !pending.at(-1)?.body.includes("?") && !asksAboutPriceOrPayment.test(
+        pending.at(-1)?.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase() || "")
+      && isAliceSbcSchedulingPrompt(lastSchedulingPrompt)) {
+      schedulingState = await recordAliceSchedulingChoice({ conversationId: turn.conversationId, instanceId: turn.instanceId,
+        grid: buildSbcEvaluationOptions(now(), 8),
+        replies: pending.filter((message) => !message.fromMe && message.type === "text").map(({ id, body }) => ({ id, body })) }, database)
+        .catch((error) => {
+          console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
+          return null;
+        });
+    }
     const savedCatalog = readAliceCatalogPhotos(turn.messagesJson);
     const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
@@ -374,9 +394,16 @@ export async function processAliceAutonomousTurn(
         const reportedReply = reportedTime && (memoryRuntime || !await currentAliceAppointment({
           conversationId: turn.conversationId, instanceId: turn.instanceId, unidade: "SBC",
         }, context.conversation.contact.phone, database)) ? sbcReportedTimeReply(reportedTime, now()) : null;
+        const latestInput = pending.at(-1)?.body || "";
+        const normalizedInput = latestInput.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+        const canContinueSavedSchedule = turn.unit === "SBC" && pending.length === 1 && context.source.type === "text"
+          && !latestInput.includes("?") && !asksAboutPriceOrPayment.test(normalizedInput)
+          && !/\b(?:endereco|localizacao|onde fica)\b/u.test(normalizedInput);
+        const savedChoiceReply = canContinueSavedSchedule
+          ? sbcSchedulingChoiceReply(schedulingState, context.source.id, now()) : null;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : reportedReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : reportedReply || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";
@@ -388,11 +415,12 @@ export async function processAliceAutonomousTurn(
       if (!staleScheduling && allowDirectRequest && !bookingFollowup && !context.memoryRuntime?.guard.fear?.requiresHuman
         && looksLikeSchedulingExchange(context.messages, {
           allowDirectRequest, allowNameReply: true, allowNameLocationQuestion: turn.unit === "SBC", availableSlots,
+          state: schedulingState,
         }, now())) {
         if (!deps.schedule) return human("model_requested", "trusted_booking_unavailable");
         // O serviço de agenda pode enviar a confirmação antes de devolver seu resultado.
         externalSendStarted = true;
-        const booking = await deps.schedule({ req, turn, context, claimToken: token });
+        const booking = await deps.schedule({ req, turn, context, claimToken: token, schedulingState });
         externalSendStarted = booking.status === "booked";
         if (booking.status === "review") {
           try {
@@ -494,7 +522,7 @@ export async function processAliceAutonomousTurn(
     if (schedulingFailure) {
       if (bookingFollowup) return human("model_requested", "booking_followup_invalid_content");
       const continuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
-        ? sbcSchedulingContinuityReply(context, now()) : null;
+        ? sbcSchedulingContinuityReply(context, now(), schedulingState) : null;
       await auditSchedulingFailure("initial", schedulingFailure, Boolean(continuation));
       if (continuation) {
         if (!await deps.validate(turn, token, "processing", database)) {
@@ -605,10 +633,15 @@ export async function processAliceAutonomousTurn(
     // e fica fora da transação: a mensagem já saiu, e perder o registro apenas
     // devolve o turno seguinte ao comportamento antigo.
     if (progress !== "skipped" && turn.unit === "SBC") {
-      await recordAliceSchedulingOffer({ conversationId: turn.conversationId, instanceId: turn.instanceId,
-        messageId: sent.messageRowId, slots: aliceAutonomyOfferedSlots([message], now(), context.prompt, requestedDaySlots),
-        now: now() }, database)
-        .catch((error) => console.error("[AliceAutonomy] Oferta não pôde ser registrada:", error));
+      const offeredSlots = aliceAutonomyOfferedSlots([message], now(), context.prompt, requestedDaySlots);
+      const recordScheduling = offeredSlots.length
+        ? recordAliceSchedulingOffer({ conversationId: turn.conversationId, instanceId: turn.instanceId,
+          messageId: sent.messageRowId, slots: offeredSlots, now: now() }, database)
+        : isSbcSchedulingPromptBody(message)
+          ? recordAliceSchedulingPrompt({ conversationId: turn.conversationId, instanceId: turn.instanceId,
+            messageId: sent.messageRowId, slots: buildSbcEvaluationOptions(now(), 8), now: now() }, database)
+          : Promise.resolve();
+      await recordScheduling.catch((error) => console.error("[AliceAutonomy] Estado de agenda não pôde ser registrado:", error));
     }
     return progress;
   } catch (error) {

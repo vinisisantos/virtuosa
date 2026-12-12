@@ -2,12 +2,25 @@ import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
 export const asksAboutPriceOrPayment = /\b(?:precos?|valor(?:es)?|orcamento|quanto (?:custa|fica|sai|e|que e)|parcel\w*|cartao|pagamento|pix|boleto|juros|desconto|(?:quantas|qtas) vezes|passar o calor)\b/u;
 
+export function isSbcSchedulingPromptBody(body: string) {
+  const text = normalize(body);
+  return body.includes("?") && /\b(?:avaliacao|agendar|agendamento|horario|periodo)\b/u.test(text);
+}
+
+export function isAliceSbcSchedulingPrompt(message: { fromMe: boolean; body: string; respondedBy?: string | null;
+  respondedByName?: string | null } | undefined) {
+  return Boolean(message?.fromMe && !message.respondedBy && normalize(message.respondedByName || "") === "alice"
+    && isSbcSchedulingPromptBody(message.body));
+}
+
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */
-export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, now = new Date()) {
+export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, now = new Date(), state?: SchedulingState | null) {
   if (context.prompt.UNIDADE !== "SBC" || context.conversation.instance.id !== ALICE_AUTONOMY_INSTANCE_ID
     || context.handoffReason || context.bookingFollowup || context.memoryRuntime?.guard.fear
     || context.memoryRuntime?.guard.appointment || context.prompt.DADOS_AGENDA_ATUAIS) return null;
@@ -22,6 +35,8 @@ export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, no
   const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
   if (!clinic) return null;
   const wantsAddress = /\b(?:endereco|localizacao|onde fica|(?:fica|ficam) (?:onde|aonde))\b/u.test(text);
+  const savedChoiceReply = sbcSchedulingChoiceReply(state, context.source.id, now);
+  if (savedChoiceReply) return wantsAddress ? `Ficamos na ${clinic.address}.\n\n${savedChoiceReply}` : savedChoiceReply;
   const periods = aliceEvaluationAllowedPeriods(context.prompt, now);
   if (periods.size === 1) {
     const when = periods.has("morning") ? "de manhã" : periods.has("afternoon") ? "à tarde" : "à noite";

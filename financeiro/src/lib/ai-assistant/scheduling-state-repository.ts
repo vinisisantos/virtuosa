@@ -29,6 +29,27 @@ export async function recordAliceSchedulingOffer(params: {
     create: { conversationId: params.conversationId, ...data }, update: data });
 }
 
+/** Registra uma pergunta de preferência e mantém as escolhas parciais ainda válidas. */
+export async function recordAliceSchedulingPrompt(params: {
+  conversationId: string; instanceId: string; messageId: string; slots: readonly string[]; now: Date;
+}, database: Database = prisma) {
+  if (!params.slots.length) return;
+  const current = await loadAliceSchedulingState(params.conversationId, database);
+  const active = Boolean(current.offerMessageId && current.offerExpiresAt
+    && current.offerExpiresAt.getTime() > params.now.getTime());
+  const daySlots = current.dayKey ? params.slots.filter((slot) => slot.startsWith(`${current.dayKey}T`)) : [];
+  const selectedSlotStillValid = !current.dayKey || daySlots.some((slot) => !current.time || slot.endsWith(current.time));
+  const preserve = active && selectedSlotStillValid;
+  const data = { instanceId: params.instanceId, offerMessageId: params.messageId, offeredSlots: [...params.slots],
+    offerExpiresAt: new Date(params.now.getTime() + ALICE_SCHEDULING_OFFER_TTL_MS),
+    dayKey: preserve ? current.dayKey : null,
+    period: preserve ? current.period : null,
+    time: preserve ? current.time : null,
+    filledFromMessageId: preserve ? current.filledFromMessageId : null };
+  await database.aliceSchedulingState.upsert({ where: { conversationId: params.conversationId },
+    create: { conversationId: params.conversationId, ...data }, update: data });
+}
+
 /**
  * Acumula a escolha a partir das mensagens da cliente que ainda não foram lidas.
  * Devolve o estado já mesclado, para o mesmo valor servir à seleção deste turno.

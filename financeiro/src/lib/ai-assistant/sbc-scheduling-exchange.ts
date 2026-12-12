@@ -35,6 +35,20 @@ export function sbcBookingChoiceQuestion(state?: SchedulingState | null) {
   return SBC_BOOKING_CHOICE_CLARIFICATION;
 }
 
+/** Responde a uma escolha parcial persistida sem repetir um campo já preenchido. */
+export function sbcSchedulingChoiceReply(state: SchedulingState | null | undefined, sourceMessageId: string, now: Date) {
+  if (!state?.offerMessageId || state.filledFromMessageId !== sourceMessageId
+    || !state.offerExpiresAt || state.offerExpiresAt.getTime() <= now.getTime()) return null;
+  const dayKey = schedulingDayKey(state);
+  if (dayKey && !state.time) return SBC_BOOKING_TIME_QUESTION;
+  if (state.time && !dayKey) return SBC_BOOKING_DAY_QUESTION;
+  if (state.period && !dayKey) {
+    const period = state.period === "morning" ? "de manhã" : state.period === "afternoon" ? "à tarde" : "à noite";
+    return `Qual dia da semana funciona para você ${period}?`;
+  }
+  return !dayKey || !state.time ? SBC_BOOKING_CHOICE_CLARIFICATION : null;
+}
+
 export function isSbcBookingChoiceClarification(body?: string | null) {
   return body === SBC_BOOKING_CHOICE_CLARIFICATION
     || body === SBC_BOOKING_TIME_QUESTION
@@ -222,7 +236,8 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
   if (!replies.length || parsed.blocked) return null;
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;
-  const permitted = availableSlots ?? [...new Set([...buildSbcEvaluationOptions(now), ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
+  const stateDaySlots = options.state?.dayKey ? sbcEvaluationOptionsOn(options.state.dayKey, now) : [];
+  const permitted = availableSlots ?? [...new Set([...buildSbcEvaluationOptions(now), ...stateDaySlots, ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
     ...slotsOnExplicitEvaluationDate(parsed.selections.join(' '), replies[0], now)])];
   const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId)) return null;

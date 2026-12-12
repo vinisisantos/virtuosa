@@ -99,7 +99,7 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
 
 export function looksLikeSchedulingExchange(messages: RecentMessage[], options: {
   allowHumanOffer?: boolean; allowDirectRequest?: boolean; allowNameReply?: boolean;
-  allowNameLocationQuestion?: boolean; availableSlots?: readonly string[];
+  allowNameLocationQuestion?: boolean; availableSlots?: readonly string[]; state?: SchedulingState | null;
 } = {}, now = new Date()) {
   return selectSbcSchedulingExchange(messages, now, options) !== null;
 }

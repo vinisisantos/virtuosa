@@ -145,6 +145,72 @@ test('continuidade não substitui segurança clínica, agenda existente, unidade
   } finally { await f.pg.close(); }
 });
 
+test('continuidade preserva a sexta já escolhida quando a cliente responde somente o período', async () => {
+  const f = await fixture();
+  try {
+    const { SBC_BOOKING_TIME_QUESTION } = await import('../src/lib/ai-assistant/sbc-scheduling-exchange.ts');
+    const { ALICE_AUTONOMY_INSTANCE_ID } = await import('../src/lib/ai-assistant/autonomy/policy.ts');
+    const now = new Date('2026-12-11T23:35:00Z');
+    const friday = { id: 'friday', fromMe: false, type: 'text', status: 'delivered', body: 'Sexta' };
+    const afternoon = { id: 'afternoon', fromMe: false, type: 'text', status: 'delivered', body: 'A tarde' };
+    const context = {
+      conversation: { instance: { id: ALICE_AUTONOMY_INSTANCE_ID } },
+      source: afternoon,
+      messages: [
+        { id: 'weekday-prompt', fromMe: true, status: 'read', respondedByName: 'Alice',
+          body: 'Qual dia da semana e período ficam melhores para sua avaliação?' },
+        friday,
+        { id: 'period-prompt', fromMe: true, status: 'read', respondedByName: 'Alice',
+          body: 'Qual período fica melhor nesse dia?' },
+        afternoon,
+      ],
+      prompt: { UNIDADE: 'SBC', MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: 'A tarde' }] },
+    };
+    const state = { dayKey: '2026-12-18', period: 'afternoon', time: null,
+      offerMessageId: 'period-prompt', offeredSlots: ['2026-12-18T16:00'],
+      offerExpiresAt: new Date(now.getTime() + 24 * 60 * 60_000), filledFromMessageId: afternoon.id };
+    assert.equal(sbcSchedulingContinuityReply(context, now, state), SBC_BOOKING_TIME_QUESTION);
+  } finally { await f.pg.close(); }
+});
+
+test('runner pergunta só o horário depois de sexta e tarde, sem chamar o modelo de novo', async () => {
+  const f = await fixture();
+  try {
+    const { ALICE_AUTONOMY_INSTANCE_ID } = await import('../src/lib/ai-assistant/autonomy/policy.ts');
+    const now = new Date('2026-12-11T23:35:00Z');
+    f.state.clock = now;
+    const source = { id: 'source-a', fromMe: false, type: 'text', status: 'delivered', body: 'A tarde' };
+    const loadContext = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => ({ ...await loadContext(...args), source,
+      messages: [
+        { id: 'weekday-prompt', fromMe: true, status: 'read', respondedByName: 'Alice',
+          body: 'Qual dia da semana e período ficam melhores para sua avaliação?' },
+        { id: 'friday', fromMe: false, type: 'text', status: 'delivered', body: 'Sexta' },
+        { id: 'period-prompt', fromMe: true, status: 'read', respondedByName: 'Alice',
+          body: 'Qual período fica melhor nesse dia?' },
+        source,
+      ],
+      prompt: { UNIDADE: 'SBC', MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: 'A tarde' }] },
+      memoryRuntime: { scope: f.scope, guard: { scope: f.scope, presentationAt: new Date(+now - 100_000),
+        contactName: 'Cliente de teste', appointment: null } },
+    });
+    f.state.schedulingRows.set('conversation-a', { conversationId: 'conversation-a',
+      instanceId: ALICE_AUTONOMY_INSTANCE_ID, offerMessageId: 'period-prompt',
+      offeredSlots: ['2026-12-18T16:00'], offerExpiresAt: new Date(+now + 60_000),
+      dayKey: '2026-12-18', period: null, time: null, filledFromMessageId: 'friday' });
+
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent');
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /hor[aá]rio/u);
+    assert.doesNotMatch(f.state.sends[0], /qual dia|sexta-feira/iu);
+    const saved = f.state.schedulingRows.get('conversation-a');
+    assert.equal(saved.dayKey, '2026-12-18');
+    assert.equal(saved.period, 'afternoon');
+    assert.equal(saved.time, null);
+  } finally { await f.pg.close(); }
+});
+
 test('retomada indisponível mantém a falha precisa no histórico, sem incluir o texto rejeitado', async () => {
   const f = await fixture();
   try {

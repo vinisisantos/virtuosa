@@ -36,6 +36,32 @@ test("pergunta só o campo que falta", () => {
   assert.equal(missingSchedulingField(readSchedulingIntent("de manhã", grid)), "day");
 });
 
+test("pergunta de horário mantém dia e período já escolhidos", async () => {
+  globalThis.prisma = {};
+  const { recordAliceSchedulingPrompt } = await import("#lib/ai-assistant/scheduling-state-repository");
+  const now = new Date("2026-12-11T20:35:00-03:00");
+  const rows = new Map([["conversation", { conversationId: "conversation", instanceId: "instance",
+    offerMessageId: "period-prompt", offeredSlots: ["2026-12-18T10:00", "2026-12-18T16:00"],
+    offerExpiresAt: new Date(now.getTime() + 60_000), dayKey: "2026-12-18", period: "afternoon",
+    time: null, filledFromMessageId: "afternoon" }]]);
+  const database = { aliceSchedulingState: {
+    findUnique: async ({ where }) => rows.get(where.conversationId) || null,
+    upsert: async ({ where, create, update }) => {
+      const row = { ...(rows.get(where.conversationId) || create), ...update };
+      rows.set(where.conversationId, row);
+      return row;
+    },
+  } };
+  const slots = buildSbcEvaluationOptions(now, 8);
+  await recordAliceSchedulingPrompt({ conversationId: "conversation", instanceId: "instance",
+    messageId: "time-prompt", slots, now }, database);
+  const row = rows.get("conversation");
+  assert.equal(row.dayKey, "2026-12-18");
+  assert.equal(row.period, "afternoon");
+  assert.equal(row.time, null);
+  assert.equal(row.offerMessageId, "time-prompt");
+});
+
 test("não reserva com informação incompleta ou ambígua", () => {
   const segunda = grid.filter((slot) => slot.startsWith("2026-12-14T"));
   // Só o dia.
@@ -139,6 +165,33 @@ test("o seletor reserva com a escolha acumulada que o texto sozinho não fecha",
   // Nem um horário fora da grade da unidade.
   assert.equal(selectSbcSchedulingExchange(messages, clock,
     { ...options, state: { ...state, time: "05:00" } })?.slot ?? null, null);
+});
+
+test("Iris: sexta, à tarde e 16 horas viram a próxima sexta disponível", async () => {
+  const { selectSbcSchedulingExchange } = await import("#lib/ai-assistant/sbc-scheduling-exchange");
+  const now = new Date("2026-12-11T23:35:00Z");
+  const slots = buildSbcEvaluationOptions(now, 8);
+  const intent = ["Sexta", "A tarde", "16 horas"].reduce((state, body) =>
+    mergeSchedulingIntent(state, readSchedulingIntent(body, slots)), vazio);
+  assert.deepEqual(intent, { dayKey: "2026-12-18", period: "afternoon", time: "16:00" });
+  assert.ok(slots.includes("2026-12-18T16:00"));
+
+  const at = (minutes) => new Date(now.getTime() + minutes * 60_000);
+  const message = (id, body, fromMe, minutes) => ({ id, messageId: `provider-${id}`, body, fromMe,
+    status: "read", type: "text", timestamp: at(minutes), createdAt: at(minutes),
+    respondedByName: fromMe ? "Alice" : null, respondedBy: null });
+  const messages = [
+    message("weekday-prompt", "Qual dia da semana e período ficam melhores para sua avaliação?", true, -9),
+    message("friday", "Sexta", false, -7),
+    message("period-prompt", "Qual período fica melhor nesse dia?", true, -6),
+    message("afternoon", "A tarde", false, -2),
+    message("time-prompt", "Qual horário à tarde funciona para você nesse dia?", true, -1),
+    message("iris-16", "16 horas", false, 0),
+  ];
+  const state = { ...intent, offerMessageId: "time-prompt", offeredSlots: slots,
+    offerExpiresAt: new Date(now.getTime() + 24 * 60 * 60_000), filledFromMessageId: "iris-16" };
+  const exchange = selectSbcSchedulingExchange(messages, now, { allowDirectRequest: true, state });
+  assert.equal(exchange?.slot, "2026-12-18T16:00");
 });
 
 test("a rajada única com dia e horário fecha sem precisar do estado", async () => {

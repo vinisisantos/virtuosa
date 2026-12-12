@@ -11,7 +11,23 @@ export async function runnerFixture(claimTurn, options) {
   await insertTurn(pg, { instanceId: ALICE_AUTONOMY_INSTANCE_ID });
   await options?.beforeClaim?.(pg);
   const claim = await claimTurn(adapter);
-  const databaseProxy = { ...adapter, $transaction: async (operation) => adapter.$transaction(async (tx) => {
+  const schedulingRows = new Map();
+  const aliceSchedulingState = {
+    findUnique: async ({ where }) => schedulingRows.get(where.conversationId) || null,
+    upsert: async ({ where, create, update }) => {
+      const row = { ...(schedulingRows.get(where.conversationId) || create), ...update };
+      schedulingRows.set(where.conversationId, row);
+      return row;
+    },
+    update: async ({ where, data }) => {
+      const row = { ...schedulingRows.get(where.conversationId), ...data };
+      schedulingRows.set(where.conversationId, row);
+      return row;
+    },
+    deleteMany: async ({ where }) => ({ count: Number(schedulingRows.delete(where.conversationId)) }),
+  };
+  state.schedulingRows = schedulingRows;
+  const databaseProxy = { ...adapter, aliceSchedulingState, $transaction: async (operation) => adapter.$transaction(async (tx) => {
     state.transactionOpen = true;
     try { return await operation(tx); } finally { state.transactionOpen = false; }
   }) };

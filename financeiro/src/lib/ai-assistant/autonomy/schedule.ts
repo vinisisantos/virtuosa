@@ -4,12 +4,14 @@ import { tryAliceAutoSchedule } from "@/lib/ai-assistant/auto-schedule";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { recordAliceSchedulingChoice } from "@/lib/ai-assistant/scheduling-state-repository";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
+import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 
 export async function scheduleAliceAutonomyAppointment(params: {
   req: NextRequest;
   turn: AliceAutonomousTurn;
   context: AliceAutonomousContext;
   claimToken: string;
+  schedulingState?: SchedulingState | null;
 }) {
   const claim = { turnId: params.turn.id, claimToken: params.claimToken, sourceMessageId: params.turn.sourceMessageId };
   // Dia e horário podem chegar em mensagens separadas. Acumular a escolha antes
@@ -20,9 +22,9 @@ export async function scheduleAliceAutonomyAppointment(params: {
     .filter((message) => !message.fromMe && message.body.trim());
   // Camada aditiva: se o estado não puder ser lido, a reserva segue pelo
   // caminho antigo em vez de a cliente ficar sem resposta.
-  const schedulingState = params.turn.unit !== "SBC" ? null : await recordAliceSchedulingChoice({
+  const schedulingState = params.turn.unit !== "SBC" ? null : params.schedulingState ?? await recordAliceSchedulingChoice({
     conversationId: params.turn.conversationId, instanceId: params.turn.instanceId,
-    grid: buildSbcEvaluationOptions(new Date()), replies,
+    grid: buildSbcEvaluationOptions(new Date(), 8), replies,
   }).catch((error) => {
     console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
     return null;
