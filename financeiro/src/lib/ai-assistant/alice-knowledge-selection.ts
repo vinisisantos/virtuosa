@@ -1,6 +1,6 @@
 import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING } from "../pink-friday-sbc.ts";
 
-import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, sbcChristmasOffer } from "../natal-sbc.ts";
+import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, aliceChristmasKnowledge } from "../natal-sbc.ts";
 
 type AliceDocument = { path: string; content: string };
 export const CORE_DOCUMENTS = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"];
@@ -123,6 +123,11 @@ export function selectAliceKnowledgeDocuments(params: {
     for (const [path, doc] of byPath) {
       let content = doc.content;
       if (path === "knowledge/clinic.md") content = content.replace(/^## São Bernardo do Campo[\s\S]*?(?=^## |(?![\s\S]))/mu, "");
+      if (path.startsWith(SBC_CHRISTMAS_DOCUMENT_PREFIX)) {
+        content = content.replace(/ — São Bernardo do Campo$/mu, " — Osasco")
+          .replace(/^Origem Meta:.*\n?/mu, "")
+          .replaceAll("equipe de SBC", "equipe de Osasco");
+      }
       if (path === SBC_MANUAL) {
         // A duração, o endereço e a equipe vêm da ficha local. As orientações de atendimento vêm do mesmo manual.
         content = content.split(/^## /mu).slice(1).filter(section => !section.startsWith("Avaliação, agenda e retorno"))
@@ -133,7 +138,7 @@ export function selectAliceKnowledgeDocuments(params: {
       if (content !== doc.content) byPath.set(path, { ...doc, content });
     }
   }
-  const christmas = sbcChristmasOffer(params.unit, params.campaignName);
+  const christmas = aliceChristmasKnowledge(params.unit, params.campaignName);
   if (christmas) return selectOfferDocuments(byPath, { ...christmas, pricesHeading: SBC_CHRISTMAS_PRICES_HEADING });
   const promotion = aliceCampaignOffer(params.unit, params.campaignName);
   if (promotion) return selectOfferDocuments(byPath, { ...promotion, pricesHeading: PINK_FRIDAY_SBC_PRICES_HEADING, rules: PINK_FRIDAY_SBC_RULES });

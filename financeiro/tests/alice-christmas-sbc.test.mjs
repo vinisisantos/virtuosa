@@ -72,10 +72,34 @@ test("carrega só a ficha e o preço da campanha, sem propagar Natal aos outros 
     assert.ok(!context.includes(other));
     assert.doesNotMatch(context, /R\$ (?:699|499),00|Não informe desconto/);
   }
-  for (const [unit, campaignName] of [["SBC", "Botox"], ["SBC", "ENDOLASER PINK FRIDAY"], ["Osasco", "ENDOLASER PINK FRIDAY"], ["Osasco", pacotao.name], ["Osasco", ultraformer.name]]) {
+  for (const [unit, campaignName] of [["SBC", "Botox"], ["SBC", "ENDOLASER PINK FRIDAY"], ["Osasco", "ENDOLASER PINK FRIDAY"], ["Osasco", "Botox"], ["SCS", pacotao.name], ["Todas", ultraformer.name]]) {
     const selected = selectAliceKnowledgeDocuments({ documents: fixtures, unit, campaignName, messageText: "Qual valor?" });
     assert.ok(selected);
     assert.ok(selected.every(d => !d.source.startsWith("knowledge/natal-") && !/1\.200,00|1\.805,00/u.test(d.content)));
+  }
+});
+
+test("Osasco reconhece a abertura e usa somente a ficha equivalente sem atribuir o anúncio de SBC", () => {
+  const timestamp = new Date("2026-12-12T10:00:00-03:00");
+  for (const offer of SBC_CHRISTMAS_OFFERS) {
+    const incoming = [{ body: offer.opening, fromMe: false, timestamp }];
+    const opening = latestAliceCampaignOpening(incoming, timestamp, timestamp, "Osasco");
+    assert.equal(opening?.name, offer.name);
+    assert.equal(campaignFromPrefilledMetaLeadMessage(offer.opening, "Osasco"), null);
+    assert.equal(latestAliceCampaignOpening(incoming, timestamp, timestamp, "SCS"), null);
+    const args = { documents: fixtures, campaignName: offer.name, messageText: "Quanto custa?" };
+    const sbc = selectAliceKnowledgeDocuments({ ...args, unit: "SBC" });
+    const osasco = selectAliceKnowledgeDocuments({ ...args, unit: "Osasco" });
+    assert.deepEqual(osasco.filter(d => d.source.startsWith("knowledge/natal-")).map(d => d.source), [offer.document]);
+    assert.deepEqual(osasco.find(d => d.source === "knowledge/prices.md"), sbc.find(d => d.source === "knowledge/prices.md"));
+    const prompt = { UNIDADE: "Osasco", CAMPANHA: opening.name, ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: true,
+      ULTIMA_MENSAGEM_CLIENTE: { text: "Ainda está ativa?" } };
+    const rule = sbcPromotionValidityInstructions(prompt);
+    assert.match(rule, /Osasco/);
+    assert.doesNotMatch(rule, /SBC/);
+    assert.equal(sameDayAdPromotionReply(prompt), null);
+    const generated = { response: "Consultar a equipe local." };
+    assert.equal(applySbcPromotionValidity(generated, prompt), generated);
   }
 });
 
@@ -98,17 +122,21 @@ test("as duas fichas reais cabem no escopo e preservam as campanhas anteriores",
   const documents = manifest.activeDocuments.map(path => ({ path, content: readFileSync(join(root, path), "utf8") }));
   assert.ok(documents.reduce((bytes, d) => bytes + Buffer.byteLength(d.content), 0) < 180_000);
   for (const [unit, campaignName] of [["SBC", ultraformer.name], ["SBC", pacotao.name], ["SBC", "Glúteos Perfeitos 120ml"],
-    ["SBC", "ENDOLASER PINK FRIDAY"], ["Osasco", "ENDOLASER PINK FRIDAY"], ["Osasco", pacotao.name]]) {
+    ["SBC", "ENDOLASER PINK FRIDAY"], ["Osasco", "ENDOLASER PINK FRIDAY"], ["Osasco", pacotao.name], ["Osasco", ultraformer.name]]) {
     const selected = selectAliceKnowledgeDocuments({ documents, unit, campaignName, messageText: "Qual é o preço e posso fazer a avaliação?" });
     assert.ok(selected, `${unit} ${campaignName}`);
     const size = selected.reduce((sum, doc) => sum + doc.content.length, 0);
     assert.ok(size <= 40_000, `${campaignName} — ${size}`);
-    if (unit === "SBC") {
-      const christmas = SBC_CHRISTMAS_OFFERS.find(offer => offer.name === campaignName);
-      if (christmas) {
-        const ficha = selected.find(doc => doc.source === christmas.document);
-        assert.ok(ficha?.content.includes(christmas.qualification));
-      }
+    const christmas = SBC_CHRISTMAS_OFFERS.find(offer => offer.name === campaignName);
+    if (christmas) {
+      const ficha = selected.find(doc => doc.source === christmas.document);
+      assert.ok(ficha?.content.includes(christmas.qualification), unit + " " + campaignName);
+      if (unit === "Osasco") assert.doesNotMatch(ficha.content, /São Bernardo|SBC|Origem Meta|120251538/u);
+    }
+    if (unit === "Osasco") {
+      const context = selected.map(doc => doc.content).join("\n");
+      assert.match(context, /Eloy C[aâ]ndido Lopes, 61/u);
+      assert.doesNotMatch(context, /Nações Unidas|Jardim do Mar|Vila Euclides/u);
     }
   }
   const packageDoc = documents.find(d => d.path === pacotao.document);

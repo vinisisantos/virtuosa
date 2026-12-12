@@ -1,4 +1,4 @@
-import { sbcChristmasOfferFromOpening, sbcChristmasPromptOffer } from "@/lib/natal-sbc";
+import { sbcChristmasOfferFromOpening, aliceChristmasPromptOffer } from "@/lib/natal-sbc";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
@@ -18,7 +18,7 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
     const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
     if (clinic) return `${clinic.clinicName} fica na ${clinic.address}.\n📍 ${clinic.locationUrl}`;
   }
-  const christmas = sbcChristmasPromptOffer(context.prompt);
+  const christmas = aliceChristmasPromptOffer(context.prompt);
   if (christmas) {
     const opening = sbcChristmasOfferFromOpening(context.source.body, "SBC");
     // Primeira entrada isolada. Se já houve resposta ou o lead acrescentou uma dúvida,

@@ -46,12 +46,26 @@ export function sbcChristmasOfferFromOpening(message?: string | null, unit?: str
   return SBC_CHRISTMAS_OFFERS.find(offer => normalizeCampaignText(offer.opening) === text) ?? null;
 }
 
-export function sbcChristmasPromptOffer(input: unknown) {
+// Compartilhar o atendimento não atribui o ID, a origem ou as etiquetas da Meta à outra unidade.
+export function aliceChristmasKnowledge(unit?: string | null, name?: string | null) {
+  const offer = sbcChristmasOffer(unit === "Osasco" ? "SBC" : unit, name);
+  if (!offer) return null;
+  return { ...offer, validityRule: unit === "Osasco" ? christmasValidity("Osasco") : SBC_CHRISTMAS_VALIDITY_RULE };
+}
+
+export function aliceChristmasOpening(message: string, unit: string) {
+  return sbcChristmasOfferFromOpening(message, unit === "Osasco" ? "SBC" : unit);
+}
+
+export function aliceChristmasPromptOffer(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const prompt = input as Record<string, unknown>;
   if (typeof prompt.UNIDADE !== "string" || typeof prompt.CAMPANHA !== "string") return null;
-  return sbcChristmasOffer(prompt.UNIDADE, prompt.CAMPANHA);
+  return aliceChristmasKnowledge(prompt.UNIDADE, prompt.CAMPANHA);
 }
 
-export const SBC_CHRISTMAS_VALIDITY_RULE =
-  "As condições desta campanha de SBC valem enquanto o anúncio estiver ativo. A chegada pelo anúncio ou pela sua frase de abertura não confirma veiculação atual. Ao responder sobre valores, identifique-os como a condição do anúncio e não prometa preço futuro. Se perguntarem se ainda está ativo e não houver confirmação, indique que a equipe de SBC pode conferir. Não dê data de término. Diferencie o prazo da oferta do prazo de uso do pacote.";
+function christmasValidity(unit: "SBC" | "Osasco") {
+  return `As condições desta campanha de ${unit} valem enquanto o anúncio estiver ativo. A chegada pelo anúncio ou pela sua frase de abertura não confirma veiculação atual. Ao responder sobre valores, identifique-os como a condição do anúncio e não prometa preço futuro. Se perguntarem se ainda está ativo e não houver confirmação, indique que a equipe de ${unit} pode conferir. Não dê data de término. Diferencie o prazo da oferta do prazo de uso do pacote.`;
+}
+
+export const SBC_CHRISTMAS_VALIDITY_RULE = christmasValidity("SBC");
