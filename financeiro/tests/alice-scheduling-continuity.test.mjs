@@ -41,6 +41,64 @@ test("perguntas administrativas de Osasco independem da campanha e usam somente 
   } finally { await f.pg.close(); }
 });
 
+test("aceite curto após oferta humana e confirmação sem prova gera só uma pergunta de reserva em Osasco", async () => {
+  const f = await osascoFixture("Sim pode!!!");
+  try {
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async () => {
+      const ctx = await load();
+      Object.assign(ctx.messages[0], { respondedBy: "operator", respondedByName: "Equipe",
+        body: "Temos uma avaliação na segunda, 14/12, às 11h. Pode ser?" });
+      return ctx;
+    };
+    const generate = f.deps.generate;
+    f.deps.generate = async ctx => ({ ...await generate(ctx), needsHuman: true, messages: [], generationFailure: "unproven_booking" });
+    f.deps.schedule = async () => assert.fail("não reservar pela fala da equipe");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Posso reservar.*14\/12\/2026.*11h\?/);
+    assert.doesNotMatch(f.state.sends[0], /confirmad|agendad|reservad/i);
+    assert.equal((await f.readChat()).aiMode, "agent");
+  } finally { await f.pg.close(); }
+});
+
+test("oferta por dia da semana seguida de pagamento só recupera a pergunta com vaga local", async () => {
+  const { recoverUnprovenBooking } = await import("../src/lib/ai-assistant/autonomy/scheduling-continuity.ts");
+  const f = await osascoFixture("Então vou querer.");
+  try {
+    const ctx = await f.deps.loadContext();
+    const offer = { ...ctx.messages[0], respondedBy:"user", respondedByName:"Equipe",
+      body:"Segunda feira temos disponível às 11h00, pode ser ?" };
+    ctx.messages = [offer, { ...offer, body:"Parcelamos em 12x sem juros no cartão de crédito" },
+      { ...offer, body:"Temos também a opção de parcelar no boleto" },
+      { ...ctx.source, body:"Sim pode!!!" }, { ...ctx.source, body:"Ah sim!!!" }, ctx.source];
+    assert.match(recoverUnprovenBooking(ctx,f.state.clock), /Posso reservar.*14\/12\/2026 às 11h\?/);
+    assert.equal(recoverUnprovenBooking({ ...ctx,prompt:{...ctx.prompt,HORARIOS_OSASCO:[]} },f.state.clock),null);
+    ctx.messages[2].body = "Não temos mais esse horário. Você prefere pagar no boleto?";
+    assert.equal(recoverUnprovenBooking(ctx,f.state.clock),null);
+  } finally { await f.pg.close(); }
+});
+
+test("recuperação recusa ressalvas, vagas inexistentes, perguntas repetidas e avaliação já salva", async () => {
+  const { recoverUnprovenBooking } = await import("../src/lib/ai-assistant/autonomy/scheduling-continuity.ts");
+  const f = await osascoFixture("Sim");
+  try {
+    const ctx = await f.deps.loadContext();
+    const offer = ctx.messages[0];
+    offer.body = "Posso reservar sua avaliação para 14/12/2026 às 11h?";
+    assert.equal(recoverUnprovenBooking(ctx, f.state.clock), null);
+    offer.body = "Para a avaliação no dia 14/12, temos 11h e 14h. Qual prefere?";
+    assert.equal(recoverUnprovenBooking(ctx, f.state.clock), null);
+    offer.body = "Temos uma avaliação na segunda, 14/12, às 11h. Pode ser?";
+    assert.equal(recoverUnprovenBooking({ ...ctx, prompt:{ ...ctx.prompt,HORARIOS_OSASCO:[] } }, f.state.clock), null);
+    assert.equal(recoverUnprovenBooking({ ...ctx, appointment:{} }, f.state.clock), null);
+    assert.equal(recoverUnprovenBooking({ ...ctx, handoffReason:"clinical_safety" }, f.state.clock), null);
+    assert.equal(recoverUnprovenBooking(ctx, new Date(+f.state.clock+86400000)), null);
+    ctx.source.body = "Sim, mas preciso ver com meu trabalho";
+    assert.equal(recoverUnprovenBooking(ctx, f.state.clock), null);
+  } finally { await f.pg.close(); }
+});
+
 async function osascoFixture(body, secondAnswer) {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   await f.pg.exec(await readFile(new URL('../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql', import.meta.url), 'utf8'));

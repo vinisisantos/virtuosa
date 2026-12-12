@@ -2,8 +2,13 @@ import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
-import { sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
-import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
+import { isSbcBookingChoiceClarification, sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { readSchedulingIntent, type SchedulingState } from "@/lib/ai-assistant/scheduling-state";
+import { saoPauloDateKey } from "#lib/date-filter";
+import { addDaysToDateKey } from "#lib/evaluation-availability";
+import { evaluationTemporalReference } from "@/lib/ai-assistant/evaluation-reply-segments";
+import { evaluationReplyAffirms } from "@/lib/ai-assistant/evaluation-confirmation";
+import { aliceAutonomyOfferedSlots } from "@/lib/ai-assistant/autonomy/content-policy";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}|\p{Cf}/gu, "").toLowerCase();
 export const asksAboutPriceOrPayment = /\b(?:precos?|valor(?:es)?|orcamento|quanto (?:custa|fica|sai|e|que e)|parcel\w*|cartao|pagamento|pix|boleto|juros|desconto|(?:quantas|qtas) vezes|passar o calor)\b/u;
@@ -17,6 +22,67 @@ export function isAliceSbcSchedulingPrompt(message: { fromMe: boolean; body: str
   respondedByName?: string | null } | undefined) {
   return Boolean(message?.fromMe && !message.respondedBy && normalize(message.respondedByName || "") === "alice"
     && isSbcSchedulingPromptBody(message.body));
+}
+
+// A atendente pode complementar a oferta com as formas de pagamento. O aceite pode ser do boleto,
+// por isso recuperamos uma pergunta de reserva, sem tratar esse bloco como autorização para gravar.
+function beforePaymentDetails(history: AliceAutonomousContext["messages"], last: number) {
+  let index = last;
+  const author = history[last]?.respondedBy;
+  while (author && index > 0 && last - index < 3) {
+    const message = history[index];
+    const text = normalize(message.body);
+    const previous = history[index - 1];
+    if (!previous.fromMe || previous.respondedBy !== author || !message.timestamp || !previous.timestamp
+      || +history[last].timestamp - +previous.timestamp > 5 * 60_000
+      || message.type !== "text" || !["sent", "delivered", "read", "played"].includes(message.status)
+      || !/\b(?:parcel\w+|cartao|boleto|pix|credito)\b/u.test(text)
+      || /[?]|\b(?:nao|agend\w*|cancel\w*|avaliacao|reserv\w*|horario|confirm\w*|remarc\w*)\b/u.test(text)
+      || evaluationTemporalReference.test(text)) break;
+    index--;
+  }
+  return history[index];
+}
+
+/** Uma resposta descartada nunca fornece o horário. Só a oferta recebida pode embasar a pergunta. */
+export function recoverUnprovenBooking(context: AliceAutonomousContext, now: Date, state?: SchedulingState | null) {
+  const unit = autonomousUnit(context.conversation.instance?.id);
+  if (!unit || context.prompt.UNIDADE !== unit || context.handoffReason || context.bookingFollowup
+    || context.memoryRuntime?.guard.fear || context.memoryRuntime?.guard.appointment || context.appointment
+    || context.prompt.DADOS_AGENDA_ATUAIS || context.prompt.ANEXOS_NAO_INTERPRETADOS) return null;
+  const history = context.catalogHistory || context.messages;
+  const index = history.findLastIndex(m => m.fromMe);
+  const offer = beforePaymentDetails(history, index);
+  const replies = history.slice(index + 1);
+  const weekdayOffer = offer?.respondedBy && /\b(?:temos|tenho) (?:horario )?disponivel (?:as|para as) /u.test(normalize(offer.body))
+    && /\bpode ser\s*\?\s*$/u.test(normalize(offer.body)) && !offer.body.includes("/");
+  if (!offer || !offer.timestamp || !["sent", "delivered", "read", "played"].includes(offer.status)
+    || !weekdayOffer && !isSbcSchedulingPromptBody(offer.body) || isSbcBookingChoiceClarification(offer.body)
+    || /\b(?:cancel\w*|remarc\w*|reagend\w*|confirmad\w*|reservad\w*|agendad\w*|nao|indisponivel|hoje|amanha)\b/u.test(normalize(offer.body))
+    || !offer.respondedBy && !isAliceSbcSchedulingPrompt(offer)
+    || +offer.timestamp > +now || +now - +offer.timestamp >= 86_400_000
+    || !replies.length || replies.at(-1)?.id !== context.source.id
+    || replies.some(m => m.type !== "text" || m.quotedMessageId && m.quotedMessageId !== offer.messageId)) return null;
+  const partial = sbcSchedulingChoiceReply(state, context.source.id, now);
+  if (partial && isAliceSbcSchedulingPrompt(offer) && !replies.some(m => m.body.includes("?") || asksAboutPriceOrPayment.test(normalize(m.body)))) {
+    return partial;
+  }
+  const affirmative = replies.map(m => normalize(m.body).replace(/[!.,]+/gu, " ").trim());
+  if (!affirmative.every(text => evaluationReplyAffirms(text) || /^(?:ah sim|entao vou querer|estarei la)$/u.test(text))
+    || !affirmative.some(evaluationReplyAffirms)) return null;
+  let slots = aliceAutonomyOfferedSlots([offer.body], now, context.prompt);
+  if (weekdayOffer) {
+    const start = saoPauloDateKey(offer.timestamp);
+    const days = Array.from({ length: 7 }, (_, offset) => addDaysToDateKey(start, offset));
+    const { dayKey, time } = readSchedulingIntent(offer.body, days);
+    if (!dayKey || !time) return null;
+    slots = [dayKey + "T" + time];
+  }
+  if (slots.length !== 1) return null;
+  const [date, time] = slots[0].split("T");
+  const question = "Posso reservar sua avaliação para " + date.split("-").reverse().join("/") + " às " + time.replace(":", "h").replace(/h00$/u, "h") + "?";
+  const allowed = aliceAutonomyOfferedSlots([question], now, context.prompt);
+  return offer.body.includes(question) || allowed.length !== 1 || allowed[0] !== slots[0] ? null : question;
 }
 
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */

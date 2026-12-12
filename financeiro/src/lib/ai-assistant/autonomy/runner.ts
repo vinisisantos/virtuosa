@@ -39,7 +39,7 @@ import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/medi
 import { sbcReportedTimePreference, sbcReportedTimeReply } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { asksAboutPriceOrPayment, isAliceSbcSchedulingPrompt, isSbcSchedulingPromptBody,
-  sbcSchedulingContinuityReply } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
+  sbcSchedulingContinuityReply, recoverUnprovenBooking } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { administrativeReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
@@ -381,11 +381,22 @@ export async function processAliceAutonomousTurn(
       ? sbcReportedTimePreference(context, now()) : null;
     const requestedDaySlots = reportedTime?.day ? sbcEvaluationOptionsOn(reportedTime.day, now()) : requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
       ? requestedOffer.slots : undefined;
-    const saveOperationalReply = async (reply: string) => {
+    const useOperationalReply = (reply: string) => {
       messages = [reply];
       if (memoryRuntime) payload = { version: 1, persistMemory: false, proposal: { resposta: messages,
         memoria: { resumo: "Resposta operacional sem atualização de fatos da cliente." },
         seApresentouNestaResposta: false, escalarHumano: false, confidence: "high", usedKnowledge: [] } };
+    };
+    const recoverBooking = (reason?: string) => {
+      if (reason !== "unproven_booking" || turn.nextMessageIndex || turn.firstSentAt || turn.appointmentId
+        || bookingFollowup || staleScheduling) return false;
+      const reply = recoverUnprovenBooking(context, now(), schedulingState);
+      if (!reply || aliceAutonomyResponseClaimsBooking([reply]) || !aliceAutonomySchedulingTextValid([reply], now(), context.prompt)) return false;
+      useOperationalReply(reply);
+      return true;
+    };
+    const saveOperationalReply = async (reply: string) => {
+      useOperationalReply(reply);
       const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
         data: { messagesJson: payload || messages, usageRecorded: turn.usageRecorded || !turn.generationStartedAt } });
       return saved.count > 0;
@@ -494,12 +505,16 @@ export async function processAliceAutonomousTurn(
         // O custo pertence ao turno mesmo quando uma intervenção durante a geração cancela a resposta.
         await recordGenerationMetrics(metrics);
         if (needsHuman || !generatedMessages.length) {
-          return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
-        }
-        messages = generatedMessages;
-        if (memoryRuntime) {
-          if (!proposal) return human("model_requested", "structured_proposal_missing");
-          payload = { version: 1, proposal };
+          if (!recoverBooking(generationFailure)) {
+            return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
+          }
+          await auditSchedulingFailure("initial", generationFailure || null, true);
+        } else {
+          messages = generatedMessages;
+          if (memoryRuntime) {
+            if (!proposal) return human("model_requested", "structured_proposal_missing");
+            payload = { version: 1, proposal };
+          }
         }
         const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" }, data: {
           messagesJson: bookingFollowup ? { ...bookingFollowup, ...(payload ? { payload } : { messages }) } : payload || messages,
@@ -511,8 +526,12 @@ export async function processAliceAutonomousTurn(
       const memory = await getOrCreateMemory(memoryRuntime.scope, {}, database);
       memoryRuntime.guard.presentationAt = memory.apresentacaoFeitaEm;
       memoryRuntime.guard.appointment = await currentAliceAppointment(memoryRuntime.scope, context.conversation.contact.phone, database);
-      const guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
+      let guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
       await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
+      if (guarded.status === "handoff" && recoverBooking(guarded.reason)) {
+        if (!await saveOperationalReply(messages[0])) return "skipped";
+        guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
+      }
       if (guarded.status === "handoff") return human("model_requested", guarded.reason);
       if (guarded.status === "skip") {
         if (bookingFollowup) return human("model_requested", "booking_followup_empty");
@@ -525,7 +544,8 @@ export async function processAliceAutonomousTurn(
       messages = payload.proposal.resposta;
     } else if (aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))) {
       // Lotes legados podem ter sido gerados por uma versão anterior.
-      return human("model_requested", "unproven_booking");
+      if (!recoverBooking("unproven_booking")) return human("model_requested", "unproven_booking");
+      if (!await saveOperationalReply(messages[0])) return "skipped";
     }
     let message = messages[responseIndex];
     if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
@@ -575,13 +595,14 @@ export async function processAliceAutonomousTurn(
         const { messages: retryMessages, needsHuman: retryNeedsHuman, proposal: retryProposal,
           generationFailure: retryFailure, ...retryMetrics } = retried;
         await recordGenerationMetrics(retryMetrics);
-        if (retryNeedsHuman || !retryMessages.length) {
-          return human("model_requested", retryFailure || "generation_requires_review");
-        }
-        messages = retryMessages;
+        const rejected = retryNeedsHuman || !retryMessages.length;
+        if (rejected) {
+          if (!recoverBooking(retryFailure)) return human("model_requested", retryFailure || "generation_requires_review");
+          await auditSchedulingFailure("retry_invalid", retryFailure || null, true);
+        } else messages = retryMessages;
         if (memoryRuntime) {
-          if (!retryProposal) return human("model_requested", "structured_proposal_missing");
-          payload = { version: 1, proposal: retryProposal };
+          if (!rejected && retryProposal) payload = { version: 1, proposal: retryProposal };
+          if (!payload || !rejected && !retryProposal) return human("model_requested", "structured_proposal_missing");
           const latestMemory = await getOrCreateMemory(memoryRuntime.scope, {}, database);
           memoryRuntime.guard.presentationAt = latestMemory.apresentacaoFeitaEm;
           memoryRuntime.guard.appointment = await currentAliceAppointment(memoryRuntime.scope, context.conversation.contact.phone, database);
@@ -598,9 +619,10 @@ export async function processAliceAutonomousTurn(
         }
         message = messages[responseIndex];
         if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
-        const retryIssue = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), retryContext.prompt);
+        const finalContext = rejected ? context : retryContext;
+        const retryIssue = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), finalContext.prompt);
         if (retryIssue) return scheduleFailure("retry_invalid", retryIssue);
-        context = retryContext;
+        context = finalContext;
         const savedRetry = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
           data: { messagesJson: payload || messages } });
         if (!savedRetry.count) return "skipped";

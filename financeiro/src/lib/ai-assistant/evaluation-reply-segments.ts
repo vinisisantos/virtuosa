@@ -56,6 +56,8 @@ export function splitEvaluationReply(body: string): EvaluationReplySegments {
     const clause = raw.trim();
     const text = normalize(clause).replace(/[.!?]+$/gu, '').trim();
     if (!text || greeting.test(text) || thanksEmoji.test(text.replace(/\s+/gu, ''))) continue;
+    // Reforço de um aceite em outra mensagem. Isoladamente não escolhe horário.
+    if (text === "estarei la" && !clause.includes("?")) continue;
     if (/^(?:eu )?trabalho (?:a|de) noite$/u.test(text)) continue;
     const selection = clause.replace(/[,;.\s]+(?:eu\s+)?saio do trabalho e vou direto[.!]?\s*$/iu, '').trim();
     if (costQuestion.test(text)) { result.asksEvaluationCost = true; continue; }

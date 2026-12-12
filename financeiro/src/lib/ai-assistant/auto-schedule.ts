@@ -19,7 +19,7 @@ import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stag
 import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-schedule-confirmation";
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
-import { SBC_PROCEDURE_QUESTION, sbcBookingChoiceQuestion,
+import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, sbcBookingChoiceQuestion,
   selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
@@ -215,7 +215,14 @@ export async function tryAliceAutoSchedule(params: {
         name: { equals: answer, mode: "insensitive" } }, select: { name: true } });
       if (service?.name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) answeredProcedure = service.name;
     }
-    if (!answeredProcedure) return review("Confira a resposta sobre o procedimento e o horário já escolhido.");
+    if (!answeredProcedure) {
+      if (autonomy && describesEvaluationGoal(exchange.procedureAnswer)
+        && exchange.continuationMessages.at(-1)?.body === SBC_PROCEDURE_QUESTION) {
+        return { status: "review", reason: "Objetivo informado sem procedimento identificado.",
+          procedureQuestion: EVALUATION_PROCEDURE_CLARIFICATION };
+      }
+      return review("Confira a resposta sobre o procedimento e o horário já escolhido.");
+    }
   }
   const campaignProcedure = procedureNames.length || answeredProcedure ? null
     : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy), unit);

@@ -16,6 +16,12 @@ const normalize = (text: string) => text.normalize('NFKD').replace(/\p{Diacritic
   .replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/gu, ' ').trim();
 
 export const SBC_PROCEDURE_QUESTION = 'Já tenho o dia e o horário que você escolheu. Qual procedimento você gostaria de avaliar?';
+export const EVALUATION_PROCEDURE_CLARIFICATION = 'Entendi o que você quer melhorar. Para continuar com o horário escolhido, qual é o nome do tratamento que você viu no anúncio?';
+
+export function describesEvaluationGoal(body: string) {
+  const goal = normalize(body);
+  return !body.includes('?') && /^(?:(?:eu )?(?:quero|busco|gostaria de) )?(?:(?:mais|aumentar o|ganhar) )?(?:preenchimento lateral|volume|contorno|afundamento(?: lateral)?|flacidez|celulite|gordura localizada)(?: (?:e )?(?:volume|contorno|afundamento(?: lateral)?|flacidez|celulite))*$/u.test(goal);
+}
 
 export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊';
 
@@ -154,14 +160,19 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
       && isEvaluationLocationRequest(sideQuestion.body);
     const questionIndex = history.length - (asksLocation ? 3 : 2);
     const question = history[questionIndex], answer = history.at(-1);
-    if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION || isNameQuestion(question.body))) break;
+    const clarification = question?.body === EVALUATION_PROCEDURE_CLARIFICATION;
+    if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION || clarification || isNameQuestion(question.body))) break;
     if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
       || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
     const replies = history.slice(questionIndex + 1);
-    if (question.body === SBC_PROCEDURE_QUESTION) {
-      if (procedureAnswer !== null) return null;
-      procedureAnswer = answer.body.trim();
+    if (question.body === SBC_PROCEDURE_QUESTION || clarification) {
+      if (procedureAnswer !== null) {
+        if (clarification || followups[0]?.body !== EVALUATION_PROCEDURE_CLARIFICATION || !describesEvaluationGoal(answer.body)) return null;
+      } else {
+        if (clarification && history.at(-4)?.body !== SBC_PROCEDURE_QUESTION) return null;
+        procedureAnswer = answer.body.trim();
+      }
     } else {
       if (nameAnswer !== null) return null;
       nameAnswer = nameGivenForEvaluation([question, ...replies], now, { allowLocationQuestion: Boolean(asksLocation) });

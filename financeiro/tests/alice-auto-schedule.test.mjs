@@ -8,7 +8,7 @@ import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts"
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
 import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-policy";
-import { sbcBookingChoiceQuestion, SBC_PROCEDURE_QUESTION, selectSbcSchedulingExchange }
+import { sbcBookingChoiceQuestion, SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, selectSbcSchedulingExchange }
   from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
@@ -149,7 +149,7 @@ function fixture(options = {}) {
       state.confirmationSawIntent = state.turnPatch?.messagesJson?.kind === 'booking_followup';
       return { status: options.sendFails ? "failed" : "sent", receipt: { messageId: 'confirmation-provider', messageRowId: 'confirmation-row', sentAt: new Date(now) } }; } },
     "@/lib/whatsapp/evaluation-group-notice": { dispatchEvaluationGroupNotice: async (id) => { state.groupNotices.push(id); } },
-    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, sbcBookingChoiceQuestion,
+    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, sbcBookingChoiceQuestion,
       selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
     "@/lib/ai-assistant/scheduling-state-repository": {
       clearAliceSchedulingState: async (conversationId) => { state.clearedSchedulingState = conversationId; } },
@@ -526,6 +526,39 @@ test('recupera anúncio de Botox após 42 horas apenas em negociação contínua
     assert.equal((await f.run()).procedureQuestion, SBC_PROCEDURE_QUESTION);
     assert.equal(f.state.sent, 0);
   }
+});
+
+test('reforço após aceite inequívoco não elimina a escolha e sozinho não reserva', async () => {
+  const base = { autonomy:true, now:'2026-12-02T13:56:40Z', offerBody:'Posso reservar sua avaliação para 03/12/2026 às 15h?', replyBody:'Estarei lá!!' };
+  const f = fixture({ ...base, beforeReply:['Sim pode!!!'] });
+  assert.equal((await f.run()).status,'booked');
+  assert.equal(f.state.sent,1);
+  for (const options of [{}, {beforeReply:['Sim pode!!!'],replyBody:'Estarei lá se conseguir sair cedo'}]) {
+    const stopped = fixture({ ...base,...options });
+    assert.notEqual((await stopped.run()).status,'booked');
+    assert.equal(stopped.state.sent,0);
+  }
+});
+
+test('objetivo sem procedimento recebe um esclarecimento, preserva a escolha e nunca cria por suposição', async () => {
+  const base = { autonomy: true, noProcedure: true, now: '2026-12-02T13:56:40Z',
+    offerBody: 'Na quinta, 03/12, tenho 14h, 15h ou 16h. Qual horário fica melhor?',
+    afterOffer: [{body:'Pode ser às 15h',fromMe:false},{body:SBC_PROCEDURE_QUESTION,fromMe:true}] };
+  const goal = 'Preenchimento lateral e volume.';
+  const first = fixture({ ...base, replyBody: goal });
+  assert.equal((await first.run()).procedureQuestion, EVALUATION_PROCEDURE_CLARIFICATION);
+  assert.equal(first.state.sent, 0);
+  const afterOffer = [...base.afterOffer, {body:goal,fromMe:false},{body:EVALUATION_PROCEDURE_CLARIFICATION,fromMe:true}];
+  const again = fixture({ ...base, afterOffer, replyBody: goal });
+  const review = await again.run();
+  assert.equal(review.status, 'review');
+  assert.equal(review.procedureQuestion, undefined);
+  assert.equal(again.state.sent, 0);
+  const final = fixture({ ...base, afterOffer, replyBody: 'Botox' });
+  assert.equal((await final.run()).status, 'booked');
+  assert.equal(final.state.appointmentInput.evaluationProcedure, 'Botox');
+  assert.equal(final.state.appointmentInput.startTime.toISOString(),'2026-12-03T18:00:00.000Z');
+  assert.equal(final.state.sent,1);
 });
 
 test('pergunta só o procedimento e recupera o aceite das 15h na resposta seguinte', async () => {

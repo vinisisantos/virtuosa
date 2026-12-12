@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { aliceAutonomyResponseClaimsBooking } from "../src/lib/ai-assistant/autonomy/policy.ts";
 import { SBC_BOOKING_CHOICE_CLARIFICATION, SBC_BOOKING_DAY_QUESTION, SBC_BOOKING_TIME_QUESTION,
-  SBC_PROCEDURE_QUESTION, sbcBookingChoiceQuestion } from "../src/lib/ai-assistant/sbc-scheduling-exchange.ts";
+  SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, sbcBookingChoiceQuestion } from "../src/lib/ai-assistant/sbc-scheduling-exchange.ts";
 import { SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from "../src/lib/ai-assistant/evaluation-name-reply.ts";
 import { SBC_PREGNANCY_CONTEXT_QUESTION } from "../src/lib/ai-assistant/safety.ts";
 import { resolveSchedulingSlot, schedulingDayKey } from "../src/lib/ai-assistant/scheduling-state.ts";
@@ -16,7 +16,7 @@ import { resolveSchedulingSlot, schedulingDayKey } from "../src/lib/ai-assistant
 test("nenhuma resposta operacional é lida como anúncio de reserva", () => {
   const respostas = {
     SBC_BOOKING_CHOICE_CLARIFICATION, SBC_BOOKING_DAY_QUESTION, SBC_BOOKING_TIME_QUESTION,
-    SBC_PROCEDURE_QUESTION, SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION,
+    SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION,
     SBC_PREGNANCY_CONTEXT_QUESTION,
     AGRADECIMENTO: "Por nada! 😊",
     AUDIO: "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui.",
