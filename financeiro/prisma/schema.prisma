@@ -1540,12 +1540,11 @@ enum LeadMemoryFunnelStage {
 }
 
 // O contato é compartilhado entre caixas; a memória pertence à conversa exata.
-// Agenda e apresentação efetivamente enviada serão controladas pelo código,
-// não por uma atualização livre do modelo. Esta estrutura ainda não é consumida.
+// A aplicação valida a agenda e comprova os envios antes de atualizar a memória.
 model LeadMemory {
   id                       String                @id @default(uuid())
   conversationId           String                @unique
-  /// O escritor deve validar a unidade da instância; piloto restrito a SBC no SQL.
+  /// A memória é restrita às instâncias autorizadas de SBC e Osasco.
   unidade                  String
   nome                     String?
   nomeConfirmado           Boolean               @default(false)

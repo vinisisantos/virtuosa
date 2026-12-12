@@ -112,3 +112,38 @@ test("um pedido de terça a quinta às 10h retorna apenas o dia livre na agenda 
   const offer = sbcRequestedEvaluationOffer(messages, now, grid);
   assert.deepEqual(offer?.slots, ["2026-12-09T10:00"]);
 });
+
+test("só uma nova campanha identificada retoma o bloqueio comercial de Osasco, nunca o atendimento humano ou clínico", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  const now = new Date("2026-12-12T14:00:00Z");
+  try {
+    await pg.exec(await readFile(new URL("../prisma/migrations/20261205020000_alice_osasco_weekends/migration.sql", import.meta.url), "utf8"));
+    await activateFixture(pg, osasco, now);
+    await pg.query('UPDATE "WhatsAppInstance" SET unit=$1 WHERE id=$2', ["Osasco", osasco]);
+    await pg.query('UPDATE "AppSetting" SET value=$1 WHERE key=$2',
+      [JSON.stringify({ enabled: true, instanceId: osasco, activatedAt: "2026-12-12T03:00:00Z" }), configKey]);
+    await insertTurn(pg, { instanceId: osasco, unit: "Osasco", status: "needs_human" });
+    const input = { instanceId: osasco, conversationId: "conversation-a", sourceMessageId: "new", timestamp: now, origin: "inbound" };
+    await pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId",timestamp,"createdAt",body)
+      VALUES ('new','conversation-a','new',$1,$1,'Quero mais informações sobre os GLÚTEOS PERFEITOS!')`, [now]);
+    for (const [owner, reason, expected] of [
+      ["human-takeover", "unsupported_procedure", false],
+      ["alice-handoff", "clinical_safety", false],
+      ["alice-handoff", "unsupported_procedure", true],
+    ]) {
+      await pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"='manual', "aiModeUpdatedBy"=$1, "aiModeUpdatedAt"=$2`, [owner, now]);
+      await pg.query('UPDATE "AliceAutonomousTurn" SET error=$1', [reason]);
+      assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, expected, owner + reason);
+    }
+  } finally { await pg.close(); }
+});
+
+test("troca de assunto comercial preserva restrições clínicas e pedidos atuais fora do catálogo", async () => {
+  const { classifyAliceHandoff } = await import("../src/lib/ai-assistant/safety.ts");
+  const opening = "Quero mais informações sobre os GLÚTEOS PERFEITOS!";
+  const classify = (old, current) => classifyAliceHandoff({ unit: "Osasco", campaignName: "Glúteo Perfeito",
+    incomingMessages: [old, opening, current], procedureMessages: [opening, current] });
+  assert.equal(classify("Preenchimento facial", "Quero volume"), null);
+  assert.equal(classify("Estou grávida", "Quero volume"), "clinical_safety");
+  assert.equal(classify("Preenchimento facial", "Também fazem preenchimento facial?"), "unsupported_procedure");
+});

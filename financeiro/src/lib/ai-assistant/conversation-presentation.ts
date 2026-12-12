@@ -15,6 +15,6 @@ export function sbcConversationPresentation(input: unknown) {
   const continuity = readAliceContinuityControls(input);
   if (continuity) return { introduced: Boolean(continuity.presentationAt), introduction };
   const dialogue = Array.isArray(prompt.CONVERSA) ? prompt.CONVERSA : [];
-  const introduced = dialogue.some((message) => message?.role === "atendente" && typeof message.text === "string" && containsAliceIntroduction(message.text));
+  const introduced = prompt.APRESENTACAO_ALICE_ENVIADA === true || dialogue.some((message) => message?.role === "atendente" && typeof message.text === "string" && containsAliceIntroduction(message.text));
   return { introduced, introduction };
 }

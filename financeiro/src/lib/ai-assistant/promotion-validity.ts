@@ -17,6 +17,11 @@ export function arrivedFromIdentifiedAdToday(
     && saoPauloDateKey(arrivedAt) === saoPauloDateKey(now);
 }
 
+// Uma abertura não cancela outras dúvidas enviadas no mesmo intervalo de 24 horas.
+export function belongsToCurrentCampaign(message: { timestamp: Date }, opening: Date | undefined, pending: boolean) {
+  return !opening || message.timestamp >= opening || (pending && +opening - +message.timestamp < 24 * 60 * 60_000);
+}
+
 export function latestAliceCampaignOpening(
   messages: readonly { body: string; fromMe: boolean; timestamp: Date; type?: string }[],
   now: Date,
@@ -33,6 +38,10 @@ export function latestAliceCampaignOpening(
     const opening = aliceCampaignOpening(message.body, unit);
     if (opening) return { name: opening.name, offer: opening, timestamp: message.timestamp };
     if (unit === "Osasco") {
+      const text = message.body.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
+      if (/^quero mais informacoes sobre os gluteos perfeitos[!?. ]*$/u.test(text)) {
+        return { name: "Glúteo Perfeito", offer: null, timestamp: message.timestamp };
+      }
       const local = campaignFromPrefilledMetaLeadMessage(message.body, unit);
       if (local) return { name: local.campaignName, offer: null, timestamp: message.timestamp };
     }

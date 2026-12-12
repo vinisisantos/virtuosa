@@ -68,7 +68,7 @@ test("perguntas não resolvidas continuam visíveis e apresentação inexistente
   assert.equal(normalizeAiAssistantMessageLayout(generation, true, prompt).messages.length, 2);
 });
 
-test("Osasco e prompts legados não passam a usar memória ou instruções novas por acidente", () => {
+test("prompts legados e controles de SBC copiados para Osasco não ativam a continuidade", () => {
   const legacy = { UNIDADE: "SBC", CAMPANHA: "LIPO LASER", CONVERSA: [{ role: "cliente", text: "Olá" }] };
   const osasco = { ...legacy, UNIDADE: "Osasco", CONTROLES_CONTINUIDADE_ALICE: buildAliceContext(contextInput()).CONTROLES_CONTINUIDADE_ALICE };
   assert.doesNotMatch(buildAliceAssistantRequest(legacy).instructions, /CONTINUIDADE_CONVERSACIONAL_ALICE_V1/);

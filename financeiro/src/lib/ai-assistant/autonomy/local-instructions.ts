@@ -1,0 +1,11 @@
+import { SBC_SCHEDULING_RETRY_INSTRUCTIONS } from "@/lib/ai-assistant/sbc-attendance-hours";
+
+export function aliceLocalSchedulingInstructions(unit: unknown, retry = false) {
+  let instructions = "";
+  if (unit === "Osasco") {
+    instructions += "\nA unidade desta caixa é Osasco. As fichas de anúncios, procedimentos e condições comerciais são as mesmas de SBC. Use os dados locais para atendimento presencial. Se DADOS_AGENDA_ATUAIS indicar uma avaliação, responda ao pedido atual e conserve a reserva até uma alteração registrada pelo CRM. Consulte somente HORARIOS_OSASCO para oferecer até três horários futuros compatíveis, com data DD/MM/AAAA e hora. Considere todas as mensagens recentes e respeite o dia, período ou faixa já escolhidos. Use o endereço e a equipe da unidade de Osasco. A avaliação dura de 30 a 40 minutos. Nunca prometa atendimento em feriado sem confirmação da equipe.";
+  }
+  if (retry && unit === "Osasco") instructions += "\nUse apenas horários pontuais de HORARIOS_OSASCO para o dia e período pedidos, sem misturar faixas de atendimento e opções. Responda também às demais dúvidas. Se não houver opção compatível, pergunte se outro dia funciona.";
+  else if (retry) instructions += `\n${SBC_SCHEDULING_RETRY_INSTRUCTIONS}`;
+  return instructions;
+}

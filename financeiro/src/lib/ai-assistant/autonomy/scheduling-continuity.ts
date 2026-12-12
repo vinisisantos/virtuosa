@@ -1,6 +1,6 @@
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
@@ -21,7 +21,8 @@ export function isAliceSbcSchedulingPrompt(message: { fromMe: boolean; body: str
 
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */
 export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, now = new Date(), state?: SchedulingState | null) {
-  if (context.prompt.UNIDADE !== "SBC" || context.conversation.instance.id !== ALICE_AUTONOMY_INSTANCE_ID
+  const unit = autonomousUnit(context.conversation.instance?.id);
+  if (!unit || context.prompt.UNIDADE !== unit
     || context.handoffReason || context.bookingFollowup || context.memoryRuntime?.guard.fear
     || context.memoryRuntime?.guard.appointment || context.prompt.DADOS_AGENDA_ATUAIS) return null;
   const lastTeam = context.messages.findLastIndex((message) => message.fromMe);
@@ -32,11 +33,14 @@ export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, no
   // A recuperação por modelo responde à dúvida comercial antes de retomar a agenda.
   if (asksAboutPriceOrPayment.test(text)
     || (context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true && /\b(?:promocao|oferta|vigente|validade)\b/u.test(text))) return null;
-  const clinic = getEvaluationScheduleUnitConfig({ unit: "SBC", instanceId: context.conversation.instance.id });
+  const clinic = getEvaluationScheduleUnitConfig({ unit, instanceId: context.conversation.instance.id });
   if (!clinic) return null;
   const wantsAddress = /\b(?:endereco|localizacao|onde fica|(?:fica|ficam) (?:onde|aonde))\b/u.test(text);
   const savedChoiceReply = sbcSchedulingChoiceReply(state, context.source.id, now);
   if (savedChoiceReply) return wantsAddress ? `Ficamos na ${clinic.address}.\n\n${savedChoiceReply}` : savedChoiceReply;
+  // Uma pergunta específica de horários deve receber opções da grade local, não perder suas preferências em um fallback.
+  if (unit === "Osasco" && (!isAliceSbcSchedulingPrompt(context.messages[lastTeam])
+    || !/^(?:de |a |pela |na parte da )?(?:manha|tarde|noite|segunda|terca|quarta|quinta|sexta|sabado)(?:[- ]feira)?[.! ]*$/u.test(text.trim()))) return null;
   const periods = aliceEvaluationAllowedPeriods(context.prompt, now);
   if (periods.size === 1) {
     const when = periods.has("morning") ? "de manhã" : periods.has("afternoon") ? "à tarde" : "à noite";

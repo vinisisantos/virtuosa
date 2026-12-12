@@ -357,3 +357,78 @@ test('consulta a agenda de SBC no dia informado, preserva o horário e calcula o
   assert.equal(sbcReportedTimePreference(ctx(source('Prefiro terça às 14h')), now), null);
   assert.equal(aliceAutonomySchedulingFailure(['Você mencionou 14h. Para qual dia devo consultar esse horário? Está confirmado!'], now, { UNIDADE:'SBC' }), 'clock_requires_date');
 });
+
+test("escolha acumulada em Osasco só resolve o horário ainda livre na mesma caixa", async () => {
+  const { recordAliceSchedulingPrompt, recordAliceSchedulingChoice } = await import("../src/lib/ai-assistant/scheduling-state-repository.ts");
+  const { selectSbcSchedulingExchange } = await import("../src/lib/ai-assistant/sbc-scheduling-exchange.ts");
+  const { localEvaluationSlots } = await import("../src/lib/ai-assistant/autonomy/schedule.ts");
+  const { LEADS_SBC_INSTANCE_ID } = await import("../src/lib/whatsapp/evaluation-schedule-confirmation-message.ts");
+  const f = await osascoFixture("Segunda");
+  try {
+    const db = f.deps.database;
+    const now = f.state.clock;
+    const pair = { conversationId: f.claim.turn.conversationId, instanceId: osasco };
+    assert.deepEqual(localEvaluationSlots("Osasco", { UNIDADE: "Osasco", HORARIOS_SBC: f.grid }), []);
+    const grid = localEvaluationSlots("Osasco", { UNIDADE: "Osasco", HORARIOS_OSASCO: f.grid });
+    await recordAliceSchedulingPrompt({ ...pair, messageId: "asked", slots: grid, now }, db);
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async () => {
+      const c = await load();
+      c.messages[0].body = "Qual dia fica melhor para sua avaliação?";
+      return c;
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.equal(f.state.generations, 0);
+    assert.match(f.state.sends[0], /horário/);
+    assert.equal(f.state.schedulingRows.get(pair.conversationId).dayKey, "2026-12-14");
+    const choose = (id, body, instanceId = osasco) => recordAliceSchedulingChoice({
+      ...pair, instanceId, grid, replies: [{ id, body }],
+    }, db);
+    assert.equal((await choose("afternoon", "À tarde")).period, "afternoon");
+    assert.equal((await choose("other", "10h", LEADS_SBC_INSTANCE_ID)).dayKey, null);
+    const state = await choose("choice", "14 horas");
+    const dialogue = [
+      { id: "asked-hour", body: "Qual horário à tarde funciona para você nesse dia?", type: "text",
+        fromMe: true, respondedByName: "Alice", status: "sent", timestamp: new Date(+now - 60000) },
+      { id: "choice", body: "14 horas", type: "text", fromMe: false, timestamp: now },
+    ];
+    const exchange = availableSlots => selectSbcSchedulingExchange(dialogue, now, { allowDirectRequest: true, availableSlots, state });
+    assert.equal(exchange(grid)?.slot, "2026-12-14T14:00");
+    assert.ok(!exchange(grid.filter(slot => !slot.endsWith("14:00")))?.slot);
+    assert.ok(!exchange([])?.slot);
+  } finally { await f.pg.close(); }
+});
+
+test("Osasco registra a razão da interrupção sem perder o aviso da equipe nem copiar a mensagem", async () => {
+  const f = await osascoFixture("Quero entender o valor");
+  try {
+    const generate = f.deps.generate;
+    f.deps.generate = async (...args) => ({ ...await generate(...args), messages: [], needsHuman: true,
+      generationFailure: "human_review_low_confidence" });
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal(f.state.handoffs.length, 1);
+    assert.equal(f.state.sends.length, 0);
+    const logs = (await f.pg.query(`SELECT details FROM "AuditLog" WHERE action='alice_generation_rejected' AND unit='Osasco'`)).rows;
+    assert.deepEqual(JSON.parse(logs[0].details), { version: 1, reason: "human_review_low_confidence" });
+  } finally { await f.pg.close(); }
+});
+
+test("Osasco oferece apenas a tarde do dia salvo e registra as vagas oferecidas", async () => {
+  const { recordAliceSchedulingPrompt, recordAliceSchedulingChoice } = await import("../src/lib/ai-assistant/scheduling-state-repository.ts");
+  const f = await osascoFixture("À tarde");
+  try {
+    const pair = { conversationId: f.claim.turn.conversationId, instanceId: osasco };
+    await recordAliceSchedulingPrompt({ ...pair, messageId: "day", slots: f.grid, now: f.state.clock }, f.deps.database);
+    await recordAliceSchedulingChoice({ ...pair, grid: f.grid, replies: [{ id: "weekday", body: "Segunda" }] }, f.deps.database);
+    const load = f.deps.loadContext;
+    f.deps.loadContext = async () => {
+      const c = await load();
+      c.messages[0].body = "Qual período é melhor para sua avaliação?";
+      return c;
+    };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent");
+    assert.equal(f.state.generations, 0);
+    assert.match(f.state.sends[0], /14\/12\/2026.*14h.*Osasco/);
+    assert.deepEqual(f.state.schedulingRows.get(pair.conversationId).offeredSlots, ["2026-12-14T14:00"]);
+  } finally { await f.pg.close(); }
+});

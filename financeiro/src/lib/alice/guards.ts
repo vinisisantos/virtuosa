@@ -1,8 +1,8 @@
 import type { AliceRegisteredAppointment } from "@/lib/alice/build-context";
-import type { AliceMemoryScope } from "@/lib/alice/memory-input";
 import { aliceStructuredOutputSchema, type AliceStructuredOutput } from "@/lib/alice/schema";
 import { containsPersonalPresentation, stripRepeatedPresentation } from "@/lib/alice/presentation-filter";
-import { ALICE_AUTONOMY_INSTANCE_ID, aliceAutonomyResponseClaimsBooking, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
+import { isAliceMemoryScope, type AliceMemoryScope } from "@/lib/alice/memory-input";
+import { aliceAutonomyResponseClaimsBooking, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
 import { validateAliceFearReply, type AliceFearPolicy, type AliceFearViolation } from "@/lib/alice/fear-policy";
 import { ALICE_MESSAGE_MAX_WORDS } from "@/lib/alice/message-parts";
 
@@ -23,13 +23,12 @@ const calendarQualifier = /\b(?:de|do|no|dia|para|às?|segunda|terça|quarta|qui
 const validDate = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
 
 function validContext(context: AliceGuardContext): boolean {
-  if (!context?.scope || context.scope.unidade !== "SBC" || context.scope.instanceId !== ALICE_AUTONOMY_INSTANCE_ID
-    || typeof context.scope.conversationId !== "string" || !context.scope.conversationId.trim()
+  if (!isAliceMemoryScope(context?.scope)
     || !(context.presentationAt === null || validDate(context.presentationAt))
     || !(context.contactName === null || typeof context.contactName === "string")) return false;
   const appointment = context.appointment;
   return appointment === null || Boolean(appointment && appointment.conversationId === context.scope.conversationId
-    && appointment.unidade === "SBC" && ["AGENDADO", "CONFIRMADO"].includes(appointment.state) && validDate(appointment.date));
+    && appointment.unidade === context.scope.unidade && ["AGENDADO", "CONFIRMADO"].includes(appointment.state) && validDate(appointment.date));
 }
 
 // Decisão pura. A integração deve usá-la após toda formatação e antes de qualquer envio.

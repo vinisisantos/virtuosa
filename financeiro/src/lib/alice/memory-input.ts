@@ -1,6 +1,13 @@
 import type { LeadMemoryResultLevel } from "@prisma/client";
+import type { AliceUnit } from "@/lib/ai-assistant/policy";
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 
-export type AliceMemoryScope = { conversationId: string; instanceId: string; unidade: "SBC" };
+export type AliceMemoryScope = { conversationId: string; instanceId: string; unidade: AliceUnit };
+
+export function isAliceMemoryScope(scope: AliceMemoryScope) {
+  return Boolean(scope && typeof scope.conversationId === "string" && scope.conversationId.trim()
+    && scope.unidade && autonomousUnit(scope.instanceId) === scope.unidade);
+}
 
 // Agenda, envio, identificadores e unidade não podem vir no patch sugerido pelo modelo.
 export type AliceMemoryUpdate = {

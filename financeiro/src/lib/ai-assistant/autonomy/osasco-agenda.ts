@@ -55,6 +55,10 @@ function weekdayInquiry(text: string, slots: readonly string[], prompt: unknown,
     .replace(/\bvcs?\b/gu, "voces").replace(/\bque horas?\b/u, "que horario");
   if (!generalAvailability.test(question) && !availableHours.test(question)) return null;
   const { dayKey, period } = readSchedulingIntent(text, slots);
+  return osascoDayOptions(dayKey, period, slots, prompt, now);
+}
+
+export function osascoDayOptions(dayKey: string | null, period: string | null, slots: readonly string[], prompt: unknown, now: Date) {
   const allowed = aliceEvaluationAllowedPeriods(prompt, now);
   const options = [...new Set(slots)].filter(slot => {
     if (!dayKey || !slot.startsWith(dayKey + "T")) return false;

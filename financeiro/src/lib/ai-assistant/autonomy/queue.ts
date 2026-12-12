@@ -1,4 +1,6 @@
 import { sbcEvaluationTimeWindow } from "#lib/ai-assistant/sbc-evaluation-preferences";
+import { latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
+import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
@@ -143,7 +145,13 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       && source.type === "text" && params.origin === "inbound") {
       const prior = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { sourceMessageId: true, error: true, status: true } });
-      if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human"
+      const newOpening = latestAliceCampaignOpening([{ ...source, fromMe: false }], now, source.timestamp, unit);
+      if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human" && newOpening
+        && ["osasco_team_review", "unsupported_procedure", "model_requested"].includes(prior.error || "")
+        && !classifyAliceHandoff({ unit, campaignName: newOpening.name, incomingMessages: [source.body] })) {
+        canResumeConversation = !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId,
+          unidade: unit, escalarHumano: true }, select: { id: true } });
+      } else if (prior && prior.sourceMessageId !== source.id && prior.status === "needs_human"
         && ["osasco_team_review", "model_requested"].includes(prior.error || "")) {
         const recent = await tx.whatsAppMessage.findMany({ where: { conversationId: params.conversationId, status: { not: "deleted" },
           NOT: { type: "secretEncryptedMessage", body: "" } }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 12,

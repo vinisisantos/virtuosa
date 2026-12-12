@@ -7,7 +7,7 @@ import { ALICE_AUTONOMY_MODEL, aliceAutonomyCostMicroUsd, aliceAutonomyResponseC
 import { generateAliceStructuredReply } from "@/lib/alice/structured-generation";
 import type { AliceStructuredOutput } from "@/lib/alice/schema";
 import { aliceFearInstructions } from "@/lib/alice/fear-policy";
-import { SBC_SCHEDULING_RETRY_INSTRUCTIONS } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 import { splitAliceMessageParts } from "@/lib/alice/message-parts";
 
 export type AutonomousGeneration = {
@@ -44,11 +44,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
     + "A agenda só é registrada pelo fluxo do CRM após escolha inequívoca; nunca diga que reservou por conta própria. "
     + "Apresente-se como Alice, assistente virtual da Virtuosa, quando ainda não houver apresentação. Não imite a identidade de uma atendente humana. "
     + "Se não tiver base factual, se houver ambiguidade ou orientação clínica, marque needsHuman=true. Escreva somente a próxima etapa pertinente.";
-  if (context.prompt.UNIDADE === "Osasco") {
-    request.system += "\nA unidade desta caixa é Osasco. As fichas de anúncios, procedimentos e condições comerciais são as mesmas de SBC. Use os dados locais para atendimento presencial. Se DADOS_AGENDA_ATUAIS indicar uma avaliação, responda ao pedido atual e conserve a reserva até uma alteração registrada pelo CRM. Consulte somente HORARIOS_OSASCO para oferecer até três horários futuros compatíveis, com data DD/MM/AAAA e hora. Considere todas as mensagens recentes e respeite o dia, período ou faixa já escolhidos. Use o endereço e a equipe da unidade de Osasco. A avaliação dura de 30 a 40 minutos. Nunca prometa atendimento em feriado sem confirmação da equipe.";
-  }
-  if (context.schedulingRetry && context.prompt.UNIDADE === "Osasco") request.system += "\nUse apenas horários pontuais de HORARIOS_OSASCO para o dia e período pedidos, sem misturar faixas de atendimento e opções. Responda também às demais dúvidas. Se não houver opção compatível, pergunte se outro dia funciona.";
-  else if (context.schedulingRetry) request.system += `\n${SBC_SCHEDULING_RETRY_INSTRUCTIONS}`;
+  request.system += aliceLocalSchedulingInstructions(context.prompt.UNIDADE, context.schedulingRetry);
   if (context.bookingFollowup) {
     request.system += "\nDUVIDAS_APOS_AGENDAMENTO: o CRM já registrou a avaliação e submeteu a confirmação com endereço. Responda somente às dúvidas pendentes em exatamente uma mensagem, usando a base aprovada e o acolhimento necessário. Não repita confirmação ou endereço, não ofereça horários nem outro agendamento. A submissão não comprova entrega ou leitura. Se faltar base ou houver orientação clínica individual, marque needsHuman=true.";
     const questions = context.prompt.MENSAGENS_RECENTES_SEM_RESPOSTA;
@@ -73,15 +69,20 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
   const cacheCreationInputTokens = Number(result.usage?.cache_creation_input_tokens || 0);
   const metrics = { usageRecorded: Boolean(usageRecorded), model: String(result.model || ALICE_AUTONOMY_MODEL), inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens,
     costMicroUsd: aliceAutonomyCostMicroUsd({ input: inputTokens, output: outputTokens, cacheRead: cacheReadInputTokens, cacheCreation: cacheCreationInputTokens }), generationMs: Date.now() - startedAt };
-  if (!usageRecorded || metrics.model !== ALICE_AUTONOMY_MODEL || result.stop_reason !== "end_turn") return { ...metrics, messages: [], needsHuman: true };
+  if (!usageRecorded || metrics.model !== ALICE_AUTONOMY_MODEL || result.stop_reason !== "end_turn") return {
+    ...metrics, messages: [], needsHuman: true, generationFailure: !usageRecorded ? "usage_unavailable"
+      : metrics.model !== ALICE_AUTONOMY_MODEL ? "unexpected_model" : result.stop_reason === "refusal" ? "provider_refusal" : "provider_incomplete",
+  };
   try {
     const text = Array.isArray(result.content) ? result.content.filter((item: { type?: string }) => item.type === "text").map((item: { text?: string }) => item.text || "").join("") : "";
     const parsed = parseGeneration(JSON.parse(text));
     const normalized = normalizeAiAssistantMessageLayout(parsed, isSbcOpeningSequenceContext(String(context.prompt.UNIDADE), context.prompt), context.prompt);
     const messages = normalized.messages.map((message) => personalizeAiAssistantResponse(message, context.contactName));
-    if (messages.some((message) => !message || message.length > 1_200) || messages.length > 2) return { ...metrics, messages: [], needsHuman: true };
-    return { ...metrics, messages, needsHuman: normalized.needsHuman || normalized.confidence === "low" || aliceAutonomyResponseClaimsBooking(messages) };
+    if (messages.some((message) => !message || message.length > 1_200) || messages.length > 2) return { ...metrics, messages: [], needsHuman: true, generationFailure: "invalid_message_sequence" };
+    const generationFailure = normalized.needsHuman ? "human_review_requested" : normalized.confidence === "low"
+      ? "human_review_low_confidence" : aliceAutonomyResponseClaimsBooking(messages) ? "unproven_booking" : undefined;
+    return { ...metrics, messages, needsHuman: Boolean(generationFailure), generationFailure };
   } catch {
-    return { ...metrics, messages: [], needsHuman: true };
+    return { ...metrics, messages: [], needsHuman: true, generationFailure: "invalid_output" };
   }
 }

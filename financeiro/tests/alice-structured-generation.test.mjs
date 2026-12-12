@@ -264,3 +264,21 @@ test("geração estruturada continua sem repositório ou envio mesmo integrada a
   const structured = await readFile(new URL("../src/lib/alice/structured-generation.ts", import.meta.url), "utf8");
   assert.doesNotMatch(structured, /sendAutomationText|applyMemoryUpdate|markPresentationDone|@\/lib\/db|@\/lib\/alice\/memory["']/);
 });
+
+test("o limite da requisição final reduz apenas o histórico antigo e preserva dúvidas e memória", () => {
+  const original = context();
+  const history = Array.from({ length: 120 }, (_, i) => ({ role: "cliente", text: ("registro" + i + " ").repeat(70) }));
+  const prompt = { ...original.prompt, HISTORICO_ANTERIOR: history, HISTORICO_ANTERIOR_MENSAGENS_OMITIDAS: 4,
+    MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Qual é o endereço?" }] };
+  const request = buildAliceStructuredRequest({ ...original, prompt }, true);
+  const body = JSON.stringify(request);
+  assert.ok(Buffer.byteLength(body) <= 80000);
+  assert.match(body, /Qual é o endereço/);
+  assert.match(body, /MEMORIA_CLIENTE/);
+  assert.doesNotMatch(body, /registro0 /);
+  assert.match(body, /registro119 /);
+  assert.match(request.system, /HISTORICO_ANTERIOR foi reduzido/);
+  assert.equal(history.length, 120);
+  assert.throws(() => buildAliceStructuredRequest({ ...original, prompt: { ...prompt, TEXTO: "a".repeat(90_000) } }),
+    { code: "context_too_large" });
+});

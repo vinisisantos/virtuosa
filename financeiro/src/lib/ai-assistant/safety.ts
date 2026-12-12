@@ -64,9 +64,12 @@ export function classifyAliceHandoff(params: {
   unit: AliceUnit;
   campaignName?: string | null;
   incomingMessages: string[];
+  procedureMessages?: string[];
 }): AliceHandoffReason | null {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
-  if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(text))) return "unsupported_procedure";
+  const commercialText = params.procedureMessages
+    ? normalizeForSafety([...params.procedureMessages, params.campaignName || ""].join(" ")) : text;
+  if (UNSUPPORTED_PROCEDURE_PATTERNS.some((pattern) => pattern.test(commercialText))) return "unsupported_procedure";
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
   if (hasActivePostoperativeDrain(incoming) || params.unit === "SBC" && /\b(?:glicemia|hipoglicemia|hiperglicemia)\b/u.test(incoming)) return "clinical_safety";
   if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";

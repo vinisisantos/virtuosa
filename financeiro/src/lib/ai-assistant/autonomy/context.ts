@@ -1,3 +1,4 @@
+import { containsAliceIntroduction } from "@/lib/ai-assistant/conversation-presentation";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
@@ -21,7 +22,7 @@ import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcChristmasLeadOffer, sbcChristmasOffer } from "@/lib/natal-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
-import { arrivedFromIdentifiedAdToday, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
+import { arrivedFromIdentifiedAdToday, belongsToCurrentCampaign, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
 async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = prisma, now = new Date()) {
   const unit = autonomousUnit(turn.instanceId);
@@ -79,10 +80,15 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
   const lastTeam = textMessages.findLastIndex((message) => message.fromMe);
   const pending = textMessages.slice(lastTeam + 1).filter((message) => !message.fromMe);
-  const safeIncoming = messages.filter((message) => !message.fromMe).map((message) => message.body);
+  const incoming = messages.filter((message) => !message.fromMe);
+  // Um anúncio novo muda o assunto comercial, mas não apaga o histórico de segurança clínica.
+  const procedureMessages = incoming.filter(message => belongsToCurrentCampaign(message, opening?.timestamp, pending.includes(message)));
+  const introduced = messages.some(message => message.fromMe && message.type === "text"
+    && ["sent", "delivered", "read", "played"].includes(message.status) && containsAliceIntroduction(message.body));
   const mediaTextContext = aliceMediaTextContext(messages, source.id);
   const handoffReason = continuation ? null : !isAliceTextInput(source) && !mediaTextContext ? "model_requested" as const
-    : classifyAliceHandoff({ unit, campaignName, incomingMessages: safeIncoming });
+    : classifyAliceHandoff({ unit, campaignName, incomingMessages: incoming.map(message => message.body),
+      procedureMessages: procedureMessages.map(message => message.body) });
   const knowledge = handoffReason || continuation ? null : await buildAliceConversationKnowledge({
     unit, campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
   }, textMessages.map(message => message.body).join("\n"));
@@ -99,7 +105,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   }
   return {
     conversation, messages, source, mediaTextContext, originCampaignName,
-    contactName,
+    contactName, appointment, campaignOpenedAt: opening?.timestamp,
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),
@@ -114,7 +120,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
         ...(message.audioTranscribed ? { origem: "transcricao_audio" } : {}) })),
-      ATENDIMENTO_AUTONOMO: true,
+      ATENDIMENTO_AUTONOMO: true, APRESENTACAO_ALICE_ENVIADA: introduced,
       ...(mediaTextContext ? { ANEXOS_NAO_INTERPRETADOS: mediaTextContext } : {}),
     } as Prisma.InputJsonObject,
   };
@@ -127,7 +133,8 @@ export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRunt
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,
   now = new Date()): Promise<AliceAutonomousContext | null> {
   const context = await loadLegacyAliceContext(turn, database, now);
-  if (!context || context.conversation.instance.unit !== "SBC" || !aliceMemoryEnabled()) return context;
+  const unit = autonomousUnit(turn.instanceId);
+  if (!context || !unit || !aliceMemoryEnabled(unit)) return context;
   const enriched = { ...await loadAliceMemoryContext(context, turn, database, now), catalogHistory: context.messages };
   return turn.replyRecoveryAt ? { ...enriched, prompt: { ...enriched.prompt, RETOMADA_POR_ESPERA: context.prompt.RETOMADA_POR_ESPERA } } : enriched;
 }

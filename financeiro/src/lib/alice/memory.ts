@@ -1,19 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type LeadMemory } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 import { containsPersonalPresentation } from "@/lib/alice/presentation-filter";
 import { inboxMessageAuthorName } from "@/lib/whatsapp/inbox-attendant";
 import { observedAliceQuestions } from "@/lib/alice/observed-questions";
-import { AliceMemoryError, MEMORY_FIELDS, prepareMemoryUpdate, type AliceMemoryScope, type AliceMemoryUpdate, type MemoryField } from "@/lib/alice/memory-input";
+import { AliceMemoryError, isAliceMemoryScope, MEMORY_FIELDS, prepareMemoryUpdate, type AliceMemoryScope, type AliceMemoryUpdate, type MemoryField } from "@/lib/alice/memory-input";
 
 export { AliceMemoryError, type AliceMemoryScope, type AliceMemoryUpdate } from "@/lib/alice/memory-input";
 type MemoryDatabase = Pick<typeof prisma, "$queryRaw">;
 
 function scopeCondition(scope: AliceMemoryScope): Prisma.Sql {
-  if (!scope || typeof scope.conversationId !== "string" || !scope.conversationId.trim()
-    || scope.instanceId !== ALICE_AUTONOMY_INSTANCE_ID || scope.unidade !== "SBC") throw new AliceMemoryError("invalid_scope");
-  return Prisma.sql`c.id=${scope.conversationId} AND c."instanceId"=${scope.instanceId} AND i.unit='SBC'`;
+  if (!isAliceMemoryScope(scope)) throw new AliceMemoryError("invalid_scope");
+  return Prisma.sql`c.id=${scope.conversationId} AND c."instanceId"=${scope.instanceId} AND i.unit=${scope.unidade}`;
 }
 
 function memoryValue(field: MemoryField, value: string | boolean | string[]): Prisma.Sql {
@@ -26,7 +24,7 @@ async function readMemory(scope: AliceMemoryScope, database: MemoryDatabase): Pr
     SELECT m.* FROM "LeadMemory" m
     JOIN "WhatsAppConversation" c ON c.id=m."conversationId"
     JOIN "WhatsAppInstance" i ON i.id=c."instanceId"
-    WHERE ${scopeCondition(scope)} AND m.unidade='SBC'`);
+    WHERE ${scopeCondition(scope)} AND m.unidade=${scope.unidade}`);
   return rows[0];
 }
 
@@ -38,7 +36,7 @@ export async function getOrCreateMemory(
   const existing = await readMemory(scope, database);
   if (existing) return existing;
   const columns = [Prisma.sql`"id"`, Prisma.sql`"conversationId"`, Prisma.sql`"unidade"`, Prisma.sql`"updatedAt"`];
-  const values = [Prisma.sql`${randomUUID()}`, Prisma.sql`${scope.conversationId}`, Prisma.sql`'SBC'`, Prisma.sql`CURRENT_TIMESTAMP`];
+  const values = [Prisma.sql`${randomUUID()}`, Prisma.sql`${scope.conversationId}`, Prisma.sql`${scope.unidade}`, Prisma.sql`CURRENT_TIMESTAMP`];
   for (const field of MEMORY_FIELDS) {
     const value = patch[field.key];
     if (value === undefined) continue;
@@ -50,7 +48,7 @@ export async function getOrCreateMemory(
     SELECT ${Prisma.join(values)} FROM "WhatsAppConversation" c
     JOIN "WhatsAppInstance" i ON i.id=c."instanceId" WHERE ${condition}
     ON CONFLICT ("conversationId") DO UPDATE SET "conversationId"=EXCLUDED."conversationId"
-      WHERE "LeadMemory".unidade='SBC'
+      WHERE "LeadMemory".unidade=EXCLUDED.unidade
     RETURNING "LeadMemory".*`);
   if (!rows[0]) throw new AliceMemoryError("memory_unavailable");
   return rows[0];
@@ -87,7 +85,7 @@ export async function applyMemoryUpdate(
   const rows = await database.$queryRaw<LeadMemory[]>(Prisma.sql`
     UPDATE "LeadMemory" m SET ${Prisma.join(changes)}, "updatedAt"=clock_timestamp()
     FROM "WhatsAppConversation" c JOIN "WhatsAppInstance" i ON i.id=c."instanceId"
-    WHERE m."conversationId"=c.id AND m.unidade='SBC' AND ${condition} RETURNING m.*`);
+    WHERE m."conversationId"=c.id AND m.unidade=${scope.unidade} AND ${condition} RETURNING m.*`);
   if (!rows[0]) throw new AliceMemoryError("memory_unavailable");
   return rows[0];
 }
@@ -124,7 +122,7 @@ async function persistMessageProof(scope: AliceMemoryScope, proof: AcceptedMessa
         OR m."ultimaMensagemAliceEm"<${aliceAt}::TIMESTAMP(3) THEN clock_timestamp() ELSE m."updatedAt" END
     FROM "WhatsAppConversation" c JOIN "WhatsAppInstance" i ON i.id=c."instanceId"
       JOIN "WhatsAppMessage" p ON p."conversationId"=c.id
-    WHERE ${condition} AND m."conversationId"=c.id AND m.unidade='SBC'
+    WHERE ${condition} AND m."conversationId"=c.id AND m.unidade=${scope.unidade}
       AND p.id=${proof.id} AND p.body=${proof.body} AND p.timestamp=${proof.timestamp}
       AND p."respondedByName" IS NOT DISTINCT FROM ${proof.respondedByName}
       AND p."respondedBy" IS NOT DISTINCT FROM ${proof.respondedBy}

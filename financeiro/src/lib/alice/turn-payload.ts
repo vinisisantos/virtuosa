@@ -32,9 +32,9 @@ export function guardAliceTurn(payload: AliceTurnPayload, runtime: AliceMemoryRu
   return { status: "ready" as const, payload: { ...payload, proposal }, events: guarded.events };
 }
 
-export async function auditAliceGuardEvents(turnId: string, events: readonly AliceGuardEvent[],
+export async function auditAliceGuardEvents(turnId: string, unit: string, events: readonly AliceGuardEvent[],
   database = prisma): Promise<void> {
   if (!events.length) return;
   await database.auditLog.create({ data: { userName: "Alice", action: "alice_output_guard", entity: "AliceAutonomousTurn",
-    entityId: turnId, unit: "SBC", details: JSON.stringify({ version: 1, events }) } });
+    entityId: turnId, unit, details: JSON.stringify({ version: 1, events }) } });
 }

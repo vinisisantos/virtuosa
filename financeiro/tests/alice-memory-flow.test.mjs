@@ -256,3 +256,71 @@ test("turno preparado antes do deploy conserva o envio protegido sem gerar ou in
     assert.ok(memory.apresentacaoFeitaEm);
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
 });
+
+test("Osasco usa memória e agenda local, preserva a origem e não apresenta a Alice novamente", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { LEADS_OSASCO_INSTANCE_ID: instanceId } = await import("../src/lib/ai-assistant/autonomy/unit-window.ts");
+  const { buildAliceStructuredRequest } = await import("../src/lib/alice/structured-request.ts");
+  const { sbcConversationPresentation } = await import("../src/lib/ai-assistant/conversation-presentation.ts");
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  const scope = { conversationId: f.claim.turn.conversationId, instanceId, unidade: "Osasco" };
+  const migration = async name => f.pg.exec(await readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8"));
+  try {
+    await migration("20261205020000_alice_osasco_weekends");
+    await migration("20261212163000_alice_memory_osasco");
+    await migration("20261212163000_alice_memory_osasco");
+    await f.pg.query('INSERT INTO "WhatsAppInstance" (id,unit) VALUES ($1,$2)', [instanceId, "Osasco"]);
+    await f.pg.query('UPDATE "WhatsAppConversation" SET "instanceId"=$1 WHERE id=$2', [instanceId, scope.conversationId]);
+    await f.pg.query('UPDATE "AliceAutonomousTurn" SET "instanceId"=$1,unit=$2', [instanceId, "Osasco"]);
+    Object.assign(f.claim.turn, { instanceId, unit: "Osasco" });
+    f.state.clock = new Date("2026-12-12T18:00:00Z");
+    await f.pg.exec(`
+      UPDATE "WhatsAppMessage" SET body='Quero volume',timestamp='2026-12-12 17:59' WHERE id='source-a';
+      INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedByName") VALUES
+        ('old','conversation-a','old',false,'preenchimento facial','received','2026-08-01',NULL),
+        ('ad','conversation-a','ad',false,'Quero mais informações sobre os GLÚTEOS PERFEITOS!','received','2026-12-12 17:55',NULL),
+        ('intro','conversation-a','intro',true,'Olá! Sou a Alice, assistente virtual da Clínica Virtuosa. O que mais te incomoda hoje?', 'sent','2026-12-12 17:56','Alice')`);
+    f.adapter.client.findMany = async () => [{ name: "Cliente Teste", campaignName: "Preenchimento facial", phone: "5511900001234" }];
+    f.adapter.agendamento = { findMany: async ({ where }) => {
+      assert.equal(where.unit, "Osasco");
+      return [{ startTime: new Date("2026-12-14T13:00Z"), endTime: new Date("2026-12-14T13:40Z") }];
+    } };
+    const load = () => loadAliceAutonomousContext(f.claim.turn, f.adapter, f.state.clock);
+    delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED;
+    const legacy = await load();
+    assert.equal(sbcConversationPresentation(legacy.prompt).introduced, true);
+    assert.equal(legacy.handoffReason, null);
+    enableMemory();
+    const context = await load();
+    assert.equal(context.handoffReason, null);
+    assert.deepEqual(context.memoryRuntime.scope, scope);
+    assert.equal(context.prompt.CAMPANHA, "Glúteo Perfeito");
+    assert.equal(context.prompt.CONTROLES_CONTINUIDADE_ALICE.presentationAt, "2026-12-12T17:56:00.000Z");
+    assert.ok(context.prompt.HORARIOS_OSASCO.length);
+    assert.ok(!context.prompt.HORARIOS_OSASCO.includes("2026-12-14T10:00"));
+    assert.ok(!("HORARIOS_SBC" in context.prompt));
+    const request = buildAliceStructuredRequest({ scope, prompt: context.prompt, schedulingRetry: true });
+    assert.match(request.system, /CONTINUIDADE_CONVERSACIONAL_ALICE_V1/);
+    assert.match(request.system, /Use apenas horários pontuais de HORARIOS_OSASCO/);
+    assert.throws(() => buildAliceStructuredRequest({ scope: { ...scope, unidade: "SBC" }, prompt: context.prompt }));
+    const deps = { ...f.deps, database: { ...f.deps.database, client: f.adapter.client, agendamento: f.adapter.agendamento },
+      validate: async () => true, loadContext: loadAliceAutonomousContext,
+      generate: (ctx, _, signal) => generateAliceAutonomousReply(ctx, async () => providerResponse(structuredOutput({
+        seApresentouNestaResposta: true, resposta: ["Olá! Sou a Alice, da Virtuosa.", "Você prefere um ganho de volume médio ou grande?"],
+        memoria: { resumo: "Quer volume.", queixaPrincipal: "Volume", procedimentoInteresse: "Glúteos Perfeitos" },
+      })), signal) };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, deps), "sent");
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /volume médio ou grande/);
+    assert.doesNotMatch(f.state.sends[0], /sou a Alice/i);
+    const memory = await getOrCreateMemory(scope, {}, f.adapter);
+    assert.equal(memory.queixaPrincipal, "Volume");
+    assert.equal(memory.campanhaOrigem, "Preenchimento facial");
+    assert.equal((await f.pg.query(`SELECT unit FROM "AuditLog" WHERE action='alice_output_guard'`)).rows[0].unit, "Osasco");
+    await assert.rejects(getOrCreateMemory({ ...scope, unidade: "SBC" }, {}, f.adapter), { code: "invalid_scope" });
+    await assert.rejects(f.pg.exec(`UPDATE "LeadMemory" SET unidade='SCS'`), /LeadMemory_unidade_check/);
+  } finally {
+    delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED;
+    await f.pg.close();
+  }
+});

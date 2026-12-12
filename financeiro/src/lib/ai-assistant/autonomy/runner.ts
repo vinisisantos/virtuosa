@@ -8,8 +8,8 @@ import { prisma } from "@/lib/db";
 import { sendAliceAutomationImage, sendAutomationText } from "@/lib/whatsapp/automation-sender";
 import { ALICE_ATTENDANT_NAME } from "@/lib/whatsapp/inbox-attendant";
 import { routeAliceHandoff } from "@/lib/ai-assistant/handoff";
-import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
-import { aliceMayAttend, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
+import { osascoDayOptions, osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
+import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
 import { looksLikeSchedulingExchange, type AliceAutoScheduleResult } from "@/lib/ai-assistant/auto-schedule";
 import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-assistant/autonomy/config";
 import { loadAliceAutonomousContext, type AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
@@ -26,6 +26,8 @@ import { applyCurrentAliceMemory } from "@/lib/alice/runtime-memory";
 import { currentAliceAppointment, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
 import { prepareAliceAudioTurn } from "@/lib/alice/audio/prepare";
 import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answered-read";
+import { AliceContextError } from "@/lib/alice/build-context";
+import { localEvaluationSlots } from "@/lib/ai-assistant/autonomy/schedule";
 import { recordAliceSchedulingChoice, recordAliceSchedulingOffer, recordAliceSchedulingPrompt } from "@/lib/ai-assistant/scheduling-state-repository";
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
@@ -126,7 +128,15 @@ export async function processAliceAutonomousTurn(
   });
   const human = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested", error: string = reason,
     handoffReceipt?: AliceHandoffReceipt) => {
-    if (turn.instanceId === LEADS_OSASCO_INSTANCE_ID && error === "generation_requires_review") error = "osasco_team_review";
+    // Manter o encaminhamento existente em Osasco sem perder o motivo específico da geração.
+    if (turn.instanceId === LEADS_OSASCO_INSTANCE_ID && reason === "model_requested" && !bookingFollowup
+      && (!aliceAutonomyRequiresHumanOwnership("needs_human", error) || error === "unproven_booking")) {
+      try {
+        await database.auditLog.create({ data: { userName: "Alice", action: "alice_generation_rejected", entity: "AliceAutonomousTurn",
+          entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: error }) } });
+      } catch { console.error("[AliceAutonomy] generation audit unavailable"); }
+      error = "osasco_team_review";
+    }
     if (bookingFollowup && reason !== "clinical_safety") error = "booking_followup_requires_review";
     if (memoryRuntime && reason === "clinical_safety") await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId,
       { escalarHumano: true, motivoEscalonamento: reason }, database);
@@ -219,15 +229,17 @@ export async function processAliceAutonomousTurn(
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
     const lastSchedulingPrompt = context.messages.findLast((message) => message.fromMe);
+    const availableSlots = localEvaluationSlots(turn.unit, context.prompt);
+    const localSchedule = autonomousUnit(turn.instanceId) === turn.unit && context.prompt.UNIDADE === turn.unit;
     let schedulingState: SchedulingState | null = null;
-    if (turn.unit === "SBC" && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
+    if (localSchedule && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
       && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
       && context.source.type === "text" && pending.length <= 1 && pending.at(-1)?.id === context.source.id
       && !pending.at(-1)?.body.includes("?") && !asksAboutPriceOrPayment.test(
         pending.at(-1)?.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase() || "")
       && isAliceSbcSchedulingPrompt(lastSchedulingPrompt)) {
       schedulingState = await recordAliceSchedulingChoice({ conversationId: turn.conversationId, instanceId: turn.instanceId,
-        grid: buildSbcEvaluationOptions(now(), 8),
+        grid: availableSlots ?? buildSbcEvaluationOptions(now(), 8),
         replies: pending.filter((message) => !message.fromMe && message.type === "text").map(({ id, body }) => ({ id, body })) }, database)
         .catch((error) => {
           console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
@@ -350,9 +362,6 @@ export async function processAliceAutonomousTurn(
         clinicalReply = aliceLocalHandoffReply("clinical_safety");
       } else if (pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
     }
-    const grid = context.prompt.HORARIOS_OSASCO;
-    const availableSlots = context.prompt.UNIDADE === "Osasco" && Array.isArray(grid)
-      ? grid.filter((slot): slot is string => typeof slot === "string") : undefined;
     const osascoInquiry = availableSlots && !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS
       && (!context.handoffReason || context.handoffReason === "model_requested") && !staleScheduling
       && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text")
@@ -397,11 +406,14 @@ export async function processAliceAutonomousTurn(
         }, context.conversation.contact.phone, database)) ? sbcReportedTimeReply(reportedTime, now()) : null;
         const latestInput = pending.at(-1)?.body || "";
         const normalizedInput = latestInput.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-        const canContinueSavedSchedule = turn.unit === "SBC" && pending.length === 1 && context.source.type === "text"
+        const canContinueSavedSchedule = localSchedule && pending.length === 1 && context.source.type === "text"
           && !latestInput.includes("?") && !asksAboutPriceOrPayment.test(normalizedInput)
           && !/\b(?:endereco|localizacao|onde fica)\b/u.test(normalizedInput);
-        const savedChoiceReply = canContinueSavedSchedule
+        const missingChoice = canContinueSavedSchedule
           ? sbcSchedulingChoiceReply(schedulingState, context.source.id, now()) : null;
+        const savedChoiceReply = missingChoice && availableSlots && schedulingState?.dayKey && schedulingState.period && !schedulingState.time
+          ? osascoDayOptions(schedulingState.dayKey, schedulingState.period, availableSlots, context.prompt, now())
+          : missingChoice;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
           : reportedReply || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
@@ -499,7 +511,7 @@ export async function processAliceAutonomousTurn(
       memoryRuntime.guard.presentationAt = memory.apresentacaoFeitaEm;
       memoryRuntime.guard.appointment = await currentAliceAppointment(memoryRuntime.scope, context.conversation.contact.phone, database);
       const guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
-      await auditAliceGuardEvents(turn.id, guarded.events, database);
+      await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
       if (guarded.status === "handoff") return human("model_requested", guarded.reason);
       if (guarded.status === "skip") {
         if (bookingFollowup) return human("model_requested", "booking_followup_empty");
@@ -533,7 +545,7 @@ export async function processAliceAutonomousTurn(
         if (!await saveOperationalReply(continuation)) return "skipped";
         if (memoryRuntime && payload) {
           const guarded = guardAliceTurn(payload, memoryRuntime, 0);
-          await auditAliceGuardEvents(turn.id, guarded.events, database);
+          await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
           if (guarded.status === "handoff") return human("model_requested", guarded.reason);
           if (guarded.status !== "ready") { await finish("skipped", guarded.reason); return "skipped"; }
           payload = guarded.payload;
@@ -573,7 +585,7 @@ export async function processAliceAutonomousTurn(
           memoryRuntime.guard.presentationAt = latestMemory.apresentacaoFeitaEm;
           memoryRuntime.guard.appointment = await currentAliceAppointment(memoryRuntime.scope, context.conversation.contact.phone, database);
           const guarded = guardAliceTurn(payload, memoryRuntime, turn.nextMessageIndex);
-          await auditAliceGuardEvents(turn.id, guarded.events, database);
+          await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
           if (guarded.status === "handoff") return human("model_requested", guarded.reason);
           if (guarded.status === "skip") {
             if (turn.nextMessageIndex > 0 && turn.firstSentAt) return await completeAccepted();
@@ -633,19 +645,28 @@ export async function processAliceAutonomousTurn(
     // horários daqui em vez de reextraí-los do texto já enviado. É dado derivado
     // e fica fora da transação: a mensagem já saiu, e perder o registro apenas
     // devolve o turno seguinte ao comportamento antigo.
-    if (progress !== "skipped" && turn.unit === "SBC") {
+    if (progress !== "skipped" && localSchedule) {
       const offeredSlots = aliceAutonomyOfferedSlots([message], now(), context.prompt, requestedDaySlots);
       const recordScheduling = offeredSlots.length
         ? recordAliceSchedulingOffer({ conversationId: turn.conversationId, instanceId: turn.instanceId,
           messageId: sent.messageRowId, slots: offeredSlots, now: now() }, database)
         : isSbcSchedulingPromptBody(message)
           ? recordAliceSchedulingPrompt({ conversationId: turn.conversationId, instanceId: turn.instanceId,
-            messageId: sent.messageRowId, slots: buildSbcEvaluationOptions(now(), 8), now: now() }, database)
+            messageId: sent.messageRowId, slots: availableSlots ?? buildSbcEvaluationOptions(now(), 8), now: now() }, database)
           : Promise.resolve();
       await recordScheduling.catch((error) => console.error("[AliceAutonomy] Estado de agenda não pôde ser registrado:", error));
     }
     return progress;
   } catch (error) {
+    if (!externalSendStarted && error instanceof Error) {
+      if (error.message === "alice_history_source_changed") {
+        await finish("skipped", "context_changed");
+        return "skipped";
+      }
+      if (error instanceof AliceContextError || error.message === "alice_history_budget_exceeded") {
+        return human("model_requested", error instanceof AliceContextError ? error.code : "history_budget_exceeded");
+      }
+    }
     if (catalogActive && !externalSendStarted && !(error instanceof AliceAutonomyStopped)) {
       return human("model_requested", "catalog_photos_unavailable");
     }

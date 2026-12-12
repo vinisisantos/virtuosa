@@ -11,8 +11,9 @@ export const ALICE_SCHEDULING_OFFER_TTL_MS = 24 * 60 * 60_000;
 const empty: SchedulingState = { dayKey: null, period: null, time: null, offerMessageId: null,
   offeredSlots: [], offerExpiresAt: null, filledFromMessageId: null };
 
-export async function loadAliceSchedulingState(conversationId: string, database: Database = prisma): Promise<SchedulingState> {
+export async function loadAliceSchedulingState(conversationId: string, database: Database = prisma, instanceId?: string): Promise<SchedulingState> {
   const row = await database.aliceSchedulingState.findUnique({ where: { conversationId } });
+  if (row && instanceId && row.instanceId !== instanceId) return empty;
   return row ? { dayKey: row.dayKey, period: row.period, time: row.time, offerMessageId: row.offerMessageId,
     offeredSlots: row.offeredSlots, offerExpiresAt: row.offerExpiresAt, filledFromMessageId: row.filledFromMessageId } : empty;
 }
@@ -34,7 +35,7 @@ export async function recordAliceSchedulingPrompt(params: {
   conversationId: string; instanceId: string; messageId: string; slots: readonly string[]; now: Date;
 }, database: Database = prisma) {
   if (!params.slots.length) return;
-  const current = await loadAliceSchedulingState(params.conversationId, database);
+  const current = await loadAliceSchedulingState(params.conversationId, database, params.instanceId);
   const active = Boolean(current.offerMessageId && current.offerExpiresAt
     && current.offerExpiresAt.getTime() > params.now.getTime());
   const daySlots = current.dayKey ? params.slots.filter((slot) => slot.startsWith(`${current.dayKey}T`)) : [];
@@ -58,7 +59,7 @@ export async function recordAliceSchedulingChoice(params: {
   conversationId: string; instanceId: string; grid: readonly string[];
   replies: readonly { id: string; body: string }[];
 }, database: Database = prisma): Promise<SchedulingState> {
-  const current = await loadAliceSchedulingState(params.conversationId, database);
+  const current = await loadAliceSchedulingState(params.conversationId, database, params.instanceId);
   if (!current.offerMessageId) return current;
   let intent: SchedulingIntent = current;
   let filledFromMessageId = current.filledFromMessageId;
@@ -71,7 +72,7 @@ export async function recordAliceSchedulingChoice(params: {
   if (intent.dayKey === current.dayKey && intent.period === current.period && intent.time === current.time
     && filledFromMessageId === current.filledFromMessageId) return current;
   const updated = { ...current, ...intent, filledFromMessageId };
-  await database.aliceSchedulingState.update({ where: { conversationId: params.conversationId },
+  await database.aliceSchedulingState.update({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
     data: { dayKey: updated.dayKey, period: updated.period, time: updated.time, filledFromMessageId } });
   return updated;
 }

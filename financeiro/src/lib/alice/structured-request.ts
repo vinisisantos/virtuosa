@@ -1,10 +1,9 @@
 import { buildClaudeRequest } from "@/lib/ai-assistant/claude-provider";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { isAliceMemoryScope, type AliceMemoryScope } from "@/lib/alice/memory-input";
 import { readAliceContinuityControls } from "@/lib/alice/context-controls";
-import type { AliceMemoryScope } from "@/lib/alice/memory-input";
 import { ALICE_STRUCTURED_OUTPUT_JSON_SCHEMA } from "@/lib/alice/schema";
 import { aliceFearInstructions } from "@/lib/alice/fear-policy";
-import { SBC_SCHEDULING_RETRY_INSTRUCTIONS } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 
 export type AliceStructuredContext = { scope: AliceMemoryScope; prompt: unknown; schedulingRetry?: boolean; bookingFollowup?: boolean };
 export type AliceStructuredRequestErrorCode = "invalid_scope" | "invalid_context" | "context_too_large";
@@ -36,11 +35,10 @@ const repairInstruction = "CORRECAO_DE_FORMATO: a tentativa anterior não passou
 const wordLimitRepairInstruction = "CORRECAO_DE_EXTENSAO: distribua a resposta completa em caixas de até 200 palavras e 1200 caracteres, sem omitir conteúdo relevante nem repetir apresentação. Não gere texto adicional para preencher caixas.";
 const bookingFollowupInstruction = "COMPLEMENTO_APOS_AGENDAMENTO: o CRM já registrou a avaliação e submeteu a mensagem de confirmação neste turno. Responda somente às dúvidas pendentes informadas pelo servidor, em caixas complementares de até 200 palavras quando necessário. Acolha o medo geral quando presente e use apenas a base aprovada; não repita a confirmação nem o endereço já enviados, não ofereça novos horários ou outro agendamento e não repita apresentação. Não afirme que a cliente leu a confirmação. Se faltar conteúdo aprovado ou a dúvida exigir avaliação clínica individual, marque escalarHumano=true com o motivo; o registro da avaliação permanece sob controle do CRM.";
 
-export function buildAliceStructuredRequest(context: AliceStructuredContext, repair: boolean | "word_limit" = false) {
+function structuredRequest(context: AliceStructuredContext, repair: boolean | "word_limit") {
   const scope = context?.scope;
-  if (!scope || scope.unidade !== "SBC" || scope.instanceId !== ALICE_AUTONOMY_INSTANCE_ID
-    || typeof scope.conversationId !== "string" || !scope.conversationId.trim()) throw new AliceStructuredRequestError("invalid_scope");
-  if (!readAliceContinuityControls(context.prompt)) throw new AliceStructuredRequestError("invalid_context");
+  if (!isAliceMemoryScope(scope)) throw new AliceStructuredRequestError("invalid_scope");
+  if (!readAliceContinuityControls(context.prompt) || (context.prompt as Record<string, unknown>).UNIDADE !== scope.unidade) throw new AliceStructuredRequestError("invalid_context");
   const request = { ...buildClaudeRequest(context.prompt), max_tokens: 2048, output_config: { format: {
     type: "json_schema", schema: ALICE_STRUCTURED_OUTPUT_JSON_SCHEMA,
   } } };
@@ -53,8 +51,36 @@ export function buildAliceStructuredRequest(context: AliceStructuredContext, rep
   const fearInstructions = aliceFearInstructions(pending.length
     ? { ...prompt, CONVERSA: [{ role: "cliente", text: pending.join(" ") }] } : context.prompt);
   if (fearInstructions) request.system += `\n${fearInstructions}`;
-  if (context.schedulingRetry) request.system += `\n${SBC_SCHEDULING_RETRY_INSTRUCTIONS}`;
+  request.system += aliceLocalSchedulingInstructions(scope.unidade, context.schedulingRetry);
   if (context.bookingFollowup) request.system += `\n${bookingFollowupInstruction}`;
-  if (Buffer.byteLength(JSON.stringify(request), "utf8") > 80_000) throw new AliceStructuredRequestError("context_too_large");
   return request;
+}
+
+// O limite do provedor inclui instruções, schema e o segundo escape do JSON.
+// Só o histórico anterior às 12 mensagens recentes é descartável. A triagem já leu o histórico completo.
+export function buildAliceStructuredRequest(context: AliceStructuredContext, repair: boolean | "word_limit" = false) {
+  let request = structuredRequest(context, repair);
+  const excess = Buffer.byteLength(JSON.stringify(request), "utf8") - 80_000;
+  if (excess <= 0) return request;
+  const prompt = context.prompt as Record<string, unknown>;
+  const earlier = prompt.HISTORICO_ANTERIOR;
+  if (!Array.isArray(earlier) || !earlier.length) throw new AliceStructuredRequestError("context_too_large");
+  let removed = 0;
+  let needed = excess + 512;
+  while (removed < earlier.length && needed > 0) {
+    needed -= Buffer.byteLength(JSON.stringify(JSON.stringify(earlier[removed])), "utf8") - 2;
+    removed++;
+  }
+  const omitted = Number(prompt.HISTORICO_ANTERIOR_MENSAGENS_OMITIDAS) || 0;
+  const reduced = (count: number) => structuredRequest({ ...context, prompt: { ...prompt,
+    HISTORICO_ANTERIOR: earlier.slice(count), HISTORICO_ANTERIOR_TRUNCADO: true,
+    HISTORICO_ANTERIOR_MENSAGENS_OMITIDAS: omitted + count,
+  } }, repair);
+  request = reduced(removed);
+  if (Buffer.byteLength(JSON.stringify(request), "utf8") <= 80_000) return request;
+  if (removed < earlier.length) {
+    request = reduced(earlier.length);
+    if (Buffer.byteLength(JSON.stringify(request), "utf8") <= 80_000) return request;
+  }
+  throw new AliceStructuredRequestError("context_too_large");
 }

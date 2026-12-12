@@ -19,9 +19,9 @@ function record(value: unknown): Record<string, unknown> | null {
 
 export function readAliceContinuityControls(input: unknown): AliceContinuityControls | null {
   const prompt = record(input);
-  if (prompt?.UNIDADE !== "SBC") return null;
+  if (prompt?.UNIDADE !== "SBC" && prompt?.UNIDADE !== "Osasco") return null;
   const value = record(prompt.CONTROLES_CONTINUIDADE_ALICE);
-  if (!value || value.version !== 1 || !(value.presentationAt === null
+  if (!value || (value.unit ?? "SBC") !== prompt.UNIDADE || value.version !== 1 || !(value.presentationAt === null
     || (typeof value.presentationAt === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value.presentationAt) && Number.isFinite(Date.parse(value.presentationAt))))) return null;
   const booleans = ["nameKnown", "complaintKnown", "firstTimeKnown", "resultLevelKnown", "returningAfter24h", "appointmentRegistered"];
   if (booleans.some((key) => typeof value[key] !== "boolean") || !Array.isArray(value.questionsAsked)

@@ -34,6 +34,7 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
       throw new AiAssistantError("A conversa já mudou; a mensagem selecionada não será retomada.", 409);
     }
     if (unit === "Osasco") {
+      await clearAliceEscalationOnResume({ conversationId, instanceId: prior.instanceId, unidade: unit }, tx);
       if (latest && !latest.fromMe && aliceMayAttend(prior.instanceId, now, latest.timestamp) && latest.timestamp >= activatedAt) {
         const turn = await enqueueAliceTurnInTransaction({ conversationId, instanceId: prior.instanceId,
           sourceMessageId: latest.id, timestamp: latest.timestamp, origin: "inbound", resumeHumanPauseBy: operator }, tx, activatedAt, now);

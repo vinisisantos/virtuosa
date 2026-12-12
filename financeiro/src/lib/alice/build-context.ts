@@ -1,10 +1,9 @@
 import { Prisma, type LeadMemory } from "@prisma/client";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { isAliceMemoryScope, type AliceMemoryScope } from "@/lib/alice/memory-input";
 import { containsPersonalPresentation } from "@/lib/alice/presentation-filter";
 import { resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { aliceContinuityQuestionKeys, type AliceContinuityControls } from "@/lib/alice/context-controls";
-import type { AliceMemoryScope } from "@/lib/alice/memory-input";
 import { isEmptySecretEncryptedEnvelope } from "@/lib/whatsapp/message-content";
 
 export type AliceContextMessage = {
@@ -89,12 +88,11 @@ function dialogueMessage(message: AliceContextMessage): Prisma.InputJsonObject {
 
 /** Construtor puro: recebe dados do backend já autorizados; não consulta, grava ou chama modelos. */
 export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObject {
-  if (input.scope.unidade !== "SBC" || input.scope.instanceId !== ALICE_AUTONOMY_INSTANCE_ID
-    || !input.scope.conversationId) throw new AliceContextError("invalid_scope");
+  if (!isAliceMemoryScope(input.scope)) throw new AliceContextError("invalid_scope");
   const now = input.now || new Date();
   if (!validDate(now)) throw new AliceContextError("invalid_history");
   const memory = input.memory;
-  if (memory && (memory.conversationId !== input.scope.conversationId || memory.unidade !== "SBC")) throw new AliceContextError("invalid_scope");
+  if (memory && (memory.conversationId !== input.scope.conversationId || memory.unidade !== input.scope.unidade)) throw new AliceContextError("invalid_scope");
   if (memory?.apresentacaoFeitaEm && (!validDate(memory.apresentacaoFeitaEm) || memory.apresentacaoFeitaEm > now)) throw new AliceContextError("invalid_memory");
   const history = orderedHistory(input);
   const accepted = history.filter((message) => !message.fromMe || acceptedStatuses.has(message.status));
@@ -111,7 +109,7 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
   const firstReturn = precedingTeam ? accepted.find((message) => !message.fromMe && message.timestamp > precedingTeam.timestamp) : null;
   const returnSeconds = firstReturn && precedingTeam ? Math.floor((firstReturn.timestamp.getTime() - precedingTeam.timestamp.getTime()) / 1_000) : null;
   const appointment = input.appointment;
-  if (appointment && (appointment.conversationId !== input.scope.conversationId || appointment.unidade !== "SBC"
+  if (appointment && (appointment.conversationId !== input.scope.conversationId || appointment.unidade !== input.scope.unidade
     || !["AGENDADO", "CONFIRMADO"].includes(appointment.state) || !validDate(appointment.date))) throw new AliceContextError("invalid_appointment");
   const name = [input.contactName, memory?.nome].find((value) => resolveSbcAliceContactName(value))?.trim() || null;
   const controls: AliceContinuityControls = {
@@ -126,9 +124,10 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
   const recent = dialogue.slice(-12);
   const earlierBytes = earlier.map((message) => Buffer.byteLength(JSON.stringify(message), "utf8"));
   const promptFor = (omitted: number): Prisma.InputJsonObject => ({
-    BASE_ALICE: input.knowledge, UNIDADE: "SBC", CAMPANHA: input.campaignName || memory?.campanhaOrigem || "Não identificada",
-    HORARIOS_SBC: input.evaluationOptions, CONTATO: { nomeSalvoDisponivel: Boolean(name), ...(name ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}), nome: name },
-    MEMORIA_CLIENTE: memoryData(memory), CONTROLES_CONTINUIDADE_ALICE: { ...controls },
+    BASE_ALICE: input.knowledge, UNIDADE: input.scope.unidade, CAMPANHA: input.campaignName || memory?.campanhaOrigem || "Não identificada",
+    ...(input.scope.unidade === "Osasco" ? { HORARIOS_OSASCO: input.evaluationOptions } : { HORARIOS_SBC: input.evaluationOptions }),
+    CONTATO: { nomeSalvoDisponivel: Boolean(name), ...(name ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}), nome: name },
+    MEMORIA_CLIENTE: memoryData(memory), CONTROLES_CONTINUIDADE_ALICE: { ...controls, unit: input.scope.unidade },
     TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo", ultimaMensagemClienteEm: customer.timestamp.toISOString(),
       aguardandoEquipeSegundos: Math.max(0, Math.floor((now.getTime() - customer.timestamp.getTime()) / 1_000)),
       retornoClienteAposSegundos: returnSeconds },
