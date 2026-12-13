@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { LEADS_OSASCO_INSTANCE_ID, LEADS_SBC_INSTANCE_ID } from "../src/lib/whatsapp/evaluation-schedule-confirmation-message.ts";
+import { getEvaluationScheduleUnitConfigByUnit, LEADS_OSASCO_INSTANCE_ID, LEADS_SBC_INSTANCE_ID } from "../src/lib/whatsapp/evaluation-schedule-confirmation-message.ts";
 
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === "next/server") return { url: "data:text/javascript,export function after(){}", shortCircuit: true };
@@ -32,7 +32,7 @@ function conversation(unit) {
     $executeRaw: async () => 1,
     $queryRaw: async () => [{ eligible: true }],
     automationLog: {
-      findMany: async () => [{ id: "log", triggerData: state.triggerData }],
+      findMany: async () => [...(state.newerLog ? [state.newerLog] : []), { id: "log", triggerData: state.triggerData }],
       update: async ({ data }) => { state.triggerData = data.triggerData; },
     },
     whatsAppConversation: { findUnique: async () => ({ instanceId, aiMode: "agent", status: "open", commercialHolds: [] }) },
@@ -66,8 +66,18 @@ function conversation(unit) {
       respondedByName: "Alice", timestamp: now, body: result.reply.body });
     return result?.reply;
   }
-  return { state, reply };
+  /** Pergunta lateral respondida por outro caminho da Alice, sem passar pela remarcação. */
+  async function aside(question, answer, author = {}) {
+    assert.equal(await reply(question), undefined, question);
+    history.push({ id: "side-" + history.length, fromMe: true, messageId: "side-" + history.length, type: "text", status: "sent",
+      respondedByName: "Alice", timestamp: now, body: answer, ...author });
+  }
+  return { state, reply, aside, history };
 }
+const addresses = Object.fromEntries(["SBC", "Osasco"].map(unit => {
+  const clinic = getEvaluationScheduleUnitConfigByUnit(unit);
+  return [unit, "A " + clinic.clinicName + " fica na " + clinic.address + ".\n📍 " + clinic.locationUrl];
+}));
 
 for (const unit of ["SBC", "Osasco"]) {
   test(unit + " conserva a reserva em dúvidas, hipóteses e negativas de troca", async () => {
@@ -165,5 +175,48 @@ for (const unit of ["SBC", "Osasco"]) {
       await reply(text);
       assert.deepEqual(state.notices, [event], text);
     }
+  });
+
+  test(unit + " conserva a remarcação depois de uma pergunta neutra", async () => {
+    for (const asides of [[["Qual o endereço?", addresses[unit]]],
+      [["Qual o endereço?", addresses[unit]], ["Tem estacionamento?", "Temos vagas em frente à clínica."]]]) {
+      const { state, reply, aside } = conversation(unit);
+      await reply("Quero remarcar para quinta");
+      for (const [question, answer] of asides) await aside(question, answer);
+      const done = await reply("11h");
+      assert.match(done?.body || "", /foi remarcada/);
+      assert.equal(state.appointment.startTime.toISOString(), "2026-12-17T14:00:00.000Z");
+      assert.deepEqual(state.notices, ["cancelled", "rescheduled"]);
+    }
+  });
+
+  test(unit + " não retoma a remarcação após retirada, equipe, prazo, outra ocorrência ou citação de outro assunto", async () => {
+    const asked = ["Qual o endereço?", addresses[unit]];
+    for (const [name, change] of [
+      ["retirada", async c => { await c.aside(...asked); c.history.splice(-1, 0, { id: "x", fromMe: false, type: "text", body: "Deixa, não quero mais", timestamp: now }); }],
+      ["equipe", c => c.aside(...asked, { respondedBy: "operator", respondedByName: "Equipe" })],
+      ["nova oferta", c => c.aside("Qual o endereço?", "Ficamos na avenida. Na sexta, 18/12, tenho 10h. Pode ser?")],
+      ["prazo", async c => { await c.aside(...asked); c.history.find(m => m.body.includes("liberado")).timestamp = new Date(+now - 25 * 3600000); }],
+      ["envio sem prova", c => c.aside(...asked, { status: "failed" })],
+      ["outra ocorrência", async c => { await c.aside(...asked); c.state.newerLog = { id: "new", executedAt: new Date(+now + 1000),
+        triggerData: { ...c.state.triggerData, attendance: undefined, appointmentId: "another", startTime: "2026-12-20T14:00:00.000Z" } }; }],
+    ]) {
+      const c = conversation(unit);
+      await c.reply("Quero remarcar para quinta");
+      await change(c);
+      await c.reply("11h");
+      assert.equal(c.state.appointment.status, "desmarcou", name);
+      assert.equal(+c.state.appointment.startTime, +start, name);
+      assert.deepEqual(c.state.notices, ["cancelled"], name);
+    }
+    const quoted = conversation(unit);
+    await quoted.reply("Quero remarcar para quinta");
+    await quoted.aside(...asked);
+    await quoted.reply("11h", quoted.history.at(-1).messageId);
+    assert.deepEqual(quoted.state.notices, ["cancelled"], "citou o endereço");
+    const offer = quoted.history.find(message => message.body.includes("liberado"));
+    quoted.history.pop();
+    await quoted.reply("11h", offer.messageId);
+    assert.deepEqual(quoted.state.notices, ["cancelled", "rescheduled"], "citou a própria oferta");
   });
 }

@@ -14,6 +14,7 @@ import { EVALUATION_NO_RESPONSE_TRIGGER as noResponse } from "@/lib/whatsapp/eva
 import { phoneLookupKey } from "@/lib/phone";
 import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { saoPauloDateKey } from "@/lib/date-filter";
+import { evaluationReplyBlocksBooking, evaluationTemporalReference } from "@/lib/ai-assistant/evaluation-reply-segments";
 
 const active = ["pendente", "nao_confirmou", "confirmado"];
 const released = "O horário anterior foi liberado.";
@@ -29,25 +30,46 @@ export type AttendanceOutcome = { kind: "reply"; reply: AttendanceReply } | { ki
 const display = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo",
   weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 
+const asksNewSlot = (body: string) => body.startsWith("Para remarcar sua avaliação,") || body.startsWith("Qual outro dia e horário funciona para você remarcar")
+  || body.startsWith(released) || body.startsWith(stillBooked);
+const mentionsSchedule = (body: string) => evaluationTemporalReference.test(body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase());
+
+/**
+ * A escolha pendente da remarcação sobrevive a perguntas neutras, como o endereço.
+ * Qualquer fala da equipe, retirada ou menção a agenda no intervalo encerra o vínculo.
+ */
+function pendingRescheduleIndex(messages: AliceAutonomousContext["messages"], lastTeamIndex: number, saidAt: Date) {
+  for (let index = lastTeamIndex; index >= 0; index--) {
+    const message = messages[index];
+    if (message.fromMe) {
+      if (message.respondedBy || message.respondedByName !== "Alice" || ["failed", "error", "deleted"].includes(message.status)) break;
+      if (asksNewSlot(message.body)) return +saidAt - +message.timestamp < 24 * 60 * 60_000 ? index : lastTeamIndex;
+    } else if (message.type !== "text" || evaluationReplyBlocksBooking(message.body)
+      || attendanceIntent(message.body, true, false) !== "question") break;
+    if (mentionsSchedule(message.body)) break;
+  }
+  return lastTeamIndex;
+}
+
 export async function prepareSbcAttendanceReply({ turn, token, context, now }: Params): Promise<AttendanceOutcome | null> {
   const instanceId = turn.instanceId;
   const unit = autonomousUnit(instanceId);
   if (!unit || !aliceMayAttend(instanceId, now, context.source.timestamp) || turn.origin !== "inbound" || (context.handoffReason && !(context.handoffReason === "model_requested" && context.source.type === "text")) || context.memoryRuntime?.guard.fear?.requiresHuman
     || context.conversation.instance.unit !== unit || turn.messagesJson !== null || turn.firstSentAt) return null;
   const lastTeamIndex = context.messages.findLastIndex(message => message.fromMe);
-  const lastTeam = context.messages[lastTeamIndex];
   const pending = context.messages.slice(lastTeamIndex + 1);
-  if (!lastTeam || !pending.length || pending.at(-1)?.id !== turn.sourceMessageId) return null;
   const quote = pending.findLast(message => message.quotedMessageId)?.quotedMessageId;
+  const promptIndex = pendingRescheduleIndex(context.messages, lastTeamIndex, context.source.timestamp);
+  const resumed = promptIndex !== lastTeamIndex && (!quote || quote === context.messages[promptIndex].messageId);
+  const lastTeam = context.messages[resumed ? promptIndex : lastTeamIndex];
+  if (!lastTeam || !pending.length || pending.at(-1)?.id !== turn.sourceMessageId) return null;
   const bodies = pending.map(message => message.body.trim());
   const combined = bodies.join(" ").trim();
   const asksBookedTime = /^(?:oi[,! ]+)?(?:qual (?:é |e )?(?:mesmo )?(?:o |a )?(?:dia|data|hor[aá]rio)|que (?:dia|horas?))(?: (?:ficou|é|e|da|do|a|o|minha|meu|mesmo|avaliação|consulta|agendamento|marcad[oa]))*[?!. ]*$/iu.test(combined);
   const agenda = context.messages.filter(message => message.fromMe && message.timestamp <= context.source.timestamp);
   const preliminary = attendanceIntent(combined, true, false);
   const hasReminder = agenda.some(message => message.respondedByName === "Automação de agenda");
-  const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar")
-    || lastTeam.body.startsWith(released) || lastTeam.body.startsWith(stillBooked)
-    || lastTeam.body === chooseAction || lastTeam.body === clarifyAction;
+  const awaitingChoice = asksNewSlot(lastTeam.body) || lastTeam.body === chooseAction || lastTeam.body === clarifyAction;
   if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","availability","cancel"].includes(preliminary)
     && !((context.memoryRuntime?.guard.appointment || context.prompt?.DADOS_AGENDA_ATUAIS) && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
   const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: unit === "SBC" ? [action, scheduled, dayReminder, noResponse] : [action, scheduled, noResponse] } }, result: "success",
@@ -96,6 +118,8 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   if (!request) return null;
   const data = object(request.triggerData);
   if (typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return null;
+  // Outra avaliação registrada depois da pergunta substitui a troca que estava em aberto.
+  if (resumed && logs.some(log => log.executedAt > lastTeam.timestamp && object(log.triggerData).appointmentId !== data.appointmentId)) return null;
   const appointmentId = data.appointmentId;
   const prior = object(data.attendance);
   const continued = !lastTeam.respondedBy && lastTeam.respondedByName === "Alice" && prior.prompt === lastTeam.body
