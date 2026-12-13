@@ -19,8 +19,8 @@ import { recordPipelineScheduledStageEvent } from "@/lib/pipeline/scheduled-stag
 import { sendEvaluationScheduleConfirmation } from "@/lib/whatsapp/evaluation-schedule-confirmation";
 import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-notice";
 import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
-import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, sbcBookingChoiceQuestion,
-  selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, EVALUATION_PROCEDURE_CONFIRMATION, affirmedOptionsQuestion,
+  canConfirmProcedureAnswer, describesEvaluationGoal, procedureAnswerName, sbcBookingChoiceQuestion, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
@@ -145,7 +145,8 @@ export async function tryAliceAutoSchedule(params: {
   } catch { return { status: "not_applicable" }; }
   if (!slot) {
     return choiceRequired("Peça à cliente que escolha um horário exato antes de agendar.",
-      sbcBookingChoiceQuestion(exchangeOptions.state));
+      affirmedOptionsQuestion(exchangeOptions.state, replies.map(message => message.body), new Date(), exchangeOptions.availableSlots)
+        || sbcBookingChoiceQuestion(exchangeOptions.state));
   }
   if (osasco && !params.availableSlots?.includes(slot)) return { status: "not_applicable" };
   const autonomy = params.autonomyClaim;
@@ -207,7 +208,7 @@ export async function tryAliceAutoSchedule(params: {
   let answeredProcedure: string | null = null;
   if (exchange.procedureAnswer !== null) {
     // Só registrar o nome de um procedimento reconhecido, nunca uma resposta livre ou negativa.
-    const answer = exchange.procedureAnswer.replace(/^(?:[ée] (?:para |pra )?|(?:para|pra) )/iu, "").replace(/[.!]+$/u, "").trim();
+    const answer = procedureAnswerName(exchange.procedureAnswer);
     const known = [evaluationProcedureDraft({ campaignName: client.campaignName }), ...procedureNames].filter(Boolean);
     answeredProcedure = known.find(name => name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) || null;
     if (!answeredProcedure && answer.length > 1 && answer.length <= 80) {
@@ -216,10 +217,11 @@ export async function tryAliceAutoSchedule(params: {
       if (service?.name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) answeredProcedure = service.name;
     }
     if (!answeredProcedure) {
-      if (autonomy && describesEvaluationGoal(exchange.procedureAnswer)
-        && exchange.continuationMessages.at(-1)?.body === SBC_PROCEDURE_QUESTION) {
-        return { status: "review", reason: "Objetivo informado sem procedimento identificado.",
-          procedureQuestion: EVALUATION_PROCEDURE_CLARIFICATION };
+      if (autonomy && exchange.continuationMessages.at(-1)?.body === SBC_PROCEDURE_QUESTION) {
+        if (describesEvaluationGoal(exchange.procedureAnswer)) return { status: "review",
+          reason: "Objetivo informado sem procedimento identificado.", procedureQuestion: EVALUATION_PROCEDURE_CLARIFICATION };
+        if (canConfirmProcedureAnswer(exchange.procedureAnswer)) return { status: "review",
+          reason: "Resposta sem procedimento reconhecido no catálogo.", procedureQuestion: EVALUATION_PROCEDURE_CONFIRMATION };
       }
       return review("Confira a resposta sobre o procedimento e o horário já escolhido.");
     }

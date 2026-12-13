@@ -2,7 +2,7 @@ import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
-import { isSbcBookingChoiceClarification, sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { asksOnlyMissingBookingChoice, isSbcBookingChoiceClarification, sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { readSchedulingIntent, type SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { saoPauloDateKey } from "#lib/date-filter";
 import { addDaysToDateKey } from "#lib/evaluation-availability";
@@ -21,7 +21,17 @@ export function isSbcSchedulingPromptBody(body: string) {
 export function isAliceSbcSchedulingPrompt(message: { fromMe: boolean; body: string; respondedBy?: string | null;
   respondedByName?: string | null } | undefined) {
   return Boolean(message?.fromMe && !message.respondedBy && normalize(message.respondedByName || "") === "alice"
-    && isSbcSchedulingPromptBody(message.body));
+    && (isSbcSchedulingPromptBody(message.body) || asksOnlyMissingBookingChoice(message.body)));
+}
+
+/** Falas de um mesmo bloco só completam a escolha quando todas respondem, em texto, ao que a Alice perguntou. */
+export function answersSchedulingPrompt(history: AliceAutonomousContext["messages"], pending: AliceAutonomousContext["messages"]) {
+  const prompt = history.findLast(message => message.fromMe);
+  return pending.length > 0 && pending.length <= 8 && isAliceSbcSchedulingPrompt(prompt)
+    && pending.every(message => !message.fromMe && message.type === "text" && !message.body.includes("?")
+      && !asksAboutPriceOrPayment.test(normalize(message.body))
+      && (!message.quotedMessageId || message.quotedMessageId === prompt?.messageId
+        || isAliceSbcSchedulingPrompt(history.findLast(item => item.messageId === message.quotedMessageId))));
 }
 
 // A atendente pode complementar a oferta com as formas de pagamento. O aceite pode ser do boleto,
@@ -63,7 +73,7 @@ export function recoverUnprovenBooking(context: AliceAutonomousContext, now: Dat
     || +offer.timestamp > +now || +now - +offer.timestamp >= 86_400_000
     || !replies.length || replies.at(-1)?.id !== context.source.id
     || replies.some(m => m.type !== "text" || m.quotedMessageId && m.quotedMessageId !== offer.messageId)) return null;
-  const partial = sbcSchedulingChoiceReply(state, context.source.id, now);
+  const partial = sbcSchedulingChoiceReply(state, context.source.id, now, offer.body);
   if (partial && isAliceSbcSchedulingPrompt(offer) && !replies.some(m => m.body.includes("?") || asksAboutPriceOrPayment.test(normalize(m.body)))) {
     return partial;
   }
@@ -102,7 +112,7 @@ export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, no
   const clinic = getEvaluationScheduleUnitConfig({ unit, instanceId: context.conversation.instance.id });
   if (!clinic) return null;
   const wantsAddress = /\b(?:endereco|localizacao|onde fica|(?:fica|ficam) (?:onde|aonde))\b/u.test(text);
-  const savedChoiceReply = sbcSchedulingChoiceReply(state, context.source.id, now);
+  const savedChoiceReply = sbcSchedulingChoiceReply(state, context.source.id, now, context.messages[lastTeam]?.body);
   if (savedChoiceReply) return wantsAddress ? `Ficamos na ${clinic.address}.\n\n${savedChoiceReply}` : savedChoiceReply;
   // Uma pergunta específica de horários deve receber opções da grade local, não perder suas preferências em um fallback.
   if (unit === "Osasco" && (!isAliceSbcSchedulingPrompt(context.messages[lastTeam])

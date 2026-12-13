@@ -6,7 +6,8 @@ import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-prefer
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTemporalReference, isEvaluationLocationRequest, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
-import { evaluationRequestedPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
+import { evaluationReplyAffirms } from '#lib/ai-assistant/evaluation-confirmation';
+import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
 import { resolveSchedulingSlot, schedulingDayKey, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
 
@@ -22,6 +23,24 @@ export const EVALUATION_PROCEDURE_CLARIFICATION = 'Entendi o que você quer melh
 export function describesEvaluationGoal(body: string) {
   const goal = normalize(body);
   return !body.includes('?') && /^(?:(?:eu )?(?:quero|busco|gostaria de) )?(?:(?:mais|aumentar o|ganhar) )?(?:preenchimento lateral|volume|contorno|afundamento(?: lateral)?|flacidez|celulite|gordura localizada)(?: (?:e )?(?:volume|contorno|afundamento(?: lateral)?|flacidez|celulite))*$/u.test(goal);
+}
+
+export const EVALUATION_PROCEDURE_CONFIRMATION = 'Quero ter certeza do tratamento antes de continuar com o horário escolhido. Qual é o nome dele?';
+
+/** O nome dito pela cliente sem as fórmulas de cortesia. Negativas e dúvidas ficam intactas e não batem com o catálogo. */
+export function procedureAnswerName(body: string) {
+  return body.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, ' ').replace(/\s+/gu, ' ').trim()
+    .replace(/^(?:(?:oi|ol[áa]|sim|ah|ent[ãa]o|bom dia|boa tarde|boa noite)[,!.\s]+)+/iu, '')
+    .replace(/(?:[,.!\s]+(?:por favor|por gentileza|pfv|pf|obrigad[oa]|mesmo))*[,.!\s]*$/iu, '')
+    .replace(/^(?:(?:eu )?(?:quero|queria|gostaria(?: de)?|vou querer|prefiro|tenho interesse(?: em)?) )?(?:(?:fazer|avaliar|agendar) )?(?:(?:[ée]|seria) )?(?:(?:s[óo]|apenas) )?(?:(?:(?:a |uma )?avalia[çc][ãa]o )?(?:de|do|da|para|pra|no|na) )?(?:(?:o|a) )?/iu, '');
+}
+
+/** Uma resposta curta e sem ressalva pode ser esclarecida uma vez; retirada, saúde, preço ou agenda seguem para revisão. */
+export function canConfirmProcedureAnswer(body: string) {
+  const text = normalize(body);
+  return text.length > 1 && text.length <= 80 && !body.includes('?') && !describesEvaluationGoal(body)
+    && !evaluationReplyBlocksBooking(body) && !evaluationTemporalReference.test(text)
+    && !/\b(?:valor(?:es)?|precos?|quanto|endereco|onde|atendente|humano|pessoa|equipe)\b/u.test(text);
 }
 
 export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, me confirme o dia e um único horário que funcione para você 😊';
@@ -42,18 +61,44 @@ export function sbcBookingChoiceQuestion(state?: SchedulingState | null) {
   return SBC_BOOKING_CHOICE_CLARIFICATION;
 }
 
-/** Responde a uma escolha parcial persistida sem repetir um campo já preenchido. */
-export function sbcSchedulingChoiceReply(state: SchedulingState | null | undefined, sourceMessageId: string, now: Date) {
+/** "Sim" a duas ou três horas do mesmo dia não escolhe nenhuma: a pergunta seguinte traz só essas opções. */
+export function affirmedOptionsQuestion(state: SchedulingState | null | undefined, replies: readonly string[], now: Date,
+  availableSlots?: readonly string[]) {
+  const dayKey = state && schedulingDayKey(state);
+  if (!dayKey || state.time || !state.offerExpiresAt || state.offerExpiresAt.getTime() <= now.getTime()
+    || !replies.length || !replies.every(reply => evaluationReplyAffirms(normalize(reply)))) return null;
+  const free = availableSlots ?? sbcEvaluationOptionsOn(dayKey, now);
+  const hours = state.offeredSlots.filter(slot => slot.startsWith(dayKey + 'T') && free.includes(slot)
+    && (!state.period || evaluationSlotPeriod(slot.slice(11)) === state.period))
+    .map(slot => slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h'));
+  if (hours.length < 2 || hours.length > 3) return null;
+  const weekday = new Date(`${dayKey}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
+  return `Para ${weekday}, ${dayKey.split('-').reverse().join('/')}, você prefere ${hours.slice(0, -1).join(', ')} ou ${hours.at(-1)}?`;
+}
+
+const PERIOD_LABELS: Record<string, string> = { morning: 'de manhã', afternoon: 'à tarde', evening: 'à noite' };
+const dayForPeriodQuestion = (period: string) => `Qual dia da semana funciona para você ${PERIOD_LABELS[period]}?`;
+const timeForPeriodQuestion = (period: string) => `Qual horário ${PERIOD_LABELS[period]} funciona para você nesse dia?`;
+const periodQuestions = new Set(Object.keys(PERIOD_LABELS).flatMap(period => [dayForPeriodQuestion(period), timeForPeriodQuestion(period)]));
+
+/** Responde a uma escolha parcial persistida sem repetir um campo já preenchido nem a pergunta que acabou de ser feita. */
+export function sbcSchedulingChoiceReply(state: SchedulingState | null | undefined, sourceMessageId: string, now: Date,
+  lastQuestion?: string | null) {
   if (!state?.offerMessageId || state.filledFromMessageId !== sourceMessageId
     || !state.offerExpiresAt || state.offerExpiresAt.getTime() <= now.getTime()) return null;
   const dayKey = schedulingDayKey(state);
-  if (dayKey && !state.time) return SBC_BOOKING_TIME_QUESTION;
-  if (state.time && !dayKey) return SBC_BOOKING_DAY_QUESTION;
-  if (state.period && !dayKey) {
-    const period = state.period === "morning" ? "de manhã" : state.period === "afternoon" ? "à tarde" : "à noite";
-    return `Qual dia da semana funciona para você ${period}?`;
-  }
-  return !dayKey || !state.time ? SBC_BOOKING_CHOICE_CLARIFICATION : null;
+  if (dayKey && state.time) return null;
+  const period = state.period && PERIOD_LABELS[state.period] ? state.period : null;
+  const asksTime = lastQuestion === SBC_BOOKING_TIME_QUESTION || Boolean(period && lastQuestion === timeForPeriodQuestion(period));
+  const question = dayKey ? period && asksTime ? timeForPeriodQuestion(period) : SBC_BOOKING_TIME_QUESTION
+    : state.time ? SBC_BOOKING_DAY_QUESTION
+      : period ? dayForPeriodQuestion(period) : SBC_BOOKING_CHOICE_CLARIFICATION;
+  return question === lastQuestion ? null : question;
+}
+
+/** Perguntas que só completam uma escolha em curso: não abrem negociação nova nem renovam a validade da anterior. */
+export function asksOnlyMissingBookingChoice(body?: string | null) {
+  return isSbcBookingChoiceClarification(body) || periodQuestions.has(body || '');
 }
 
 export function isSbcBookingChoiceClarification(body?: string | null) {
@@ -173,7 +218,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
       && isEvaluationLocationRequest(sideQuestion.body);
     const questionIndex = history.length - (asksLocation ? 3 : 2);
     const question = history[questionIndex], answer = history.at(-1);
-    const clarification = question?.body === EVALUATION_PROCEDURE_CLARIFICATION;
+    const clarification = question?.body === EVALUATION_PROCEDURE_CLARIFICATION || question?.body === EVALUATION_PROCEDURE_CONFIRMATION;
     if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION || clarification || isNameQuestion(question.body))) break;
     if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
@@ -181,7 +226,9 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
     const replies = history.slice(questionIndex + 1);
     if (question.body === SBC_PROCEDURE_QUESTION || clarification) {
       if (procedureAnswer !== null) {
-        if (clarification || followups[0]?.body !== EVALUATION_PROCEDURE_CLARIFICATION || !describesEvaluationGoal(answer.body)) return null;
+        const clarified = followups[0]?.body === EVALUATION_PROCEDURE_CLARIFICATION ? describesEvaluationGoal(answer.body)
+          : followups[0]?.body === EVALUATION_PROCEDURE_CONFIRMATION && canConfirmProcedureAnswer(answer.body);
+        if (clarification || !clarified) return null;
       } else {
         if (clarification && history.at(-4)?.body !== SBC_PROCEDURE_QUESTION) return null;
         procedureAnswer = answer.body.trim();
@@ -267,12 +314,14 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   const replies = burst.filter((message) => message.body.trim());
   const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
   if (!replies.length || parsed.blocked) return null;
+  const asksMissing = Boolean(lastTeam) && authoredByAlice(lastTeam) === true && asksOnlyMissingBookingChoice(lastTeam.body);
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;
   const stateDaySlots = options.state?.dayKey ? sbcEvaluationOptionsOn(options.state.dayKey, now) : [];
   const permitted = availableSlots ?? [...new Set([...buildSbcEvaluationOptions(now), ...stateDaySlots, ...slotsOnRequestedEvaluationDay(recent, dateOffer, now),
     ...slotsOnExplicitEvaluationDate(parsed.selections.join(' '), replies[0], now)])];
   const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
-  if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId)) return null;
+  if (replies.some((message) => message.quotedMessageId && message.quotedMessageId !== dateOffer?.messageId
+    && !(asksMissing && message.quotedMessageId === lastTeam.messageId))) return null;
   const dates = dateOffer && authoredByAlice(dateOffer) === true && !offerExpired(dateOffer, reply, now)
     && ['sent', 'delivered', 'read', 'played'].includes(dateOffer.status) && dateAndTime(dateOffer.body)
     && !withdrewOffer(dateOffer.body) && !aliceAutonomyResponseClaimsBooking([dateOffer.body])
@@ -336,7 +385,8 @@ function selectOfferedExchange<T extends Message>(messages: readonly T[], now: D
   const selectionBody = parsed.flatMap(({ segments }) => segments.selections).join(' ');
   if (!selectionBody && !replies.some((message) => /\b(?:sim|pode|ok|certo|combinado|confirmo|fechado|prefiro|quero|primeiro horario|segunda|terca|quarta|quinta|sexta|sabado)\b|\b\d/u.test(normalize(message.body)))) return null;
   const conflictingQuote = parsed.some(({ message, segments }) => segments.selections.length
-    && message.quotedMessageId && message.quotedMessageId !== offer.messageId);
+    && message.quotedMessageId && message.quotedMessageId !== offer.messageId
+    && message.quotedMessageId !== recent[clarificationIndex]?.messageId);
   const slot = hasUnsupportedContent || conflictingQuote || parsed.some(({ segments }) => segments.blocked) ? null
     : deriveSbcEvaluationChoice({ offer, reply: { ...reply, body: selectionBody }, now,
       availableSlots: options.availableSlots,

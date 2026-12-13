@@ -35,13 +35,13 @@ import { recordAliceSchedulingChoice, recordAliceSchedulingOffer, recordAliceSch
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
-import { isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, sbcSchedulingChoiceReply,
+import { asksOnlyMissingBookingChoice, isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, sbcSchedulingChoiceReply,
   thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcReportedTimePreference, sbcReportedTimeReply } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
-import { asksAboutPriceOrPayment, isAliceSbcSchedulingPrompt, isSbcSchedulingPromptBody,
+import { answersSchedulingPrompt, asksAboutPriceOrPayment, isSbcSchedulingPromptBody,
   sbcSchedulingContinuityReply, recoverUnprovenBooking } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
@@ -248,19 +248,16 @@ export async function processAliceAutonomousTurn(
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
-    const lastSchedulingPrompt = context.messages.findLast((message) => message.fromMe);
+    const answersPrompt = answersSchedulingPrompt(context.messages, pending);
     const availableSlots = localEvaluationSlots(turn.unit, context.prompt);
     const localSchedule = autonomousUnit(turn.instanceId) === turn.unit && context.prompt.UNIDADE === turn.unit;
     let schedulingState: SchedulingState | null = null;
     if (localSchedule && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
       && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
-      && context.source.type === "text" && pending.length <= 1 && pending.at(-1)?.id === context.source.id
-      && !pending.at(-1)?.body.includes("?") && !asksAboutPriceOrPayment.test(
-        pending.at(-1)?.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase() || "")
-      && isAliceSbcSchedulingPrompt(lastSchedulingPrompt)) {
+      && context.source.type === "text" && pending.at(-1)?.id === context.source.id && answersPrompt) {
       schedulingState = await recordAliceSchedulingChoice({ conversationId: turn.conversationId, instanceId: turn.instanceId,
         grid: availableSlots ?? buildSbcEvaluationOptions(now(), 8),
-        replies: pending.filter((message) => !message.fromMe && message.type === "text").map(({ id, body }) => ({ id, body })) }, database)
+        replies: pending.map(({ id, body }) => ({ id, body })) }, database)
         .catch((error) => {
           console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
           return null;
@@ -435,11 +432,8 @@ export async function processAliceAutonomousTurn(
         const reportedReply = reportedTime && (memoryRuntime || !await currentAliceAppointment({
           conversationId: turn.conversationId, instanceId: turn.instanceId, unidade: "SBC",
         }, context.conversation.contact.phone, database)) ? sbcReportedTimeReply(reportedTime, now()) : null;
-        const latestInput = pending.at(-1)?.body || "";
-        const normalizedInput = latestInput.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-        const canContinueSavedSchedule = localSchedule && pending.length === 1 && context.source.type === "text"
-          && !latestInput.includes("?") && !asksAboutPriceOrPayment.test(normalizedInput)
-          && !/\b(?:endereco|localizacao|onde fica)\b/u.test(normalizedInput);
+        const canContinueSavedSchedule = localSchedule && context.source.type === "text" && answersPrompt
+          && !pending.some(message => /\b(?:endere[cç]o|localiza[cç][aã]o|onde fica)\b/iu.test(message.body));
         const conflict = localSchedule && !staleScheduling && !context.handoffReason && !memoryRuntime?.guard.fear
           && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text" && !message.quotedMessageId
             && !asksAboutPriceOrPayment.test(message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase())
@@ -448,7 +442,8 @@ export async function processAliceAutonomousTurn(
         const conflictReply = conflict && !aliceAutonomySchedulingTextValid([conflict], now(), context.prompt)
           ? "O dia da semana e a data são diferentes. Qual data você prefere para a avaliação?" : conflict;
         const missingChoice = canContinueSavedSchedule
-          ? sbcSchedulingChoiceReply(schedulingState, context.source.id, now()) : null;
+          ? sbcSchedulingChoiceReply(schedulingState, context.source.id, now(),
+            context.messages.findLast(message => message.fromMe)?.body) : null;
         const savedChoiceReply = missingChoice && availableSlots && schedulingState?.dayKey && schedulingState.period && !schedulingState.time
           ? osascoDayOptions(schedulingState.dayKey, schedulingState.period, availableSlots, context.prompt, now())
           : missingChoice;
@@ -485,10 +480,12 @@ export async function processAliceAutonomousTurn(
         }
         if (booking.status === "choice_required") {
           // Repetir o mesmo pedido não ajuda a cliente; a segunda dúvida seguida vai para a equipe.
-          if (isSbcBookingChoiceClarification(context.messages.findLast((message) => message.fromMe)?.body)) {
+          const question = booking.choiceQuestion || SBC_BOOKING_CHOICE_CLARIFICATION;
+          const lastQuestion = context.messages.findLast((message) => message.fromMe)?.body;
+          if (question === lastQuestion || isSbcBookingChoiceClarification(lastQuestion) && isSbcBookingChoiceClarification(question)) {
             return human("model_requested", "repeated_choice_clarification");
           }
-          if (!await saveOperationalReply(booking.choiceQuestion || SBC_BOOKING_CHOICE_CLARIFICATION)) return "skipped";
+          if (!await saveOperationalReply(question)) return "skipped";
         }
         if (booking.status === "booked") {
           const ledger = await database.aliceAutoSchedule.findUnique({
@@ -718,9 +715,10 @@ export async function processAliceAutonomousTurn(
       const recordScheduling = offeredSlots.length
         ? recordAliceSchedulingOffer({ conversationId: turn.conversationId, instanceId: turn.instanceId,
           messageId: sent.messageRowId, slots: offeredSlots, now: now() }, database)
-        : isSbcSchedulingPromptBody(message)
+        : isSbcSchedulingPromptBody(message) || asksOnlyMissingBookingChoice(message)
           ? recordAliceSchedulingPrompt({ conversationId: turn.conversationId, instanceId: turn.instanceId,
-            messageId: sent.messageRowId, slots: availableSlots ?? buildSbcEvaluationOptions(now(), 8), now: now() }, database)
+            messageId: sent.messageRowId, slots: availableSlots ?? buildSbcEvaluationOptions(now(), 8), now: now(),
+            completesChoice: asksOnlyMissingBookingChoice(message) }, database)
           : Promise.resolve();
       await recordScheduling.catch((error) => console.error("[AliceAutonomy] Estado de agenda não pôde ser registrado:", error));
     }

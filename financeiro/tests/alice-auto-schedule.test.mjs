@@ -8,7 +8,8 @@ import * as localAgenda from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts"
 import * as autonomyPolicy from "../src/lib/ai-assistant/autonomy/policy.ts";
 import * as assistantPolicy from "../src/lib/ai-assistant/policy.ts";
 import { buildSbcEvaluationOptions } from "#lib/ai-assistant/sbc-scheduling-policy";
-import { sbcBookingChoiceQuestion, SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, selectSbcSchedulingExchange }
+import * as schedulingExchange from "#lib/ai-assistant/sbc-scheduling-exchange";
+import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, EVALUATION_PROCEDURE_CONFIRMATION, selectSbcSchedulingExchange }
   from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
@@ -83,7 +84,7 @@ function fixture(options = {}) {
   let transactionTail = Promise.resolve();
   const prisma = {
     whatsAppInstance: { findUnique: async () => ({ defaultAssigneeId: "osasco-owner" }) },
-    serviceCatalog: { findFirst: async ({where}) => where.name.equals === "Botox" ? { name: "Botox" } : null },
+    serviceCatalog: { findFirst: async ({where}) => where.name.equals.toLowerCase() === "botox" && where.name.mode === "insensitive" ? { name: "Botox" } : null },
     appSetting: { findUnique: async () => ({ value: options.disabled ? JSON.stringify({ enabled: false }) : activation }) },
     client: { findMany: async () => options.noClient ? [] : [{ id: "client", name: options.clientName ?? "Cliente Teste", phone, campaignName: options.campaignName || null }] },
     salesPipeline: { findMany: async () => [deal] },
@@ -149,7 +150,7 @@ function fixture(options = {}) {
       state.confirmationSawIntent = state.turnPatch?.messagesJson?.kind === 'booking_followup';
       return { status: options.sendFails ? "failed" : "sent", receipt: { messageId: 'confirmation-provider', messageRowId: 'confirmation-row', sentAt: new Date(now) } }; } },
     "@/lib/whatsapp/evaluation-group-notice": { dispatchEvaluationGroupNotice: async (id) => { state.groupNotices.push(id); } },
-    "@/lib/ai-assistant/sbc-scheduling-exchange": { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, describesEvaluationGoal, sbcBookingChoiceQuestion,
+    "@/lib/ai-assistant/sbc-scheduling-exchange": { ...schedulingExchange,
       selectSbcSchedulingExchange: (messages, _clock, policy) => selectSbcSchedulingExchange(messages, new Date(now), policy) },
     "@/lib/ai-assistant/scheduling-state-repository": {
       clearAliceSchedulingState: async (conversationId) => { state.clearedSchedulingState = conversationId; } },
@@ -559,6 +560,54 @@ test('objetivo sem procedimento recebe um esclarecimento, preserva a escolha e n
   assert.equal(final.state.appointmentInput.evaluationProcedure, 'Botox');
   assert.equal(final.state.appointmentInput.startTime.toISOString(),'2026-12-03T18:00:00.000Z');
   assert.equal(final.state.sent,1);
+});
+
+for (const unit of ['SBC', 'Osasco']) test(`${unit}: cortesia no nome do procedimento não interrompe a reserva`, async () => {
+  const base = { unit, autonomy: true, noProcedure: true, now: '2026-12-12T17:00:00Z', slot: '2026-12-14T14:00',
+    offerBody: 'Na segunda, 14/12, tenho 10h ou 14h. Qual horário fica melhor?',
+    afterOffer: [{body:'Pode ser às 14h',fromMe:false},{body:SBC_PROCEDURE_QUESTION,fromMe:true}] };
+  for (const replyBody of ['Botox', 'Quero Botox', 'Botox por favor', 'É o Botox', 'é pra botox', 'Oi, eu queria fazer o Botox, por favor 😊',
+    'Seria avaliação de Botox', 'Só o botox mesmo, obrigada!']) {
+    const f = fixture({ ...base, replyBody });
+    assert.equal((await f.run()).status, 'booked', replyBody);
+    assert.equal(f.state.appointmentInput.evaluationProcedure, 'Botox', 'grava o nome do catálogo');
+    assert.equal(f.state.sent, 1);
+  }
+  for (const replyBody of ['Aquele do anúncio', 'Botox ou preenchimento']) {
+    const unclear = fixture({ ...base, replyBody });
+    assert.equal((await unclear.run()).procedureQuestion, EVALUATION_PROCEDURE_CONFIRMATION, replyBody);
+    assert.equal(unclear.state.sent, 0);
+    const afterOffer = [...base.afterOffer, {body:replyBody,fromMe:false},{body:EVALUATION_PROCEDURE_CONFIRMATION,fromMe:true}];
+    const solved = fixture({ ...base, afterOffer, replyBody: 'É o Botox' });
+    assert.equal((await solved.run()).status, 'booked', replyBody);
+    assert.equal(solved.state.appointmentInput.startTime.toISOString(), '2026-12-14T17:00:00.000Z');
+    const stuck = await fixture({ ...base, afterOffer, replyBody }).run();
+    assert.deepEqual([stuck.status, stuck.procedureQuestion], ['review', undefined], 'só uma confirmação antes da equipe');
+  }
+  for (const replyBody of ['Não quero Botox', 'Cancela', 'Quero saber o valor', 'Botox?', 'Tenho diabetes', 'Melhor terça']) {
+    const f = fixture({ ...base, replyBody });
+    const result = await f.run();
+    assert.notEqual(result.status, 'booked', replyBody);
+    assert.equal(result.procedureQuestion, undefined, replyBody);
+    assert.equal(f.state.appointment, null);
+  }
+});
+
+for (const unit of ['SBC', 'Osasco']) test(`${unit}: sim para duas horas reapresenta só as opções e a hora seguinte reserva uma vez`, async () => {
+  const offeredSlots = ['2026-12-14T10:00', '2026-12-14T14:00'];
+  const base = { unit, autonomy: true, now: '2026-12-12T17:00:00Z', slot: offeredSlots[1],
+    offerBody: 'Na segunda-feira, 14/12/2026, tenho 10h ou 14h. Qual horário fica melhor?' };
+  const schedulingState = { offerMessageId: 'offer', offeredSlots, offerExpiresAt: new Date('2026-12-13T17:00:00Z'),
+    dayKey: null, period: null, time: null, filledFromMessageId: null };
+  const first = fixture({ ...base, replyBody: 'Sim' });
+  const { status, choiceQuestion } = await first.run({ availableSlots: offeredSlots, schedulingState });
+  assert.equal(status, 'choice_required');
+  assert.equal(choiceQuestion, 'Para segunda-feira, 14/12/2026, você prefere 10h ou 14h?');
+  assert.equal(autonomyPolicy.aliceAutonomyResponseClaimsBooking([choiceQuestion]), false);
+  const last = fixture({ ...base, afterOffer: [{body:'Sim',fromMe:false},{body:choiceQuestion,fromMe:true}], replyBody: '14h' });
+  assert.equal((await last.run({ availableSlots: offeredSlots, schedulingState })).status, 'booked');
+  assert.equal(last.state.appointmentInput.startTime.toISOString(), '2026-12-14T17:00:00.000Z');
+  assert.equal(last.state.sent, 1);
 });
 
 test('pergunta só o procedimento e recupera o aceite das 15h na resposta seguinte', async () => {

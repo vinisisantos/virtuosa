@@ -35,11 +35,14 @@ export async function recordAliceSchedulingOffer(params: {
 /** Registra uma pergunta de preferência e mantém as escolhas parciais ainda válidas. */
 export async function recordAliceSchedulingPrompt(params: {
   conversationId: string; instanceId: string; messageId: string; slots: readonly string[]; now: Date;
+  /** A pergunta só pede o campo que falta: a negociação ativa segue com a oferta e o prazo originais. */
+  completesChoice?: boolean;
 }, database: Database = prisma) {
   if (!params.slots.length) return;
   const current = await loadAliceSchedulingState(params.conversationId, database, params.instanceId);
   const active = Boolean(current.offerMessageId && current.offerExpiresAt
     && current.offerExpiresAt.getTime() > params.now.getTime());
+  if (active && params.completesChoice) return;
   const daySlots = current.dayKey ? params.slots.filter((slot) => slot.startsWith(`${current.dayKey}T`)) : [];
   const selectedSlotStillValid = !current.dayKey || daySlots.some((slot) => !current.time || slot.endsWith(current.time));
   const preserve = active && selectedSlotStillValid;
