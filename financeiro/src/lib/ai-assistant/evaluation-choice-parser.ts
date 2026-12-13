@@ -110,7 +110,11 @@ export function chooseOfferedEvaluationSlot(offerBody: string, replyBody: string
   if (!offered.size) return null;
   const replyDates = [...reply.matchAll(datePattern)];
   const replyDays = [...reply.matchAll(weekdayPattern)];
+  // "Dia 15" é uma restrição de data, nunca uma hora avulsa nem um número descartável.
+  // O pedido direto abaixo valida o dia do mês contra a grade da unidade.
+  if (reply.replace(datePattern, ' ').match(dayOfMonthPattern)) return null;
   const explicitTimes = clocks(reply);
+  if (explicitTimes?.length && reply.replace(datePattern, ' ').replace(clockPattern, ' ').match(bareNumberPattern)) return null;
   const replyTimes = explicitTimes?.length ? explicitTimes : explicitTimes && readBareReplyHour(reply, dates);
   if (!replyTimes || replyDates.length > 1 || replyDays.length > 1 || replyTimes.length > 1) return null;
   const firstHour = /\b(?:o |no )?primeiro horario\b/u;
@@ -118,6 +122,7 @@ export function chooseOfferedEvaluationSlot(offerBody: string, replyBody: string
   if ((earliest && replyTimes.length) || (requiresExplicitTime && !replyTimes.length && !earliest)) return null;
   const remaining = reply.replace(firstHour, '').replace(datePattern, '').replace(weekdayPattern, '').replace(clockPattern, '').replace(bareNumberPattern, '')
     .replace(/\b(?:as|na|no|dia)\b/gu, '').replace(/[,.!\s]+/gu, ' ').trim();
+  if (remaining === 'funciona' && reply.startsWith('funciona')) return null;
   const affirmative = evaluationReplyAffirms(remaining);
   if (!affirmative && (remaining || !(earliest || replyDates.length || replyDays.length || replyTimes.length))) return null;
   const choices = [...offered].filter((slot) => {
@@ -136,6 +141,11 @@ export function chooseOfferedEvaluationSlot(offerBody: string, replyBody: string
 
 const relativeDayPattern = /\b(hoje|amanha)\b/gu;
 const dayOfMonthPattern = /\bdia (\d{1,2})\b/gu;
+export function mentionsEvaluationDate(value: string) {
+  const text = normalize(value);
+  return [datePattern, dayOfMonthPattern, weekdayPattern, relativeDayPattern].some(pattern => text.match(pattern));
+}
+
 // Pedido que não aponta um único início: faixa, limite, semana futura ou algo que já aconteceu.
 const unclearRequest = /\b(?:apos|depois d\w*|a partir|ate|antes d\w*|entre|das? \d+|que vem|proxim[oa]s?|confirmei|marquei|agendei|remarc\w*|reagend\w*)\b/u;
 
@@ -145,16 +155,65 @@ function nextDateKey(key: string) {
   return date.toISOString().slice(0, 10);
 }
 
-/**
- * Lê um pedido feito pela cliente sem oferta prévia ("Teria sábado às 9h?").
- * Exige um único dia (ou o único dia da última oferta da Alice) e um único início
- * da grade; horários fora da grade, como o de um exame, são contexto.
- */
-export function chooseRequestedEvaluationSlot(selections: readonly string[], permitted: readonly string[], todayKey: string, offeredDayKey?: string | null): string | null {
-  // Uma afirmação sobre a preferência em forma de dúvida não tem o mesmo sentido de "pode ser às 10h?".
-  if (selections.some((part) => /\b(?:pra|para) mim (?:ta|esta|fica) bom\s*\?$/u.test(normalize(part)))) return null;
-  const text = normalize(selections.join('\n')).replace(/\s+/gu, ' ').trim();
-  if (!text || unclearRequest.test(text)) return null;
+const periodPattern = /\b(manha|tarde|noite)\b/gu;
+const bookingRequest = /^(?:eu )?(?:posso|consigo|quero|queria|gostaria|pode|podemos|poderia|vamos) (?:ir|vir|marcar|agendar|fazer)(?: (?:uma |minha )?avaliacao(?: gratuita)?)?$/u;
+const availabilityRequest = /^(?:(?:voce|vc) pode me atender|(?:qual horario )?(?:(?:voce|vc) )?teria|poderia ser|(?:eu )?(?:posso|consigo))$/u;
+const preferenceReply = /^(?:(?:pra|para) mim (?:seria bom|fica melhor|pode ser)|(?:funciona|fica melhor) (?:pra|para) mim)$/u;
+
+function selectionText(value: string) {
+  return normalize(value).replace(/\s+/gu, ' ').trim()
+    .replace(/^(?:oi|ola|bom dia|boa tarde|boa noite)[,!\s]+/u, '')
+    .replace(/\b(?:o )?horario das (?=\d)/u, 'as ');
+}
+
+/** Uma hora pode ser de um compromisso da cliente ou de funcionamento da clínica. */
+export function isEvaluationSelectionPhrase(value: string) {
+  const text = selectionText(value);
+  if (unclearRequest.test(text) || /\b(?:pra|para) mim (?:ta|esta|fica) bom\s*\?$/u.test(text)) return false;
+  const remaining = text.replace(datePattern, ' ').replace(dayOfMonthPattern, ' ').replace(weekdayPattern, ' ')
+    .replace(relativeDayPattern, ' ').replace(clockPattern, ' ').replace(periodPattern, ' ')
+    .replace(/\b(?:por favor|na verdade|no periodo|na parte|agora|as|a|da|de|pela|na|no|em|dia|umas)\b/gu, ' ')
+    .replace(/[,.!?\s]+/gu, ' ').trim().replace(/(?:^| )(?:para|pra)$/u, '').trim();
+  if (remaining === 'funciona' && (text.startsWith('funciona') || text.includes('?'))) return false;
+  if (!remaining || evaluationReplyAffirms(remaining)) return true;
+  return bookingRequest.test(remaining) || availabilityRequest.test(remaining) || preferenceReply.test(remaining);
+}
+
+/** Perguntar só o dia em conflito, sem sugerir que o horário já está reservado. */
+export function schedulingDateConflictReply(text: string, slots: readonly string[]): string | null {
+  const value = normalize(text).replace(/\s+/gu, ' ').trim();
+  const named = [...value.matchAll(weekdayPattern)];
+  const dates = [...value.matchAll(datePattern)];
+  const days = [...value.replace(datePattern, ' ').matchAll(dayOfMonthPattern)];
+  if (named.length !== 1 || dates.length + days.length !== 1 || value.match(relativeDayPattern)
+    || !isEvaluationSelectionPhrase(value)) return null;
+  const keys = [...new Set(slots.map(slot => slot.slice(0, 10)))];
+  const numeric = keys.filter(key => dates.length ? dateMatches(key, dates[0]) : Number(key.slice(8)) === Number(days[0][1]));
+  const byName = keys.filter(key => weekdays[new Date(key + 'T12:00:00Z').getUTCDay()] === named[0][1]);
+  if (numeric.length !== 1 || byName.includes(numeric[0])) return null;
+  if (byName.length !== 1) return 'O dia da semana e a data são diferentes. Qual data você prefere para a avaliação?';
+  // Se a mesma hora estiver livre nas duas datas, a resposta à pergunta
+  // será uma escolha comum entre duas opções já validadas, sem estado extra.
+  const times = clocks(value);
+  const time = times?.length === 1 ? times[0].time : null;
+  const suffix = time && [byName[0], numeric[0]].every(key => slots.includes(key + 'T' + time))
+    ? ', às ' + time.replace(':', 'h').replace(/h00$/u, 'h') : '';
+  const label = (key: string) => {
+    const date = new Date(key + 'T12:00:00Z');
+    const weekday = date.toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
+    return weekday + ', ' + key.split('-').reverse().join('/') + suffix;
+  };
+  return 'Você prefere ' + label(byName[0]) + ' ou ' + label(numeric[0]) + '?';
+}
+
+/** A data mencionada precisa ser única e coerente com todas as demais referências. */
+export function readEvaluationRequest(selections: readonly string[], permitted: readonly string[], todayKey?: string) {
+  const normalized = selections.map(selectionText);
+  const parts = normalized.filter(part => !/^(?:eu )?tenho (?:um )?exame\b/u.test(part));
+  if (!parts.length || !parts.every(isEvaluationSelectionPhrase)) return null;
+  const text = parts.join(' ');
+  const times = clocks(text);
+  if (!times || new Set(times.map(time => time.time)).size > 1) return null;
   const dateKeys = [...new Set(permitted.map((slot) => slot.slice(0, 10)))];
   const keys = new Set<string>();
   const add = (matching: string[]) => { if (matching.length !== 1) return false; keys.add(matching[0]); return true; };
@@ -164,19 +223,27 @@ export function chooseRequestedEvaluationSlot(selections: readonly string[], per
     if (!add(datesForWeekday.filter((key) => weekdays[new Date(`${key}T12:00:00-03:00`).getUTCDay()] === day[1]))) return null;
   }
   for (const day of text.matchAll(relativeDayPattern)) {
+    if (!todayKey) return null;
     const key = day[1] === 'hoje' ? todayKey : nextDateKey(todayKey);
     if (!add(dateKeys.filter((candidate) => candidate === key))) return null;
   }
   for (const day of text.replace(datePattern, ' ').matchAll(dayOfMonthPattern)) {
     if (!add(dateKeys.filter((key) => Number(key.slice(8, 10)) === Number(day[1])))) return null;
   }
-  // "Pode ser 10h?" depois de uma oferta de um único dia refere-se a esse dia.
-  if (!keys.size && offeredDayKey && dateKeys.includes(offeredDayKey)) keys.add(offeredDayKey);
-  if (keys.size !== 1) return null;
-  const [key] = keys;
-  const times = clocks(text);
-  if (!times?.length) return null;
-  if (new Set(times.map((time) => time.time)).size > 1 && /\bou\b/u.test(text)) return null;
-  const starts = [...new Set(times.map((time) => `${key}T${time.time}`).filter((slot) => permitted.includes(slot)))];
-  return starts.length === 1 ? starts[0] : null;
+  if (keys.size > 1) return null;
+  // Uma explicação de deslocamento só acompanha um pedido que já seria
+  // completo sem ela. Não usar a hora do exame nem o dia de uma oferta antiga.
+  if (parts.length !== normalized.length && (!keys.size || !times.length
+    || !/\b(?:teria|posso ir|agendar|marcar)\b/u.test(text)
+    || normalized.some(part => !parts.includes(part) && clocks(part)?.some(time => time.time === times[0].time)))) return null;
+  return { dayKey: [...keys][0] ?? null, time: times[0]?.time ?? null, text };
+}
+
+/** Só completa uma data ausente. Uma data inválida nunca herda o dia da oferta. */
+export function chooseRequestedEvaluationSlot(selections: readonly string[], permitted: readonly string[], todayKey: string, offeredDayKey?: string | null): string | null {
+  const choice = readEvaluationRequest(selections, permitted, todayKey);
+  const day = choice?.dayKey ?? offeredDayKey;
+  if (!day || !choice?.time) return null;
+  const slot = day + 'T' + choice.time;
+  return permitted.includes(slot) ? slot : null;
 }

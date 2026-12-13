@@ -16,6 +16,10 @@ import { AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { saoPauloDateKey } from "@/lib/date-filter";
 
 const active = ["pendente", "nao_confirmou", "confirmado"];
+const released = "O horário anterior foi liberado.";
+const stillBooked = "Sua avaliação continua marcada para ";
+const chooseAction = "Você prefere desmarcar a avaliação ou escolher um novo horário?";
+const clarifyAction = "Para eu entender, você quer cancelar ou remarcar?";
 const object = (value: Prisma.JsonValue | undefined): Prisma.JsonObject =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
 type Params = { turn: AliceAutonomousTurn; token: string; context: AliceAutonomousContext; now: Date };
@@ -41,8 +45,10 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   const agenda = context.messages.filter(message => message.fromMe && message.timestamp <= context.source.timestamp);
   const preliminary = attendanceIntent(combined, true, false);
   const hasReminder = agenda.some(message => message.respondedByName === "Automação de agenda");
-  const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar");
-  if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","cancel"].includes(preliminary)
+  const awaitingChoice = lastTeam.body.startsWith("Para remarcar sua avaliação,") || lastTeam.body.startsWith("Qual outro dia e horário funciona para você remarcar")
+    || lastTeam.body.startsWith(released) || lastTeam.body.startsWith(stillBooked)
+    || lastTeam.body === chooseAction || lastTeam.body === clarifyAction;
+  if (!hasReminder && !awaitingChoice && !asksBookedTime && !["reschedule","availability","cancel"].includes(preliminary)
     && !((context.memoryRuntime?.guard.appointment || context.prompt?.DADOS_AGENDA_ATUAIS) && preliminary === "confirm" && /confirm/iu.test(combined))) return null;
   const logs = await prisma.automationLog.findMany({ where: { automation: { unit, triggerType: { in: unit === "SBC" ? [action, scheduled, dayReminder, noResponse] : [action, scheduled, noResponse] } }, result: "success",
     AND: [{ triggerData: { path: ["conversationId"], equals: turn.conversationId } }, { triggerData: { path: ["instanceId"], equals: instanceId } }] },
@@ -68,7 +74,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       if (previousPrompt && (!quote || quote === lastTeam.messageId)) {
         return [{ log, targeted: true, occurrence }];
       }
-      if (preliminary !== "reschedule") return [];
+      if (preliminary !== "reschedule" && preliminary !== "availability") return [];
       // Lembretes antigos registram a hora da execução, sem o identificador da mensagem.
       const reminders = agenda.filter(message => message.respondedByName === "Automação de agenda"
         && Math.abs(+message.timestamp - +log.executedAt) <= 60_000);
@@ -92,29 +98,35 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
   if (typeof data.appointmentId !== "string" || typeof data.startTime !== "string") return null;
   const appointmentId = data.appointmentId;
   const prior = object(data.attendance);
-  const continued = !lastTeam.respondedBy && lastTeam.respondedByName === "Alice" && prior.prompt === lastTeam.body;
-  // A cobrança manual de confirmação pergunta pela presença como a confirmação
-  // original; responder a ela não era reconhecido e a remarcação não abria.
-  const direct = confirmationMessageIds(data).includes(quote || lastTeam.messageId)
-    || continued && prior.expectsReply === true;
+  const continued = !lastTeam.respondedBy && lastTeam.respondedByName === "Alice" && prior.prompt === lastTeam.body
+    && (!quote || quote === lastTeam.messageId);
+  // Um aceite curto só confirma presença se a pergunta foi sobre presença.
+  const direct = confirmationMessageIds(data).includes(quote || lastTeam.messageId);
   const awaiting = continued && prior.awaitingSlot === true;
+  const reopening = prior.unmarked === true;
+  const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
   let intent = attendanceIntent(combined, direct, awaiting);
+  if (awaiting && preliminary === "confirm" && previousSlots.length !== 1) intent = "question";
   if (unit === "SBC" && direct && !awaiting && bodies.length > 1 && bodies.every(body => attendanceIntent(body, true, false) === "confirm")) intent = "confirm";
   let questions: string[] = [];
   // Uma confirmação clara pode vir seguida de uma dúvida na mesma rajada.
   const parts = combined.split(/(?:[!.;,]\s*|\s+(?:e\s+)?)(?=(?:qual|onde|quanto|como|voces|vocês|preciso levar)\b)/iu);
   if (parts.length > 1 && !/\b(se |mas |por[eé]m|talvez|cancel|remarc|reagend|não |nao )/iu.test(parts.slice(1).join(" "))) {
     const first = attendanceIntent(parts[0], direct, awaiting);
-    if (first === "confirm" || first === "cancel") { intent = first; questions = parts.slice(1); }
+    // A pergunta de taxa pode condicionar o próprio pedido de cancelamento.
+    if (first === "confirm" || first === "cancel" && intent !== "question") {
+      intent = first;
+      questions = parts.slice(1);
+    }
   }
-  if (intent === "question" && !asksBookedTime) return null;
-  const reschedulingToday = unit === "SBC" && intent === "reschedule" && saoPauloDateKey(new Date(data.startTime)) === sourceDay;
+  const ambiguousAnswer = continued && prior.expectsReply === true && intent === "question" && preliminary === "confirm";
+  if (intent === "question" && !asksBookedTime && !ambiguousAnswer) return null;
+  const choosingSlot = intent === "reschedule" || intent === "availability";
+  const reschedulingToday = unit === "SBC" && choosingSlot && saoPauloDateKey(new Date(data.startTime)) === sourceDay;
   if (!direct && !asksBookedTime && lastTeam.messageId !== data.bookingMessageId && !continued && !reschedulingToday
     && intent !== "confirm" && !/\b(?:avaliacao|avaliação|consulta|agendamento)\b/iu.test(combined)) return null;
-  const previousSlots = awaiting && Array.isArray(prior.slots) ? prior.slots.filter((slot): slot is string => typeof slot === "string") : [];
-  // A remarcação em andamento já liberou a vaga: a avaliação desmarcada precisa
-  // seguir visível para o fluxo até a cliente escolher o novo horário.
-  const reopening = prior.unmarked === true;
+  // Citar o lembrete antigo não autoriza reativar uma ocorrência já liberada.
+  if (reopening && !continued && intent === "confirm") return null;
   // Dia e horário que a cliente já informou nesta negociação. Sem isto, "quinta
   // 10/12" depois de um 19h acordado voltava a ofertar a manhã inteira.
   const stored = object(prior.intent as Prisma.JsonValue | undefined);
@@ -130,20 +142,21 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     if (!conversation || conversation.instanceId !== instanceId || !aliceAutonomyConversationEligible(conversation) || conversation.commercialHolds.length || latest?.id !== turn.sourceMessageId) throw new AliceAutonomyStopped();
     const reservation = await tx.agendamento.findFirst({ where: { id: appointmentId, unit, procedimento: { contains: "avalia", mode: "insensitive" },
       startTime: new Date((!quote || (quote !== data.confirmationMessageId && quote !== data.bookingMessageId)) && typeof prior.currentStartTime === "string" ? prior.currentStartTime : data.startTime as string),
-      status: { in: reopening ? [...active, "desmarcou"] : active } } });
+      status: { in: reopening ? ["desmarcou"] : active } } });
     if (!reservation || reservation.clientPhone && phoneLookupKey(reservation.clientPhone) !== phoneLookupKey(context.conversation.contact.phone)) return null;
     if (reschedulingToday && !phoneLookupKey(reservation.clientPhone)) return null;
     if (reservation.startTime <= now && (!reschedulingToday || saoPauloDateKey(reservation.startTime) !== saoPauloDateKey(now))) return null;
     let appointment = reservation;
-    let body = asksBookedTime ? "Sua avaliação está marcada para " + display(reservation.startTime) + "." : "";
+    const keepChoosing = (awaiting || reopening) && (asksBookedTime || ambiguousAnswer || intent === "confirm" || intent === "clarify");
+    let body = asksBookedTime && !reopening ? "Sua avaliação está marcada para " + display(reservation.startTime) + "." : "";
     let slots: string[] = [];
     let noticeId: string | null = null;
     let nextTime: Date | undefined;
     let choice: { dayKey: string | null; time: string | null } | null = carried;
-    if (intent === "reschedule") {
+    if (choosingSlot) {
       const grid = context.prompt?.HORARIOS_OSASCO;
       const localGrid = unit === "Osasco" ? (Array.isArray(grid) ? grid.filter((slot): slot is string => typeof slot === "string") : []) : undefined;
-      const options = rescheduleOptions(combined, previousSlots, now, localGrid, carried ?? undefined);
+      const options = rescheduleOptions(combined, previousSlots, now, localGrid, carried ?? undefined, context.source.timestamp);
       const candidates = options.slots.filter(slot => !localGrid || localGrid.includes(slot));
       const duration = +reservation.endTime - +reservation.startTime;
       const wanted = candidates.map(slot => new Date(slot + ":00-03:00")).filter(date => date > now && +date !== +reservation.startTime);
@@ -164,15 +177,17 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       // A grade já exclui recesso e horizonte; conferir de novo aqui impede que
       // um caminho futuro grave uma avaliação em dia fechado.
       const open = unit !== "SBC" || slots.length > 0 && sbcEvaluationOptionsOn(slots[0].slice(0, 10), now).includes(slots[0]);
-      if (options.chosen && slots.length > 0 && open && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
+      if (intent === "reschedule" && options.chosen && slots.length > 0 && open && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
     }
-    // Quem pede remarcação não vem no horário atual: a vaga é liberada na hora e
-    // a avaliação só volta ao fluxo normal quando o novo horário é gravado.
-    const unmarked = intent === "reschedule" && !nextTime;
+    // Só o pedido de troca libera a vaga imediatamente. Consultar alternativas
+    // mantém a reserva ativa até que a cliente escolha um novo horário.
+    const awaitingSlot = !nextTime && (choosingSlot || keepChoosing);
+    const unmarked = awaitingSlot && (reopening || preliminary === "reschedule");
+    const confirming = intent === "confirm" && !keepChoosing;
     const status = nextTime ? scheduledEvaluationStatus(unit, reservation.procedimento, nextTime, "pendente", now)
-      : intent === "confirm" ? "confirmado" : intent === "cancel" || unmarked ? "desmarcou" : reservation.status;
+      : confirming ? "confirmado" : intent === "cancel" || unmarked ? "desmarcou" : reservation.status;
     if (status !== reservation.status || nextTime) {
       appointment = await tx.agendamento.update({ where: { id: appointmentId }, data: { status, ...(nextTime && {
         startTime: nextTime, endTime: new Date(+nextTime + (+reservation.endTime - +reservation.startTime)) }) } });
@@ -184,9 +199,15 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
           startTimeFrom: reservation.startTime, startTimeTo: appointment.startTime, sourceMessageId: turn.sourceMessageId }) } });
     }
     if (nextTime) body = "Sua avaliação foi remarcada para " + display(nextTime) + ". Até lá!";
-    if (intent === "confirm") body = "Sua presença está confirmada para " + display(appointment.startTime) + ". Até lá!";
+    if (confirming) body = "Sua presença está confirmada para " + display(appointment.startTime) + ". Até lá!";
     if (intent === "cancel") body = "Sua avaliação de " + display(appointment.startTime) + " foi desmarcada. Se quiser escolher outra data, estou por aqui.";
-    if (intent === "clarify") body = "Você prefere desmarcar a avaliação ou escolher um novo horário?";
+    if (intent === "clarify") body = chooseAction;
+    if (ambiguousAnswer) body = clarifyAction;
+    if (keepChoosing) {
+      slots = previousSlots;
+      body = reopening ? released : stillBooked + display(reservation.startTime) + ".";
+      body += slots.length ? " Qual dos horários que enviei você prefere?" : " Qual novo dia e horário você prefere?";
+    } else if (unmarked) body = released + " " + body;
     if (questions.length && questions.every(q => /endere[cç]o|onde fica|localiza[cç][ãa]o/iu.test(q))) {
       body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit(unit)!.address + ".";
       questions = [];
@@ -198,7 +219,8 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       claimToken: token, status: "processing", sourceMessageId: turn.sourceMessageId }, data: { status: "sending", appointmentId } });
     if (!saved.count) throw new AliceAutonomyStopped();
     await tx.automationLog.update({ where: { id: request.id }, data: { triggerData: { ...data, attendance: {
-      sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(), expectsReply: intent === "clarify" || intent === "reschedule" && !nextTime, awaitingSlot: intent === "reschedule" && !nextTime, slots,
+      sourceMessageId: turn.sourceMessageId, prompt: body, currentStartTime: appointment.startTime.toISOString(),
+      expectsReply: intent === "clarify" || ambiguousAnswer || awaitingSlot, awaitingSlot, slots,
       // Remarcada, a negociação termina; em curso, a escolha parcial sobrevive ao turno.
       intent: nextTime ? null : choice, unmarked } } as Prisma.InputJsonObject } });
     return { reply, noticeId };

@@ -1,6 +1,7 @@
 import { nameGivenForEvaluation, SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from '#lib/ai-assistant/evaluation-name-reply';
 import { buildSbcEvaluationOptions, deriveSbcEvaluationChoice, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
-import { chooseRequestedEvaluationSlot, offeredWeekdaysMatchDates } from '#lib/ai-assistant/evaluation-choice-parser';
+import { chooseRequestedEvaluationSlot, isEvaluationSelectionPhrase, mentionsEvaluationDate,
+  offeredWeekdaysMatchDates, readEvaluationRequest } from '#lib/ai-assistant/evaluation-choice-parser';
 import { sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTemporalReference, isEvaluationLocationRequest, splitDirectEvaluationReplies, splitEvaluationReply } from '#lib/ai-assistant/evaluation-reply-segments';
@@ -125,17 +126,29 @@ export function thanksForQuotedEvaluationAddress(messages: readonly Message[]) {
 type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly string[]; allowHumanOffer?: boolean;
   allowDirectRequest?: boolean; allowNameLocationQuestion?: boolean; state?: SchedulingState | null };
 
+/** "Amanhã" vale a partir do dia em que a cliente escreveu, mesmo que a fila passe da meia-noite. */
+function spokenDateKey(replies: readonly Message[], now: Date) {
+  const relative = replies.findLast(message => /\b(?:hoje|amanha)\b/u.test(normalize(message.body)));
+  return saoPauloDateKey(relative?.timestamp || now);
+}
+
 /**
  * Escolha que só existe somada ao que a cliente disse antes: o dia veio em uma
  * mensagem e o horário em outra, longe demais para `correspondingDateReply`
  * ligar as duas. Exige que uma mensagem do bloco atual tenha alimentado o
  * estado, para nunca reservar a partir de uma escolha velha.
  */
-function slotFromState(options: ExchangeOptions, replies: readonly Message[], permitted: readonly string[], now: Date) {
+function slotFromState(options: ExchangeOptions, replies: readonly Message[], selections: readonly string[], permitted: readonly string[], now: Date) {
   const state = options.state;
   if (!state?.filledFromMessageId || !replies.some((message) => message.id === state.filledFromMessageId)) return null;
   const slot = resolveSchedulingSlot(state, permitted, now);
-  return slot && permitted.includes(slot) ? slot : null;
+  if (!slot) return null;
+  // O estado pode ter sido preenchido por um leitor anterior ou por só uma parte
+  // da sequência atual. Nunca sobrepor uma data ou hora que a cliente mencionou.
+  const choice = readEvaluationRequest(selections, permitted, spokenDateKey(replies, now));
+  if (!choice || !choice.dayKey && !choice.time) return null;
+  if (choice.dayKey && choice.dayKey !== slot.slice(0, 10) || choice.time && choice.time !== slot.slice(11)) return null;
+  return slot;
 }
 
 /**
@@ -210,7 +223,15 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
   }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
-  return selectDirectRequestExchange(messages, now, offered, options) || offered;
+  const direct = selectDirectRequestExchange(messages, now, offered, options);
+  if (direct || !offered) return direct;
+  // Só após testar o pedido direto podemos descartar a oferta. Até aqui ela
+  // ainda pode fornecer o dia de uma resposta curta após um esclarecimento.
+  const replies = messages.slice(messages.findLastIndex(message => message.fromMe) + 1);
+  const parsed = splitDirectEvaluationReplies(replies.map(message => message.body));
+  if (replies.some(message => mentionsEvaluationDate(message.body))
+    || parsed.selections.some(part => !isEvaluationSelectionPhrase(part))) return null;
+  return offered;
 }
 
 function selectQuotedCustomerChoice<T extends Message>(messages: readonly T[], now: Date) {
@@ -263,7 +284,7 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
     return key.slice(5) === `${month.padStart(2, '0')}-${day.padStart(2, '0')}` && (!year || key.startsWith(year));
   }) : [];
   const offeredDayKey = offeredDays.length === 1 ? offeredDays[0] : null;
-  const today = saoPauloDateKey(now);
+  const today = spokenDateKey(replies, now);
   let slot = chooseRequestedEvaluationSlot(parsed.selections, permitted, today, offeredDayKey);
   let continuationMessages = dateOffer && offeredDayKey ? recent.slice(recent.indexOf(dateOffer), lastTeamIndex + 1) : [];
   if (!slot && !offeredDayKey) {
@@ -277,7 +298,7 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
       continuationMessages = [dateReply.message, lastTeam];
     }
   }
-  if (!slot) slot = slotFromState(options, replies, permitted, now);
+  if (!slot) slot = slotFromState(options, replies, parsed.selections, permitted, now);
   if (!slot || slot.slice(11) === parsed.rejectedTime) return null;
   return { offer: replies[0], reply, replies, slot, continuationMessages,
     pendingQuestions: parsed.questions, asksEvaluationCost: parsed.asksEvaluationCost };

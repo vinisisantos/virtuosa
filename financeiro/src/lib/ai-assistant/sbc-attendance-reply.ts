@@ -1,6 +1,8 @@
 import { saoPauloDateKey } from "#lib/date-filter";
 import { sbcEvaluationOptionsOn } from "#lib/ai-assistant/sbc-scheduling-policy";
-import { parseClockTokens } from "#lib/ai-assistant/clock-parser";
+import { clockPattern, parseClockTokens } from "#lib/ai-assistant/clock-parser";
+import { isEvaluationSelectionPhrase } from "#lib/ai-assistant/evaluation-choice-parser";
+import { normalizeEvaluationDate } from "#lib/ai-assistant/evaluation-reply-segments";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const weekdays = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
@@ -10,24 +12,36 @@ const cancel = /\b(?:cancel\w*|desmarc\w*)\b/u;
 const confirm = /^(?:(?:sim[,!. ]+)?(?:confirmo(?: sim)?(?: (?:minha |a )?(?:presenca|avaliacao|consulta))?|(?:eu )?(?:vou (?:sim|comparecer|estar ai)|estarei (?:ai|presente))|pode confirmar(?: (?:a |minha )?presenca)?(?: sim)?|confirmad[oa]|presenca confirmada)|sim(?:[, ]+(?:com certeza|(?:eu )?vou(?: sim)?|estarei (?:ai|presente)))?|pode ser|combinado|ok)(?:[,! .]*(?:obrigad[oa]|ate (?:la|amanha)))?[.! ]*$/u;
 const cannotAttend = /\b(?:nao (?:vou (?:poder|conseguir)|posso|consigo|poderei|irei|vou)|imprevisto)\b/u;
 const conditional = /\b(?:se (?:eu|for|precisar|conseguir)|talvez|nao sei|ainda nao sei|nao (?:quero|precisa|e para) (?:cancelar|desmarcar|remarcar|reagendar)|como (?:faco|funciona)|qual (?:e )?a (?:taxa|multa|politica))\b/u;
-export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "clarify" | "question";
+const changeCondition = /\b(?:se|caso|depende|taxas?|multa|custo|custa|cobram|cobranca|valor|pagar|politica|prazo|manter|mantenha|deixa como|sem precisar|desisti|melhor nao|nao quero mais)\b/u;
+const requestChange = /^(?:(?:sim|por favor) )?(?:(?:eu )?(?:quero|queria|preciso|precisamos|gostaria de|tenho que|vou(?: precisar| ter que)?|prefiro|vamos|podemos|pode(?:m)?(?: me)?) )?(?:remarcar|remarca|remarque|reagendar|reagenda|reagende|trocar|mudar|alterar)\b/u;
+const timeReference = /\d|\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)\b/u;
+export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "availability" | "clarify" | "question";
 
 export function attendanceIntent(input: string, direct: boolean, awaitingSlot: boolean): AttendanceIntent {
   const text = normalize(input).replace(/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[!,.\s]+)+/u, "")
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D ]+$/gu, "").trim();
-  if (!text || conditional.test(text)) return "question";
+  if (!text || conditional.test(text) || changeCondition.test(text) && (reschedule.test(text) || cancel.test(text))) return "question";
   if (reschedule.test(text)) {
-    if (/\bse\b|\b(?:nao posso|nao consigo) (?:remarcar|reagendar)\b|\bou\b.*(?:cancelar|remarcar|reagendar)|(?:cancelar|remarcar|reagendar).*\bou\b/u.test(text)) return "clarify";
+    if (/\bou\b.*(?:cancelar|remarcar|reagendar)|(?:cancelar|remarcar|reagendar).*\bou\b/u.test(text)) return "clarify";
     if (/\b(?:posso|poderia|consigo|teria|tem como)\b/u.test(text) && cancel.test(text)) return "clarify";
-    return "reschedule";
+    // "Não posso ir, quero remarcar" nega a presença, não a troca.
+    const clause = text.split(/[.!,:]\s*/u).find(part => reschedule.test(part)) || text;
+    const request = clause.trim().replace(/^(?:nao|n) (?:vou )?(?:poder|conseguir|consigo|posso) (?:ir|comparecer)(?: hoje| hj)? (?:e )?/u, "");
+    if (/\b(?:nao|n)\b/u.test(request)) return "question";
+    // Consultar alternativas permite oferecer horários, mas não libera a vaga.
+    if (text.includes("?") || /\b(?:posso|poderia|teria como|tem como|e possivel)\b/u.test(request)) {
+      return timeReference.test(text) ? "availability" : "question";
+    }
+    return requestChange.test(request) ? "reschedule" : "question";
   }
   if (cancel.test(text)) {
     const request = text.replace(/^nao (?:vou )?(?:poder|conseguir|consigo|posso)(?: (?:ir|comparecer))?[,!. ]+/u, "");
     if (/^(?:(?:sim[, ]+)?(?:pode|quero|preciso|gostaria de|vou) )?(?:cancelar|desmarcar|cancela|desmarca|cancele|desmarque)(?: (?:a |minha |meu |o )?(?:avaliacao|consulta|agendamento|horario))?(?:[, .]*(?:por favor|obrigad[oa]|sim))?[.! ]*$/u.test(request)) return "cancel";
     return "clarify";
   }
-  if (awaitingSlot && !/\b(?:preco|valor|custa|procedimento|endereco|pagar|pagamento)\b/u.test(text) && /\d|\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|primeiro|segundo|terceiro|manha|tarde|noite|pode ser|sim)\b/u.test(text)) return "reschedule";
-  if (confirm.test(text) && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
+  if (awaitingSlot && !/\b(?:preco|valor|custa|procedimento|endereco|pagar|pagamento)\b/u.test(text)
+    && (timeReference.test(text) || /\b(?:primeiro|segundo|terceiro|pode ser|sim)\b/u.test(text))) return "reschedule";
+  if (!awaitingSlot && confirm.test(text) && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
   if (direct && (cannotAttend.test(text) || /^nao[.! ]*$/u.test(text))) return "clarify";
   return "question";
 }
@@ -44,23 +58,31 @@ const timeOf = (slot?: string) => slot ? slot.slice(11) : null;
  * perdia o horário e a Alice reofertava a manhã inteira.
  */
 export function rescheduleOptions(input: string, previous: readonly string[], now: Date,
-  availableSlots?: readonly string[], carried?: CarriedChoice): Options {
-  const normalized = normalize(input);
+  availableSlots?: readonly string[], carried?: CarriedChoice, saidAt = now): Options {
+  // A data abreviada usa ponto, assim como a hora em "10.30h".
+  const normalized = normalize(normalizeEvaluationDate(input.replace(clockPattern, clock => clock.replace(".", ":"))))
+    .replace(/\b(\d{1,2}\/\d{1,2}\/)(\d{2})\b/gu, (_, prefix, year) => prefix + "20" + year)
+    .replace(/\b(\d{1,2})\s*hrs?\b/gu, "$1h");
   const text = availableSlots ? normalized : normalized
     .replace(/\b(?:nao|n) (?:vou (?:poder|conseguir)|posso|consigo|poderei|irei|vou) (?:ir|comparecer) (?:hoje|hj)\b/gu, " ")
     .replace(/\bsegdas?\b/gu, "segunda")
     .replace(/\bsegunda(?:[ -]feira)?\s+prox(?:ima)?\b/gu, "segunda semana que vem")
-    .replace(/\bprox(?:ima)?\s+segunda\b/gu, "segunda semana que vem")
-    .replace(/\b(\d{1,2})\s*hrs?\b/gu, "$1h");
+    .replace(/\bprox(?:ima)?\s+segunda\b/gu, "segunda semana que vem");
   const slotsOn = (key: string) => availableSlots?.filter(slot => slot.startsWith(key + "T")) ?? sbcEvaluationOptionsOn(key, now);
-  const anchor = new Date(saoPauloDateKey(now) + "T12:00:00Z");
-  const dateParts = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
+  // "Amanhã" e os dias da semana contam a partir da mensagem, não da hora em que a fila a processou.
+  const anchor = new Date(saoPauloDateKey(saidAt) + "T12:00:00Z");
+  const calendar = text.replace(/\bdia (\d{1,2})\b(?!\/)/gu, (_, day) => {
+    const month = anchor.getUTCMonth() + (Number(day) < anchor.getUTCDate() ? 1 : 0);
+    return day + "/" + (month % 12 + 1);
+  });
+  const dateParts = [...calendar.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
   const days = [...text.matchAll(/\b(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:-feira)?\b/gu)].map(match => match[1]);
   // Leitor único de hora: um regex próprio aqui não lia "11hs" nem "19horas",
   // e a Alice reenviava a oferta idêntica em vez de fechar a escolha.
   const clocks = parseClockTokens(text);
   // Horário impossível não vira escolha; a Alice volta a perguntar.
-  if (!clocks) return { slots: [], chosen: false, specified: true, dayKey: null, time: null };
+  const invalidChoice: Options = { slots: [], chosen: false, specified: true, dayKey: null, time: null };
+  if (!clocks) return invalidChoice;
   const bare = text.match(/\bas (\d{1,2})\b(?![:h/])/u);
   const textTime = clocks[0]?.time ?? (bare ? bare[1].padStart(2,"0") + ":00" : null);
   const period = /\b(?:de|pela|na parte da) manha\b/u.test(text) ? "manha"
@@ -88,7 +110,14 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
     let year = Number(y || anchor.getUTCFullYear());
     const key = () => [year,m.padStart(2,"0"),d.padStart(2,"0")].join("-");
     if (!y && key() < saoPauloDateKey(now)) year++;
-    if (slotsOn(key()).length) keys.add(key());
+    // Uma data recusada pela grade é uma nova escolha, nunca ausência de dia.
+    const dateKey = key();
+    if (!slotsOn(dateKey).length) return invalidChoice;
+    const weekday = weekdays[new Date(dateKey + "T12:00:00Z").getUTCDay()];
+    if (days.some(day => day === "hoje" || day === "amanha"
+      ? dateKey !== saoPauloDateKey(new Date(+anchor + (day === "amanha" ? dayMs : 0)))
+      : day !== weekday)) return invalidChoice;
+    keys.add(dateKey);
   }
   if (!dateParts.length) {
     for (const day of days) {
@@ -128,6 +157,11 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
     return t === time;
   });
   const asks = /\?|\b(?:tem|teria|quais|disponivel|sera que)\b/u.test(text);
+  // A hora em uma resposta livre pode ser a de outro compromisso.
+  if (!asks && exact && !reschedule.test(text) && (previous.length || carried)) {
+    const selection = text.replace(/\bas (\d{1,2})\b(?![:h/])/gu, "as $1h").replace(/\b(?:semana que vem|proxima semana)\b/gu, "");
+    if (!isEvaluationSelectionPhrase(selection)) return invalidChoice;
+  }
   const uncertain = /\b(?:nao|talvez|se|mas|porem|depende|consulta medica|menos|exceto)\b/u.test(text);
   const explicitDay = keys.size === 1 || !keys.size && (availableSlots ? previous.length > 0 : Boolean(uniquePreviousDay));
   const delegated = keys.size === 1 && !!time && clocks.length <= 1 && /\b(?:depois|apos|a partir|antes)\b/u.test(text)

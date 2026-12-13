@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { readEvaluationRequest } from "#lib/ai-assistant/evaluation-choice-parser";
+import { splitDirectEvaluationReplies } from "#lib/ai-assistant/evaluation-reply-segments";
 import { mergeSchedulingIntent, readSchedulingIntent, type SchedulingIntent, type SchedulingState }
   from "@/lib/ai-assistant/scheduling-state";
 
@@ -61,14 +63,16 @@ export async function recordAliceSchedulingChoice(params: {
 }, database: Database = prisma): Promise<SchedulingState> {
   const current = await loadAliceSchedulingState(params.conversationId, database, params.instanceId);
   if (!current.offerMessageId) return current;
-  let intent: SchedulingIntent = current;
-  let filledFromMessageId = current.filledFromMessageId;
-  for (const reply of params.replies) {
-    const read = readSchedulingIntent(reply.body, params.grid);
-    if (!read.dayKey && !read.period && !read.time) continue;
-    intent = mergeSchedulingIntent(intent, read);
-    filledFromMessageId = reply.id;
-  }
+  // Validar o conjunto antes de gravar. Em "domingo" + "10h", ignorar a
+  // primeira parte tornaria a segunda um aceite do dia da oferta anterior.
+  const parsed = splitDirectEvaluationReplies(params.replies.map(reply => reply.body));
+  const choice = !parsed.blocked && readEvaluationRequest(parsed.selections, params.grid);
+  if (!choice || choice.time && choice.time === parsed.rejectedTime) return current;
+  const { period } = readSchedulingIntent(choice.text, params.grid);
+  const read: SchedulingIntent = { dayKey: choice.dayKey, period, time: choice.time };
+  if (!read.dayKey && !read.period && !read.time) return current;
+  const intent = mergeSchedulingIntent(current, read);
+  const filledFromMessageId = params.replies.at(-1)!.id;
   if (intent.dayKey === current.dayKey && intent.period === current.period && intent.time === current.time
     && filledFromMessageId === current.filledFromMessageId) return current;
   const updated = { ...current, ...intent, filledFromMessageId };
