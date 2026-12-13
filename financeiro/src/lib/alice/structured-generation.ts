@@ -52,13 +52,6 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
     costMicroUsd: metrics.usageRecorded ? metrics.knownCostMicroUsd : null });
   const handoff = (reason: AliceStructuredFailure): AliceStructuredGeneration => ({ status: "handoff", reason, proposal: null, metrics: snapshot() });
 
-  let payloads: string[];
-  try {
-    payloads = [false, true].map((repair) => serializeAutonomousClaudeRequest(buildAliceStructuredRequest(context, repair), context.prompt));
-  } catch (error) {
-    if (error instanceof AliceStructuredRequestError) return handoff(error.code);
-    throw error;
-  }
   const key = (dependencies.apiKey ?? process.env.ANTHROPIC_API_KEY)?.trim();
   if (!key) return handoff("not_configured");
   if (dependencies.signal?.aborted) return handoff("cancelled");
@@ -69,9 +62,18 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
   const signal = dependencies.signal ? AbortSignal.any([timeout, dependencies.signal]) : timeout;
   const fetcher = dependencies.fetcher ?? fetch;
 
-  for (const payload of payloads) {
+  for (const repair of [false, true]) {
+    // A correção inclui instruções extras e pode exceder o limite mesmo quando a primeira tentativa cabe.
+    let payload: string;
+    try {
+      payload = serializeAutonomousClaudeRequest(buildAliceStructuredRequest(context, repair), context.prompt);
+    } catch (error) {
+      if (error instanceof AliceStructuredRequestError) return handoff(error.code);
+      throw error;
+    }
     if (dependencies.signal?.aborted) return handoff("cancelled");
-    if (signal.aborted || elapsed() >= GENERATION_BUDGET_MS) return handoff("deadline");
+    const available = GENERATION_BUDGET_MS - elapsed();
+    if (signal.aborted || available <= 0 || (repair && available < MIN_REPAIR_BUDGET_MS)) return handoff("deadline");
     metrics.attempts++;
     let result: Record<string, unknown> | null;
     try {

@@ -282,3 +282,24 @@ test("o limite da requisição final reduz apenas o histórico antigo e preserva
   assert.throws(() => buildAliceStructuredRequest({ ...original, prompt: { ...prompt, TEXTO: "a".repeat(90_000) } }),
     { code: "context_too_large" });
 });
+
+test("AL-33: correção grande demais não bloqueia a primeira tentativa nem apaga seu custo", async () => {
+  const input = context();
+  const base = input.prompt.BASE_ALICE;
+  base.complemento = "";
+  base.complemento = "a".repeat(79_970 - Buffer.byteLength(JSON.stringify(buildAliceStructuredRequest(input))));
+  assert.throws(() => buildAliceStructuredRequest(input, true), { code: "context_too_large" });
+
+  for (const valid of [true, false]) {
+    let calls = 0;
+    const result = await generateAliceStructuredReply(input, dependencies(async () => {
+      calls++;
+      return providerResponse(valid ? structuredOutput() : "formato inválido");
+    }));
+    assert.equal(calls, 1);
+    assert.equal(result.metrics.attempts, 1);
+    assert.equal(result.metrics.costMicroUsd, cost);
+    if (valid) assert.equal(result.status, "draft");
+    else assertHandoff(result, "context_too_large");
+  }
+});
