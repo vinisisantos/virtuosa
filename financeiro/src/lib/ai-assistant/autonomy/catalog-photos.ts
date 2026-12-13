@@ -27,7 +27,7 @@ const discussingExistingPhoto = /\b(?:essa|esta|aquela|na|nessa) (?:foto|imagem)
 const customerPhoto = /\b(?:posso (?:te |lhe )?(?:enviar|mandar|mostrar)|quer que eu (?:envie|mande|mostre)|minhas fotos?|fotos? d[oa] minh[ao])\b/u;
 const unrelatedPhoto = /\b(?:fachada|entrada da clinica|foto da clinica|equipamento|aparelho|embalagem|contrato|comprovante|certificado|endereco)\b/u;
 const asksAboutCare = /\b(?:cuidados?|restricoes|preparo|repouso|jejum|o que (?:fazer|evitar))\b/u;
-const otherQuestion = /\b(?:quanto|qual|valor|preco|parcel\w*|sessoes?|resultado\w*|mesmo dia|unico dia|horari\w*|onde|endereco|agenda\w*|avaliacao|pagamento)\b/u;
+const otherQuestion = /\b(?:como funciona|como (?:posso )?pagar|acompanhante|vagas?|quanto|qual|valor|preco|parcel\w*|sessoes?|resultado\w*|mesmo dia|unico dia|horari\w*|onde|endereco|agenda\w*|avaliacao|pagamento)\b/u;
 
 function catalogMention(text: string): Catalog | "ambiguous" | null {
   const laser = endolaser.test(text);
@@ -54,7 +54,7 @@ export function requestedAliceCatalog(context: AliceAutonomousContext) {
   const lastAnswer = preceding.findLastIndex(message => message.fromMe);
   const pending = preceding.slice(lastAnswer + 1);
   const text = pending.filter(isAliceTextInput).map(message => normalize(message.body)).join("\n");
-  const clauses = text.split(/[?\n]+/u).map(clause => clause.trim()).filter(Boolean);
+  const clauses = text.split(/[?!.;\n]+/u).map(clause => clause.trim()).filter(Boolean);
   if (!clauses.some(asksForPhoto) || photoRejection.test(text)) return null;
 
   const explicit = catalogMention(text);
@@ -70,6 +70,7 @@ export function requestedAliceCatalog(context: AliceAutonomousContext) {
   const hasOtherQuestions = pending.some(message => !isAliceTextInput(message))
     || clauses.some(clause => {
       if (!asksForPhoto(clause)) return otherQuestion.test(clause);
+      if (/\b(?:valor(?:es)?|precos?|vagas?|horarios?|pagamento|parcelas?|acompanhante|como funciona|como (?:posso )?pagar)\b/u.test(clause)) return true;
       const remainder = clause.split(/\s+(?:e|tambem)\s+(?=quanto|qual|como|onde|da para|da pra|pode fazer)/u).slice(1).join(" ");
       return Boolean(remainder);
     });

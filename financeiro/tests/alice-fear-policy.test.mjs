@@ -44,3 +44,10 @@ test("acolhimento preserva controle, formato e bloqueia garantias, pressão e ex
   assert.equal(validateAliceFearReply([good.replaceAll("\n\n", " ")], policy, null), "fear_format");
   assert.equal(validateAliceFearReply([`${good} 😊 💛`], policy, null), "fear_format");
 });
+
+test("medo geral não neutraliza um relato pessoal de dor depois de um procedimento", () => {
+  for (const text of ["Fiz ontem e estou com dor e medo.", "Estou sentindo dor, fiquei com medo.", "Fiz ontem e tá doendo, tenho receio"]) {
+    assert.equal(aliceFearPolicy(prompt(text))?.requiresHuman, true, text);
+  }
+  assert.equal(aliceFearPolicy(prompt("Tenho medo de sentir dor na aplicação")).generalInformationOnly, true);
+});

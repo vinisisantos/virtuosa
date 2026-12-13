@@ -1,3 +1,5 @@
+import { aliceCustomerBoundary } from "@/lib/ai-assistant/autonomy/customer-boundary";
+import { schedulingDateConflictReply } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { saoPauloDateKey } from "#lib/date-filter";
 import { SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
 import { prepareSbcAttendanceReply } from "@/lib/ai-assistant/autonomy/attendance-reply";
@@ -18,7 +20,8 @@ import { resumeDueSbcReply } from "@/lib/ai-assistant/autonomy/unanswered";
 import { claimAliceAutonomousTurn, recoverAliceAutonomousTurns } from "@/lib/ai-assistant/autonomy/queue";
 import { validateAliceAutonomousTurn, AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { finishAliceAutonomousTurn, notifyAliceAutonomousHandoff, type AliceHandoffReceipt } from "@/lib/ai-assistant/autonomy/lifecycle";
-import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership, aliceAutonomyResponseClaimsBooking } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership, aliceAutonomyResponseClaimsBooking,
+  aliceImpliesRegisteredEvaluation } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceAutonomyOfferedSlots, aliceAutonomySchedulingTextValid, aliceAutonomySchedulingFailure } from "@/lib/ai-assistant/autonomy/content-policy";
 import { readAliceTurnPayload, legacyAliceTurnPayload, guardAliceTurn, auditAliceGuardEvents, type AliceTurnPayload } from "@/lib/alice/turn-payload";
 import { getOrCreateMemory, recordAliceSentMessage } from "@/lib/alice/memory";
@@ -44,7 +47,7 @@ import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { administrativeReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
-import { aliceLocalHandoffReply, classifyAliceHandoff, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
+import { aliceLocalHandoffReply, classifyAliceHandoff, declaresMinorAge, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
 import { sbcGluteosPriceReply } from "@/lib/ai-assistant/autonomy/gluteos-price-reply";
 import { aliceCatalogCaption, loadAliceCatalogPhotos, prepareAliceCatalogImage, readAliceCatalogPhotos,
@@ -118,10 +121,11 @@ export async function processAliceAutonomousTurn(
   let memoryRuntime: AliceMemoryRuntime | undefined;
   const finish = (status: "skipped" | "needs_human" | "uncertain" | "failed", reason: string, handoffReceipt?: AliceHandoffReceipt) =>
     finishAliceAutonomousTurn({ turn, token, status, reason, database, now: now(), handoffReceipt });
-  const completeAccepted = (firstSentAt?: Date) => database.$transaction(async (tx) => {
+  const completeAccepted = (firstSentAt?: Date, confirmation?: AliceHandoffReceipt) => database.$transaction(async (tx) => {
     const completed = await tx.aliceAutonomousTurn.updateMany({
       where: { id: turn.id, claimToken: token, status: "processing" },
       data: { status: "sent", ...(firstSentAt && { firstSentAt }), completedAt: now(),
+        ...(confirmation && { providerMessageIds: [confirmation.messageId], nextMessageIndex: 1 }),
         claimToken: null, messagesJson: Prisma.JsonNull, error: null },
     });
     if (completed.count) await markCompletedAliceRepliesRead(tx, [turn.id]);
@@ -138,7 +142,7 @@ export async function processAliceAutonomousTurn(
       } catch { console.error("[AliceAutonomy] generation audit unavailable"); }
       error = "osasco_team_review";
     }
-    if (bookingFollowup && reason !== "clinical_safety") error = "booking_followup_requires_review";
+    if (bookingFollowup && reason !== "clinical_safety" && !error.startsWith("customer_")) error = "booking_followup_requires_review";
     if (memoryRuntime && reason === "clinical_safety") await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId,
       { escalarHumano: true, motivoEscalonamento: reason }, database);
     if (await finish("needs_human", error, handoffReceipt) && aliceAutonomyRequiresHumanOwnership("needs_human", error)
@@ -224,6 +228,21 @@ export async function processAliceAutonomousTurn(
     const responseIndex = bookingFollowup ? turn.nextMessageIndex - 1 : turn.nextMessageIndex;
     let context = bookingFollowup ? bookingFollowupContext(loadedContext, bookingFollowup) : loadedContext;
     memoryRuntime = context.memoryRuntime;
+    // A memória pode resumir o pedido ou incluir partes já enviadas. Verificar o bloco original antes de qualquer atalho.
+    const original = loadedContext.catalogHistory || loadedContext.messages;
+    const untilSource = original.slice(0, original.findIndex(message => message.id === turn.sourceMessageId) + 1);
+    const lastAnswer = untilSource.findLastIndex(message => message.fromMe
+      && message.respondedByName !== "Automação de recepção" && !["failed", "error", "deleted"].includes(message.status));
+    const inputs = untilSource.slice(lastAnswer + 1).filter(message => !message.fromMe);
+    const boundary = aliceCustomerBoundary(inputs.length ? inputs : [loadedContext.source]);
+    if (boundary === "customer_declined") {
+      await finish("skipped", boundary);
+      return "skipped";
+    }
+    if (boundary) return human("model_requested", boundary);
+    if (turn.unit === "Osasco" && untilSource.some(message => !message.fromMe && declaresMinorAge(message.body))) {
+      return human("clinical_safety", "minor_requires_review");
+    }
     // Informação conferida pela operação para esta mensagem específica da fila auditada.
     const reviewed = turn.replyRecoveryInfo?.trim();
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
@@ -421,6 +440,13 @@ export async function processAliceAutonomousTurn(
         const canContinueSavedSchedule = localSchedule && pending.length === 1 && context.source.type === "text"
           && !latestInput.includes("?") && !asksAboutPriceOrPayment.test(normalizedInput)
           && !/\b(?:endereco|localizacao|onde fica)\b/u.test(normalizedInput);
+        const conflict = localSchedule && !staleScheduling && !context.handoffReason && !memoryRuntime?.guard.fear
+          && pending.at(-1)?.id === context.source.id && pending.every(message => message.type === "text" && !message.quotedMessageId
+            && !asksAboutPriceOrPayment.test(message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase())
+            && !/\b(?:endere[cç]o|localiza[cç][aã]o|onde fica)\b/iu.test(message.body))
+          ? schedulingDateConflictReply(pending.map(m => m.body).join("\n"), availableSlots ?? buildSbcEvaluationOptions(now())) : null;
+        const conflictReply = conflict && !aliceAutonomySchedulingTextValid([conflict], now(), context.prompt)
+          ? "O dia da semana e a data são diferentes. Qual data você prefere para a avaliação?" : conflict;
         const missingChoice = canContinueSavedSchedule
           ? sbcSchedulingChoiceReply(schedulingState, context.source.id, now()) : null;
         const savedChoiceReply = missingChoice && availableSlots && schedulingState?.dayKey && schedulingState.period && !schedulingState.time
@@ -428,7 +454,7 @@ export async function processAliceAutonomousTurn(
           : missingChoice;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : reportedReply || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : conflictReply || reportedReply || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";
@@ -472,7 +498,25 @@ export async function processAliceAutonomousTurn(
           const linked = await database.aliceAutonomousTurn.updateMany({
             where: { id: turn.id, claimToken: token, status: "processing" }, data: { appointmentId: ledger?.appointmentId || null },
           });
-          if (!linked.count) return "skipped";
+          if (!linked.count) {
+            // A equipe assumiu ou a cliente escreveu depois da gravação. A avaliação existe: guardar a prova do envio
+            // no turno encerrado ou, sem confirmação enviada, deixar a pendência com a equipe. Nunca reenviar.
+            const receipt = booking.confirmationMessage;
+            const sentReceipt = booking.confirmation === "submitted" && receipt?.messageId ? receipt : null;
+            await database.aliceAutonomousTurn.updateMany({
+              where: { id: turn.id, conversationId: turn.conversationId, claimToken: null, status: "skipped" },
+              data: { appointmentId: ledger?.appointmentId || null,
+                ...(sentReceipt && { firstSentAt: sentReceipt.sentAt, providerMessageIds: [sentReceipt.messageId], nextMessageIndex: 1 }) },
+            });
+            if (booking.confirmation !== "submitted") {
+              try {
+                await database.auditLog.create({ data: { userName: "Alice", action: "alice_booking_confirmation_pending", entity: "AliceAutonomousTurn",
+                  entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, appointmentId: ledger?.appointmentId || null }) } });
+              } catch { console.error("[AliceAutonomy] booking audit unavailable"); }
+              await notifyAliceAutonomousHandoff(turn, "model_requested", deps.handoff);
+            }
+            return "skipped";
+          }
           const state = booking.confirmation === "submitted" ? "sent" : "uncertain";
           if (state === "uncertain") {
             if (await finish("uncertain", "booking_confirmation_uncertain")) await notifyAliceAutonomousHandoff(turn, "model_requested", deps.handoff);
@@ -492,7 +536,7 @@ export async function processAliceAutonomousTurn(
             } });
             return queued.count ? "queued" : "skipped";
           }
-          return await completeAccepted(now());
+          return await completeAccepted(now(), booking.confirmationMessage);
         }
       }
       if (!messages.length) {
@@ -542,7 +586,8 @@ export async function processAliceAutonomousTurn(
       }
       payload = guarded.payload;
       messages = payload.proposal.resposta;
-    } else if (aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))) {
+    } else if (aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))
+      || !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS && aliceImpliesRegisteredEvaluation(messages.slice(responseIndex))) {
       // Lotes legados podem ter sido gerados por uma versão anterior.
       if (!recoverBooking("unproven_booking")) return human("model_requested", "unproven_booking");
       if (!await saveOperationalReply(messages[0])) return "skipped";

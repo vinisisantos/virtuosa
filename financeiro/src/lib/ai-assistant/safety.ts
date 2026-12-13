@@ -61,6 +61,14 @@ export function hasUnclearPregnancyReference(text: string) {
   return reference.test(body) && !classifyAliceHandoff({ unit: "SBC", incomingMessages: [body.replace(reference, " ")] });
 }
 
+export function declaresMinorAge(text: string) {
+  const body = normalizeForSafety(text);
+  const age = "(?:[1-9]|1[0-7]|quinze|dezesseis|dezessete)";
+  return new RegExp(`\\b(?:sou (?:de )?menor(?: de idade)?|(?:tenho|fiz|completei) (?:apenas |so )?${age} (?:anos|aninhos))\\b(?! (?:de |que |trabalhando|fazendo))`, "u").test(body)
+    // Resposta curta à pergunta de idade. Abaixo de 10 pode ser tempo de outro assunto.
+    || /^(?:eu )?(?:tenho )?(?:1[0-7]|quinze|dezesseis|dezessete)(?: anos)?[.! ]*$/u.test(body.trim()) && /\b(?:tenho|anos)\b/u.test(body);
+}
+
 export function hasActivePostoperativeDrain(text: string) {
   return /\b(?:(?:estou|to|continuo|ainda estou) com|ainda uso) (?:o |um )?dreno\b(?!\s+(?:detox|linfatico)\b)/u.test(normalizeForSafety(text));
 }

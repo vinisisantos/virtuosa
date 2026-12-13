@@ -1,3 +1,4 @@
+import { aliceCustomerBoundary } from "@/lib/ai-assistant/autonomy/customer-boundary";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -44,7 +45,7 @@ export function pendingCustomerRequest(messages: Message[], sourceId: string) {
   const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
   // Um pedido de contato humano ou de encerramento deve valer para a sequência inteira.
   if (pending.some(m => /\b(?:fornecemos maquininhas|sou fornecedor|nossa empresa oferece maquinas de pagamento)\b/u.test(normalize(m.body)))) return false;
-  if (pending.some(m => /\b(?:nao (?:me (?:chame|mande|envie)|(?:quero|tenho) (?:mais )?(?:contato|interesse|mensagens))|pare de (?:me )?(?:enviar|mandar)|(?:quero|prefiro|preciso) falar com (?:um[a]? )?(?:humano|pessoa|atendente)|quando tiver (?:um )?humano|me (?:exclua|retire|tira) da lista)\b/u.test(normalize(m.body)))) return false;
+  if (aliceCustomerBoundary([...pending].reverse())) return false;
   for (const m of pending) {
     const s = normalize(m.body);
     if (m.type === "reaction" || /^[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!?.,]*$/u.test(s) && m.type === "text") continue;
@@ -73,16 +74,19 @@ export async function resumeDueSbcReply(database = prisma, now = new Date()) {
         AND status IN ('skipped','needs_human','failed')
       RETURNING ("claimToken" IS NULL AND "firstSentAt" IS NULL AND "nextMessageIndex"=0 AND "providerMessageIds"='[]'::jsonb
         AND "appointmentId" IS NULL AND COALESCE(error,'') NOT LIKE '%uncertain%'
-        AND COALESCE(error,'') NOT IN ('global_pause','manual_only','send_interrupted_no_retry') AND NOT EXISTS
+        AND COALESCE(error,'') NOT IN ('customer_contact_refused','customer_requested_human','customer_declined','global_pause','manual_only','send_interrupted_no_retry') AND NOT EXISTS
         (SELECT 1 FROM "AliceAutoSchedule" b WHERE b."conversationId"=t."conversationId" AND b."replyMessageId"=t."sourceMessageId")) AS safe`);
     if (!turn?.safe) return false;
     const scope = { id: item.conversationId, instanceId: ALICE_AUTONOMY_INSTANCE_ID };
     const conversation = await tx.whatsAppConversation.findFirst({ where: scope, select: {
-      aiMode: true, aiModeUpdatedAt: true, instanceId: true, status: true, blockedAt: true, archivedAt: true, commercialPaused: true,
+      aiMode: true, aiModeUpdatedAt: true, aiModeUpdatedBy: true, instanceId: true, status: true, blockedAt: true, archivedAt: true, commercialPaused: true,
       instance: { select: { unit: true, status: true } }, contact: { select: { phone: true } }, commercialHolds: { take: 1, select: { dealId: true } },
     } });
     if (!conversation || !aliceAutonomyConversationEligible({ ...conversation, aiMode: "agent" }) || conversation.commercialHolds.length
       || conversation.instance.unit !== "SBC") return false;
+    // Só a pausa automática pode expirar. O modo selecionado pela equipe guarda o id do operador.
+    if (conversation.aiMode !== "agent" && !(conversation.aiMode === "manual"
+      && ["human-takeover", "alice-handoff"].includes(conversation.aiModeUpdatedBy || ""))) return false;
     if (conversation.instance.status !== "connected") {
       await tx.aliceAutonomousTurn.updateMany({ where: { id: item.id }, data: {
         replyRecoveryAt: null, replyDueAt: new Date(now.getTime() + 15 * 60_000),
@@ -96,7 +100,7 @@ export async function resumeDueSbcReply(database = prisma, now = new Date()) {
       select: { id: true, fromMe: true, body: true, type: true, respondedByName: true } });
     if (!pendingCustomerRequest(history, item.sourceMessageId)) return false;
     const specialistReview = await tx.leadMemory.findFirst({ where: { conversationId: item.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
-    const enrolled = await tx.whatsAppConversation.updateMany({ where: { ...scope, aiMode: conversation.aiMode, aiModeUpdatedAt: conversation.aiModeUpdatedAt },
+    const enrolled = await tx.whatsAppConversation.updateMany({ where: { ...scope, aiMode: conversation.aiMode, aiModeUpdatedAt: conversation.aiModeUpdatedAt, aiModeUpdatedBy: conversation.aiModeUpdatedBy },
       data: { aiMode: "agent", aiModeUpdatedAt: now, aiModeUpdatedBy: "alice-sbc-unanswered" } });
     if (!enrolled.count) return false;
     await tx.aliceAutonomousTurn.updateMany({ where: { id: item.id }, data: {

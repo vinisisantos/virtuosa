@@ -86,3 +86,28 @@ test("retomada de três horas encerra aceite após resposta da equipe e conserva
   assert.equal(pendingCustomerRequest([msg("Tá bom, qual é o preço?"), location], "Tá bom, qual é o preço?"), true);
   assert.equal(pendingCustomerRequest([msg("Tá bom"), msg("Pode reservar esse horário?", true)], "Tá bom"), true);
 });
+
+test("recusa de contato e pedido humano prevalecem sobre perguntas pendentes", () => {
+  const msg = body => ({ id: body, body, type: "text", fromMe: false, respondedByName: null });
+  for (const body of ["Favor parar de enviar mensagens", "Não quero receber mais mensagens.", "Me passa para um atendente", "Quero falar com uma pessoa"]) {
+    assert.equal(pendingCustomerRequest([msg(body), msg("Quanto custa?")], body), false, body);
+  }
+  for (const body of ["Não quero volume, quero flacidez", "Não quero cancelar, qual é o endereço?", "Não quero fotos, só o valor", "Agora não, pode ser amanhã?"]) {
+    assert.equal(pendingCustomerRequest([msg(body)], body), true, body);
+  }
+});
+
+for (const mode of ["manual", "suggestions"]) {
+  test("recuperação de três horas respeita escolha explícita de " + mode, async () => {
+    const { pg, adapter } = await database({ memory: true });
+    try {
+      await activateFixture(pg, instanceId, start);
+      await pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"=$1, "aiModeUpdatedAt"=$2, "aiModeUpdatedBy"='operator' WHERE id='conversation-a'`, [mode, start]);
+      await pg.query(`UPDATE "WhatsAppMessage" SET body='Qual o endereço?' WHERE id='source-a'`);
+      await trackUnansweredSource(adapter, source, start);
+      assert.equal(await resumeDueSbcReply(adapter, due), false);
+      const { rows: [chat] } = await pg.query(`SELECT "aiMode","aiModeUpdatedBy" FROM "WhatsAppConversation" WHERE id='conversation-a'`);
+      assert.deepEqual(chat, { aiMode: mode, aiModeUpdatedBy: "operator" });
+    } finally { await pg.close(); }
+  });
+}

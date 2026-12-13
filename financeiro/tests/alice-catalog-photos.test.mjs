@@ -168,3 +168,43 @@ test("envio incerto de uma foto preserva os recibos anteriores e impede repetiç
     assert.equal((await f.readChat()).unreadCount, 1);
   } finally { await f.pg.close(); }
 });
+
+for (const [reply, reason] of [
+  ["Não quero receber mais mensagens.", "customer_contact_refused"],
+  ["Prefiro falar com uma atendente.", "customer_requested_human"],
+]) {
+  test("antes da venda resolve toda a sequência quando a cliente diz " + reply, async () => {
+    const f = await runnerFixture(claimAliceAutonomousTurn);
+    try {
+      const { requests } = useCatalogFixture(f, [message("photo", "Quero fotos de glúteos."), message("source-a", reply)]);
+      assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+      assert.equal((await f.readTurn()).error, reason);
+      assert.equal((await f.readChat()).aiMode, "manual");
+      assert.deepEqual(requests, []);
+      assert.deepEqual(f.state.sends, []);
+      assert.equal(f.state.generations, 0);
+      assert.equal(f.state.handoffs.length, 1);
+    } finally { await f.pg.close(); }
+  });
+}
+
+test("preserva a segunda pergunta ao entregar uma foto", () => {
+  for (const ending of ["e o valor?", "por favor. Qual o preço?", "Tem vaga para segunda?", "Como funciona?", "Posso levar acompanhante?", "Como posso pagar?"]) {
+    const body = "Quero fotos de glúteos " + ending;
+    assert.equal(requestedAliceCatalog(requestContext([message("source", body)]))?.hasOtherQuestions, true, body);
+  }
+  assert.equal(requestedAliceCatalog(requestContext([message("source", "Tem fotos de antes e depois do glúteo de 60 ml?")]))?.hasOtherQuestions, false);
+});
+
+test("declaração de menoridade em Osasco impede a oferta no turno seguinte", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const { requests } = useCatalogFixture(f, [message("age", "Tenho 17 anos."), message("team", "Posso ajudar?", {fromMe: true}),
+      message("source-a", "Quero fotos de glúteos.")]);
+    f.claim.turn.unit = "Osasco";
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "needs_human");
+    assert.equal((await f.readTurn()).error, "minor_requires_review");
+    assert.deepEqual(requests, []);
+    assert.equal(f.state.handoffs[0].reason, "clinical_safety");
+  } finally { await f.pg.close(); }
+});

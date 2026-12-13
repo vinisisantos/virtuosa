@@ -8,6 +8,7 @@ export type AliceFearPolicy = { kind: "general" | "reaction" | "needles" | "resu
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase()
   .replace(/\p{Cf}/gu, "").replace(/\s+/gu, " ").trim();
 const personalHealth = /\b(?:diabet\w*|doenc\w*|hipertens\w*|tireoid\w*|autoimun\w*|cardiac\w*|epileps\w*|trombos\w*|cancer\w*|convuls\w*|remedi\w*|medicac\w*|medicament\w*|anticoagul\w*|gravid\w*|gestant\w*|gravidez|amament\w*|lactant\w*|alerg\w*|febre|infecc\w*|sangram\w*|falta de ar)\b/u;
+const reportedPain = /\b(?:(?:estou|to|fiquei|acordei|continuo|sinto|tenho) (?:sentindo |com )?(?:muita |uma )?dor(?:es)?|(?:esta|ta|ficou|continua) (?:me )?doendo|(?:fiz|apliquei|realizei)\b.{0,65}\b(?:com dor|sentindo dor|doendo))\b/u;
 const previousProblem = /\b(?:(?:ja )?(?:tive|teve|fiquei|deu|fiz|passei|aconteceu comigo).{0,75}(?:problema|reac\w*|rejeic\w*|complicac\w*|internad\w*|cirurg\w*)|problema.{0,40}(?:outro lugar|outra clinica))\b/u;
 const clinicalHistory = /\b(?:cirurg\w*|operad\w*|internad\w*|complicac\w*|reac\w*|rejeic\w*)\b/u;
 const fear = /\b(?:medo|receio|insegur\w*|preocup\w*|apreensiv\w*|rejeic\w*|reac\w*|contraindic\w*|exagerad\w*|estranh\w*|artificial)\b/u;
@@ -32,7 +33,7 @@ export function aliceFearPolicy(input: unknown): AliceFearPolicy | null {
   const text = incoming.at(-1) || "";
   const pending = (input as Record<string, unknown>).MENSAGENS_RECENTES_SEM_RESPOSTA;
   const current = Array.isArray(pending) && pending.length ? pending.map((item) => normalize(typeof item?.text === "string" ? item.text : "")).join(" ") : text;
-  if (personalHealth.test(current)) return { kind: "health", requiresHuman: true, generalInformationOnly: false };
+  if (personalHealth.test(current) || reportedPain.test(current)) return { kind: "health", requiresHuman: true, generalInformationOnly: false };
   if (previousProblem.test(current)) return { kind: "previous_problem", requiresHuman: true, generalInformationOnly: false };
   if (/\b(?:vou pensar|pensar um pouco|pensar melhor|nao quero decidir agora)\b/u.test(text) && incoming.some((item) => fear.test(item))) {
     return { kind: "thinking", requiresHuman: false, generalInformationOnly: false };
