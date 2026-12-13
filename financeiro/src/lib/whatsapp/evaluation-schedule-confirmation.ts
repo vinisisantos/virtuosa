@@ -146,6 +146,9 @@ export async function sendEvaluationScheduleConfirmation(params: {
     if (proof) await prisma.whatsAppConversation.updateMany({
       where: { id: conversation.id, instanceId: instance.id, aiMode: "agent", status: conversation.status },
       data: { lastOutboundAt: sent.sentAt, ...(conversation.status === "waiting_response" ? { status: "open" } : {}) },
+    }).catch((error: unknown) => {
+      if (!sent.messageRowId || !sent.messageId) throw error;
+      console.error("[Alice] Confirmação gravada, mas o status do Inbox não foi atualizado.", { messageRowId: sent.messageRowId });
     });
 
     if (automation) {

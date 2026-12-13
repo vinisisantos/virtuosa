@@ -88,6 +88,27 @@ for (const unit of ["SBC", "Osasco"]) test(`confirmação inicial da Alice em ${
   assert.equal(finalReads, 1);
   assert.equal(attempts.length, 1);
   assert.match(attempts[0].text, /16:00/);
+  for (const method of ["update", "updateMany"]) {
+    const chats = globalThis.prisma.whatsAppConversation;
+    const original = chats[method];
+    try {
+      chats[method] = async () => { throw new Error("falha de projeção do Inbox"); };
+      assert.equal(await attempt(null), "sent", method);
+      assert.equal(attempts.length, 1);
+      assert.equal(errors.length, 1);
+    } finally {
+      chats[method] = original;
+    }
+  }
+  const messages = globalThis.prisma.whatsAppMessage;
+  const create = messages.create;
+  try {
+    messages.create = async () => { throw new Error("mensagem não persistida"); };
+    assert.equal(await attempt(null), "failed");
+    assert.equal(attempts.length, 1);
+  } finally {
+    messages.create = create;
+  }
   assert.equal(await attempt(`UPDATE "AliceAutonomousTurn" SET "appointmentId"='evaluation'`), "sent");
   if (unit === "SBC") {
     assert.equal(await attempt(`UPDATE "Agendamento" SET status='confirmado'`, { appointmentStatus: "confirmado" }), "sent");

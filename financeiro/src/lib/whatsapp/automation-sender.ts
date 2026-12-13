@@ -148,6 +148,10 @@ async function sendAutomation(params: AutomationTextParams, image?: AutomationIm
   await prisma.whatsAppConversation.update({
     where: { id: params.conversationId },
     data: { lastMessage: image ? whatsAppConversationPreview(params.message, "image") : params.message, lastMessageAt: sentAt },
+  }).catch((error: unknown) => {
+    // Uma prévia atrasada não invalida o recibo do provedor nem a mensagem já gravada na conversa.
+    if (!(params.aliceAutonomous || params.requireProviderMessageId) || !savedMessage.id || !providerMessageId) throw error;
+    console.error("[Automação] Mensagem gravada, mas a prévia do Inbox não foi atualizada.", { messageRowId: savedMessage.id });
   });
 
   return { messageId, messageRowId: savedMessage.id, sentAt };
