@@ -149,27 +149,29 @@ test("requisição da Alice usa Luna, schema de saída e sem IDs do CRM", () => 
   assert.match(request.instructions, /SAFETY\.md/);
 });
 
-test("instruções priorizam a queixa e não pedem nome antes do agendamento em SBC", () => {
-  const request = buildAliceAssistantRequest({ UNIDADE: "SBC" });
-  assert.match(request.instructions, /Em SBC, se o nome não estiver disponível.*somente ao preparar o agendamento/);
-  assert.match(request.instructions, /Em SBC, acolha a queixa já informada/);
-  assert.match(request.instructions, /PADRAO_DE_ATENDIMENTO_SBC, válido para todos os procedimentos/);
-  assert.match(request.instructions, /detalhe relevante.*esclareça antes de explicar/);
-  assert.match(request.instructions, /semana ou no sábado/);
-  assert.match(request.instructions, /não invente horários nem confirme reserva sem validação real/);
-  assert.match(request.instructions, /Nas demais unidades, pergunte o nome/);
-});
+for (const unit of ["SBC", "Osasco"]) {
+  test(`${unit} acolhe a queixa e só solicita o nome ausente ao preparar o agendamento`, () => {
+    const { instructions } = buildAliceAssistantRequest({ UNIDADE: unit });
+    assert.match(instructions, /Se o nome não estiver disponível.*não o pergunte na descoberta.*pergunte ao preparar o agendamento/);
+    assert.match(instructions, /Aproveite o nome que a pessoa já informou e preserve o dia e o horário/);
+    assert.match(instructions, /Acolha a queixa já informada/);
+    assert.match(instructions, /PADRAO_DE_ATENDIMENTO_SBC, válido para todos os procedimentos/);
+    assert.match(instructions, /detalhe relevante.*esclareça antes de explicar/);
+    assert.match(instructions, /semana ou no sábado/);
+    assert.match(instructions, /não invente horários nem confirme reserva sem validação real/);
+  });
 
-test("SBC recebe orientações de escrita natural e considera respostas posteriores da equipe", () => {
-  const sbc = buildAliceAssistantRequest({ UNIDADE: "SBC" });
-  const osasco = buildAliceAssistantRequest({ UNIDADE: "Osasco" });
-  assert.match(sbc.instructions, /tom de WhatsApp de SBC/i);
-  assert.match(sbc.instructions, /travessões/i);
-  assert.match(sbc.instructions, /dois-pontos/i);
-  assert.match(sbc.instructions, /respostas posteriores da equipe/i);
-  assert.match(sbc.instructions, /saudação.*não significa/i);
-  assert.doesNotMatch(osasco.instructions, /tom de WhatsApp de SBC/i);
-});
+  test(`${unit} considera as respostas posteriores da equipe e usa a sua própria grade`, () => {
+    const { instructions } = buildAliceAssistantRequest({ UNIDADE: unit });
+    assert.match(instructions, /tom de WhatsApp natural/i);
+    assert.match(instructions, /travessões/i);
+    assert.match(instructions, /dois-pontos/i);
+    assert.match(instructions, /respostas posteriores da equipe/i);
+    assert.match(instructions, /saudação.*não significa/i);
+    assert.match(instructions, unit === "SBC" ? /HORARIOS_SBC/ : /HORARIOS_OSASCO/);
+    assert.doesNotMatch(instructions, unit === "SBC" ? /HORARIOS_OSASCO/ : /HORARIOS_SBC/);
+  });
+}
 
 test("ambas as unidades recebem orientação para escrita natural sem pontuação artificial", () => {
   for (const unit of ["SBC", "Osasco"]) {
@@ -212,14 +214,13 @@ test("mensagem sobre saúde encaminha localmente e evita avaliação clínica", 
   assert.match(aliceLocalHandoffReply("clinical_safety"), /profissional habilitada/i);
 });
 
-test("dúvidas breves de risco, dor, anestesia ou Anvisa em SBC vão para profissional", () => {
+for (const unit of ["SBC", "Osasco"]) test(`triagem de ${unit} sinaliza dúvidas breves de risco, dor, anestesia ou Anvisa`, () => {
   for (const message of ["Dói?", "Tem risco?", "Usa anestesia?", "Tem Anvisa?"]) {
-    assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: [message] }), "clinical_safety", message);
+    assert.equal(classifyAliceHandoff({ unit, incomingMessages: [message] }), "clinical_safety", message);
   }
-  assert.equal(classifyAliceHandoff({ unit: "Osasco", incomingMessages: ["Dói?"] }), null);
 });
 
-test("em SBC um pedido de informação não torna a identificação de um procedimento uma consulta clínica", () => {
+for (const unit of ["SBC", "Osasco"]) test(`${unit} distingue pedido de informação de consulta clínica`, () => {
   const info = "Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?";
   for (const incomingMessages of [
     [info, "Esse procedimento seria o Endolaser ?"],
@@ -228,10 +229,10 @@ test("em SBC um pedido de informação não torna a identificação de um proced
     ["Pode me dizer o nome do procedimento?"],
     ["Posso saber o valor desse procedimento?"],
     ["Posso ter mais informações", "Esse procedimento seria o Endolaser?"],
-  ]) assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages }), null);
+  ]) assert.equal(classifyAliceHandoff({ unit, incomingMessages }), null);
 });
 
-test("em SBC a intenção de realizar ou a dúvida de saúde continua protegida, mesmo entre mensagens", () => {
+for (const unit of ["SBC", "Osasco"]) test(`${unit} protege dúvidas pessoais de saúde mesmo entre mensagens`, () => {
   for (const incomingMessages of [
     ["Posso fazer", "o procedimento?"],
     ["Posso ter mais informações? Tenho pressão", "alta"],
@@ -239,8 +240,7 @@ test("em SBC a intenção de realizar ou a dúvida de saúde continua protegida,
     ["Posso ter mais informações e saber se posso fazer o procedimento?"],
     ["Posso ter mais informações sobre fazer esse procedimento no meu caso?"],
     ["Esse procedimento seria o Endolaser? Estou grávida."],
-  ]) assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages }), "clinical_safety");
-  assert.equal(classifyAliceHandoff({ unit: "Osasco", incomingMessages: ["Posso ter mais informações sobre esse procedimento?"] }), "clinical_safety");
+  ]) assert.equal(classifyAliceHandoff({ unit, incomingMessages }), "clinical_safety");
 });
 
 test("escopo inativo vai para equipe; fala comercial sobre volume não dispara alerta clínico", () => {
