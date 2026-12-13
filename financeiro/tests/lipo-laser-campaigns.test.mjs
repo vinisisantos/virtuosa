@@ -65,11 +65,11 @@ test('filtra respostas de cada oferta, preservando globais e sem misturar Emagre
   assert.equal(buildSavedReplyCampaignOptions(categories.map(category => ({ name: category.campaignName, unit: 'SBC' }))).length, 3);
 });
 
-test('webhook dá prioridade ao ID confirmado somente no caso Lipo Laser', async () => {
+test('webhook prioriza a origem confirmada do Lipo Laser sobre texto genérico e origem aproximada', async () => {
   const route = await readFile(new URL('../src/app/api/whatsapp/webhook/route.ts', import.meta.url), 'utf8');
   assert.match(route, /const confirmedLipoLaserCampaign = lipoLaserCampaignFromAdId\(adId, leadUnit\)/);
-  assert.match(route, /const explicitCampaignName = confirmedLipoLaserCampaign \|\| prefilledMetaCampaign/);
-  assert.match(route, /const canonicalAdCampaignName = confirmedLipoLaserCampaign \|\| exactSourceCampaignName/);
+  assert.match(route, /const explicitCampaignName = confirmedChristmasCampaign \|\| confirmedPinkFridayCampaign \|\| confirmedLipoLaserCampaign \|\| prefilledMetaCampaign/);
+  assert.match(route, /const canonicalAdCampaignName = confirmedChristmasCampaign \|\| confirmedPinkFridayCampaign \|\| confirmedLipoLaserCampaign \|\| exactSourceCampaignName/);
 });
 
 test('prepara somente seis respostas específicas e usa o parcelamento confirmado', () => {

@@ -47,5 +47,5 @@ test('ID informado e criativos comprovados identificam Lipo Laser 699 somente em
 test('webhook prioriza o criativo Lipo Laser sobre texto genérico predefinido', async () => {
   const source = await readFile(new URL('../src/app/api/whatsapp/webhook/route.ts', import.meta.url), 'utf8');
   assert.match(source, /const confirmedLipoLaserCampaign = lipoLaserCampaignFromAdId\(adId, leadUnit\)\s*\|\| lipoLaserCampaignFromSourceUrl\(adSourceUrl, leadUnit\)/);
-  assert.match(source, /const explicitCampaignName = confirmedLipoLaserCampaign \|\| prefilledMetaCampaign/);
+  assert.match(source, /const explicitCampaignName = confirmedChristmasCampaign \|\| confirmedPinkFridayCampaign \|\| confirmedLipoLaserCampaign \|\| prefilledMetaCampaign/);
 });
