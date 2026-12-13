@@ -6,6 +6,7 @@ import { ALICE_AUTONOMY_INSTANCE_ID as sbc } from "../src/lib/ai-assistant/auton
 import { aliceAutonomyDispatchCommand, osascoWeekendCloseCommand } from "../src/lib/ai-assistant/autonomy/scheduler.ts";
 import { enqueueAliceAutonomousTurn, pauseAliceForHuman } from "../src/lib/ai-assistant/autonomy/queue.ts";
 import { osascoEvaluationSlots } from "../src/lib/ai-assistant/autonomy/osasco-agenda.ts";
+import { aliceAutonomySchedulingTextValid } from "../src/lib/ai-assistant/autonomy/content-policy.ts";
 import { sbcRequestedEvaluationOffer } from "#lib/ai-assistant/sbc-requested-evaluation-offer";
 import { selectAliceKnowledgeDocuments } from "../src/lib/ai-assistant/alice-knowledge-selection.ts";
 import { database, activateFixture, insertTurn } from "./fixtures/alice-autonomy-database.mjs";
@@ -35,6 +36,29 @@ test("grade de Osasco evita domingo, fechamento e avaliações sobrepostas", asy
   assert.ok(!slots.includes("2026-12-05T12:30"));
   assert.ok(!slots.some(s => s.startsWith("2026-12-06")));
   assert.ok(slots.includes("2026-12-07T19:00"));
+});
+
+test("Osasco não oferece avaliação em 25/12 nem em 01/01, inclusive por data pedida", async () => {
+  const db = { agendamento: { findMany: async () => [] } };
+  for (const [closed, saturday, before, after] of [
+    ["2026-12-25", "2026-12-19T15:00:00Z", "2026-12-24", "2026-12-28"],
+    ["2027-01-01", "2026-12-26T15:00:00Z", "2026-12-31", "2027-01-04"],
+  ]) {
+    const now = new Date(saturday);
+    const week = await osascoEvaluationSlots(db, now);
+    assert.equal(week.some(slot => slot.startsWith(closed)), false);
+    assert.equal(week.some(slot => slot.startsWith(before)), true);
+    assert.deepEqual(await osascoEvaluationSlots(db, now, closed), []);
+    const open = await osascoEvaluationSlots(db, now, after);
+    assert.ok(open.length);
+    const day = closed.split("-").reverse().slice(0, 2).join("/"), next = after.split("-").reverse().join("/");
+    const prompt = { UNIDADE: "Osasco", HORARIOS_OSASCO: [...week, ...open] };
+    // Explicar o fechamento precisa continuar possível; ofertar o dia, não.
+    assert.equal(aliceAutonomySchedulingTextValid([`No dia ${day} a unidade de Osasco não abre. Qual outro dia funciona para você?`], now, prompt), true);
+    assert.equal(aliceAutonomySchedulingTextValid([`No dia ${day} a unidade de Osasco não abre. Tenho ${next} às 10h. Funciona para você?`], now, prompt), true);
+    assert.equal(aliceAutonomySchedulingTextValid([`Tenho ${day} às 10h. Funciona para você?`], now, prompt), false);
+    assert.equal(aliceAutonomySchedulingTextValid([`Não abrimos cedo, mas tenho ${day} às 10h.`], now, prompt), false);
+  }
 });
 
 test("conhecimento de Osasco inclui acolhimento e os preços de SBC e o endereço de Osasco", () => {

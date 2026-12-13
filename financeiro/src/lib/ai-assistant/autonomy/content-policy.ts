@@ -1,5 +1,5 @@
 import { isSbcReportedTimeQuestion } from "@/lib/ai-assistant/autonomy/reported-appointment";
-import { OSASCO_SATURDAY_CLOSING } from "#lib/ai-assistant/autonomy/osasco-agenda";
+import { OSASCO_CLOSED_DATES, OSASCO_SATURDAY_CLOSING } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { parseClockTokens, type ClockToken } from "@/lib/ai-assistant/clock-parser";
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
@@ -51,7 +51,17 @@ function inspectScheduling(messages: string[], now: Date, prompt?: unknown, requ
     if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
     if (aliceOfferClaimsUnsupportedScarcity(message)) return fail("unsupported_scarcity");
     let text = withoutSbcAttendanceDescriptions(normalize(message));
-    if (osasco) text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
+    if (osasco) {
+      text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
+      // Explicar que a unidade fecha no feriado não é ofertar o dia. Com horário na frase, segue a validação.
+      text = text.replace(/[^.!?\n]+/gu, sentence => {
+        const dates = [...sentence.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/gu)];
+        return dates.length && /\b(?:nao (?:abre|abrimos|abrira|vai abrir|funciona|havera atendimento)|(?:estara|estaremos|fica|esta) fechad[ao]s?)\b/u.test(sentence)
+          && schedulingClocks(sentence)?.length === 0
+          && dates.every(([, day, month, year]) => OSASCO_CLOSED_DATES.some(key =>
+            key.slice(5) === `${month.padStart(2, "0")}-${day.padStart(2, "0")}` && (!year || key.startsWith(year)))) ? " " : sentence;
+      });
+    }
     if (fields.UNIDADE === "SBC" && fields.RETOMADA_POR_ESPERA) {
       // A duração do acesso a uma foto não informa um horário de avaliação.
       text = text.replace(/\b(?:link|acesso)\s+(?:privado\s+)?(?:fica |ficara |estara |e )?(?:disponivel|valido)\s+por\s+\d+\s+horas?\b/gu, "link temporario");

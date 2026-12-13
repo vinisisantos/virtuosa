@@ -6,6 +6,9 @@ import { addDaysToDateKey, buildEvaluationAvailabilitySlots, evaluationAvailabil
 
 export const OSASCO_EVALUATION_MINUTES = 40;
 
+/** Feriados em que a unidade não abre. A grade semanal não os conhece; datas passadas podem sair sem efeito. */
+export const OSASCO_CLOSED_DATES: readonly string[] = ["2026-12-25", "2027-01-01"];
+
 export async function osascoEvaluationSlots(db: Pick<Prisma.TransactionClient, "agendamento">,
   now: Date, selectedDay?: string) {
   const startDate = selectedDay || saoPauloDateKey(now);
@@ -20,7 +23,7 @@ export async function osascoEvaluationSlots(db: Pick<Prisma.TransactionClient, "
     const begin = new Date(slot.id + ":00-03:00");
     const end = +begin + OSASCO_EVALUATION_MINUTES * 60_000;
     const saturday = new Date(slot.date + "T12:00:00-03:00").getUTCDay() === 6;
-    return slot.time >= (saturday ? "08:00" : "10:00")
+    return !OSASCO_CLOSED_DATES.includes(slot.date) && slot.time >= (saturday ? "08:00" : "10:00")
       && end <= +new Date(slot.date + (saturday ? "T13:00:00-03:00" : "T20:00:00-03:00"))
       && !occupied.some(row => +row.startTime < end && +row.endTime > +begin);
   }).map(slot => slot.id);
