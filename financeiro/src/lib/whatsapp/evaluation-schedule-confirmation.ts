@@ -29,6 +29,7 @@ export async function sendEvaluationScheduleConfirmation(params: {
   allowAuthorizedSbcInstance?: boolean;
   requireProviderMessageId?: boolean;
   appointmentId?: string;
+  appointmentStatus?: string;
   autonomyClaim?: AliceBookingClaim;
   evaluationCostQuestion?: boolean;
 }): Promise<EvaluationScheduleConfirmationResult> {
@@ -130,8 +131,15 @@ export async function sendEvaluationScheduleConfirmation(params: {
       aliceAutonomous: Boolean(proof),
       requireProviderMessageId: params.requireProviderMessageId,
       beforeSend: proof ? async () => {
-        if (!await validateAliceBookingClaim({ claim: proof, conversationId: conversation.id, instanceId: instance.id })) {
-          throw new Error("A conversa mudou antes da confirmação; não reenviar automaticamente.");
+        if (!await validateAliceBookingClaim({
+          claim: proof, conversationId: conversation.id, instanceId: instance.id,
+          booking: {
+            appointmentId: params.appointmentId, status: params.appointmentStatus,
+            unit: params.unit, startTime: params.startTime, clientName: params.clientName,
+            clientPhone: params.clientPhone, lastKnownJid: conversation.lastKnownJid,
+          },
+        })) {
+          throw new Error("Houve uma alteração na conversa, no destinatário ou na avaliação antes da confirmação. Não reenviar automaticamente.");
         }
       } : undefined,
     });

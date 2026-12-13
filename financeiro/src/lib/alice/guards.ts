@@ -2,7 +2,7 @@ import type { AliceRegisteredAppointment } from "@/lib/alice/build-context";
 import { aliceStructuredOutputSchema, type AliceStructuredOutput } from "@/lib/alice/schema";
 import { containsPersonalPresentation, stripRepeatedPresentation } from "@/lib/alice/presentation-filter";
 import { isAliceMemoryScope, type AliceMemoryScope } from "@/lib/alice/memory-input";
-import { aliceAutonomyResponseClaimsBooking, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceAutonomyResponseClaimsBooking, aliceImpliesRegisteredEvaluation, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
 import { validateAliceFearReply, type AliceFearPolicy, type AliceFearViolation } from "@/lib/alice/fear-policy";
 import { ALICE_MESSAGE_MAX_WORDS } from "@/lib/alice/message-parts";
 
@@ -78,7 +78,8 @@ export function guardAliceReply(proposal: unknown, context: AliceGuardContext): 
   if (!messages.length) return { status: "skip", reason: "empty_after_guard", proposal: null, events };
   const fearViolation = validateAliceFearReply(messages, context.fear || null, context.contactName);
   if (fearViolation) return { status: "handoff", reason: fearViolation, proposal: null, events: [...events, { code: fearViolation }] };
-  if (aliceAutonomyResponseClaimsBooking(messages)) return { status: "handoff", reason: "unproven_booking", proposal: null, events: [...events, { code: "unproven_booking" }] };
+  if (aliceAutonomyResponseClaimsBooking(messages)
+    || !context.appointment && aliceImpliesRegisteredEvaluation(messages)) return { status: "handoff", reason: "unproven_booking", proposal: null, events: [...events, { code: "unproven_booking" }] };
   const presented = messages.some(containsPersonalPresentation);
   if (presented !== parsed.data.seApresentouNestaResposta) events.push({ code: "presentation_flag_corrected" });
   return { status: "ready", proposal: { ...parsed.data, resposta: messages,

@@ -111,8 +111,31 @@ const booked = "(?:avaliacao|horario|agendamento|reserva)";
 const claimsBookingWithoutSubject = new RegExp(
   `\\b(?:(?:fica|ficou|esta|ta|tudo) (?:tudo )?${done}|deixei ${done}|${done} (?:para|pra|no dia|dia)\\b)\\b`, "u");
 
+const plainClaim = (messages: string[]) => messages.join("\n").normalize("NFD").replace(/[\p{Diacritic}\p{Cf}*_~]/gu, "").toLowerCase();
+const claimClauses = (text: string) => text.split(/(?<=[.!?])\s+|\n+/u)
+  .filter(clause => !clause.includes("?") && !/^\s*(?:se |caso |quando |assim que )/u.test(clause));
+
+// Cancelar e trocar também são fatos da agenda: só o servidor os anuncia, depois de gravar.
+const agendaItem = "(?:avaliacao|horario|agendamento|reserva|consulta|vaga)";
+const agendaChange = new RegExp([
+  `\\b${agendaItem} (?:ja )?(?:esta|foi|ficou) (?:ja )?(?:cancelad|desmarcad|alterad|mudad|trocad|transferid|adiad|antecipad|garantid)[oa]\\b`,
+  `\\b(?:sua|seu) ${agendaItem} (?:de|do|da|das|para|no|na|dia) [^.!?\\n]{1,40} (?:foi|ficou) (?:cancelad|desmarcad|alterad|mudad|trocad|transferid)[oa]\\b`,
+  `(?<!\\bnao )\\b(?:cancelei|cancelamos|desmarquei|desmarcamos|alterei|alteramos|mudei|mudamos|troquei|trocamos|transferi|transferimos|adiei|antecipei|garanti) (?:(?:a|o) )?(?:(?:sua|seu) )?${agendaItem}\\b`,
+  "\\b(?:coloquei|inclui|adicionei) [^.!?\\n]{0,40}\\bna agenda\\b",
+].join("|"), "u");
+
+const agendaReference = /\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|\d{1,2}\/\d{1,2}|\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2})\b/u;
+/** Só faz sentido para quem tem avaliação registrada; sem registro, é uma confirmação sem prova. */
+export function aliceImpliesRegisteredEvaluation(messages: string[]) {
+  return claimClauses(plainClaim(messages)).some(clause =>
+    /\b(?:te esperamos|esperamos (?:voce|por voce)|te espero|te aguardamos)\b/u.test(clause) && agendaReference.test(clause)
+    || /^\s*(?:(?:prontinho|pronto|perfeito|certo)[,! ]+)?confirmad[oa]\s*[!.]/u.test(clause)
+    || /\b(?:esta|consta|ficou) na (?:nossa )?agenda\b/u.test(clause));
+}
+
 export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
-  const text = messages.join("\n").normalize("NFD").replace(/[\p{Diacritic}\p{Cf}*_~]/gu, "").toLowerCase();
+  const text = plainClaim(messages);
+  if (claimClauses(text).some(clause => agendaChange.test(clause))) return true;
   if (new RegExp(`\\b(?:agendei|agendamos|reservei|reservamos|remarquei|remarcamos|reagendei|reagendamos`
     + `|confirmamos sua (?:avaliacao|presenca)`
     + `|${booked} (?:ja )?(?:esta |foi |ficou |esta tudo )?${done})\\b`, "u").test(text)) return true;

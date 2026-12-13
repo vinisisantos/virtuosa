@@ -362,12 +362,12 @@ export async function tryAliceAutoSchedule(params: {
       conversationId: params.conversationId, offerMessageId: offer.id, replyMessageId: reply.id,
       appointmentId: appointment.id, state: "sending",
     } });
-    if (autonomy && exchange.pendingQuestions.length) {
-      // A pendência precisa sobreviver mesmo se o worker cair depois de enviar a confirmação.
+    if (autonomy) {
+      // O vínculo e a pendência precisam sobreviver se a equipe assumir ou o worker cair antes da confirmação.
       const linked = await tx.aliceAutonomousTurn.updateMany({ where: { id: autonomy.turnId, claimToken: autonomy.claimToken,
         status: "processing", conversationId: params.conversationId, sourceMessageId: reply.id }, data: {
-        appointmentId: appointment.id, messagesJson: { kind: "booking_followup", version: 1,
-          questions: exchange.pendingQuestions, startTime: appointment.startTime.toISOString() },
+        appointmentId: appointment.id, ...(exchange.pendingQuestions.length ? { messagesJson: { kind: "booking_followup", version: 1,
+          questions: exchange.pendingQuestions, startTime: appointment.startTime.toISOString() } } : {}),
       } });
       if (!linked.count) throw bookingLeaseChanged;
     }
@@ -385,7 +385,8 @@ export async function tryAliceAutoSchedule(params: {
   }
   const confirmation = await sendEvaluationScheduleConfirmation({
     request: params.req, unit, instanceId: params.instanceId, conversationId: params.conversationId,
-    appointmentId: booked.appointment.id, clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: unit === "SBC",
+    appointmentId: booked.appointment.id, appointmentStatus: booked.appointment.status,
+    clientName: booked.clientName, clientPhone: params.phone, startTime: booked.appointment.startTime, allowAuthorizedSbcInstance: unit === "SBC",
     requireProviderMessageId: true,
     autonomyClaim: autonomy,
     evaluationCostQuestion: exchange.asksEvaluationCost,

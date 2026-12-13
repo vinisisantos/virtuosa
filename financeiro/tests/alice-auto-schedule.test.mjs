@@ -730,3 +730,13 @@ test("SBC agenda com o nome dado depois do pedido de localização e conserva a 
   assert.notEqual((await changed.run()).status, "booked");
   assert.equal(changed.state.sent, 0);
 });
+
+for (const unit of ["SBC", "Osasco"]) test(`reserva sem dúvida adicional em ${unit} já nasce vinculada ao turno`, async (t) => {
+  // Osasco só atende no fim de semana: sábado, 12/12/2026, em São Paulo.
+  if (unit === "Osasco") t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-12T15:00:00Z") });
+  const f = fixture({ unit, autonomy: true, ...(unit === "Osasco" ? { now: "2026-12-12T15:00:00Z", slot: "2026-12-14T16:00" } : {}) });
+  const result = await f.run();
+  assert.equal(result.status, "booked", result.reason);
+  assert.equal(f.state.turnPatch?.appointmentId, "appointment");
+  assert.equal("messagesJson" in f.state.turnPatch, false);
+});
