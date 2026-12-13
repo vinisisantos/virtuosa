@@ -103,6 +103,20 @@ function withCashPaymentRule(content: string, rule: string) {
   return content.replace(/^## À vista[\s\S]*?(?=^## |(?![\s\S]))/mu, `## À vista\n${rule}\n\n`);
 }
 
+function isSbcLaserTable(unit: unknown, campaign: unknown) {
+  return unit === "SBC" && typeof campaign === "string" && /^(?:lipo|endo)[ -]?laser$/u.test(normalized(campaign).trim());
+}
+
+export function sbcLaserInstallmentTerms(prompt: Record<string, unknown>) {
+  if (!isSbcLaserTable(prompt.UNIDADE, prompt.CAMPANHA)) return null;
+  const base = prompt.BASE_ALICE as { documents?: { source: string; content: string }[] } | null;
+  const docs = base?.documents;
+  if (!Array.isArray(docs) || !docs.some(doc => doc?.source === SBC_LIPO_LASER)) return null;
+  const manual = docs.find(doc => doc?.source === SBC_MANUAL)?.content;
+  const terms = "até 12 vezes sem juros no cartão";
+  return manual?.includes(terms) ? terms : null;
+}
+
 function procedurePaths(value: string) {
   const text = normalized(value);
   const paths: string[] = [];
@@ -161,8 +175,7 @@ export function selectAliceKnowledgeDocuments(params: {
 
   const campaignPaths = procedurePaths(params.campaignName);
   // Só a campanha de tabela autoriza os benefícios. Palavras na conversa podem citar outra oferta.
-  if (params.unit === "SBC" && /^(?:lipo|endo)[ -]?laser$/u.test(normalized(params.campaignName).trim())
-    && byPath.has(SBC_LIPO_LASER)) {
+  if (isSbcLaserTable(params.unit, params.campaignName) && byPath.has(SBC_LIPO_LASER)) {
     campaignPaths.push(SBC_LIPO_LASER);
     const payments = byPath.get("knowledge/payments.md");
     if (payments) byPath.set(payments.path, { ...payments, content: withCashPaymentRule(payments.content,

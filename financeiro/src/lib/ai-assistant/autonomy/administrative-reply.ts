@@ -1,4 +1,5 @@
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { sbcLaserInstallmentTerms } from "@/lib/ai-assistant/alice-knowledge-selection";
 import { isEvaluationLocationRequest } from "@/lib/ai-assistant/evaluation-reply-segments";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 
@@ -45,7 +46,11 @@ export function administrativeReply(context: AliceAutonomousContext) {
   const replies = [];
   if (topics.has("free")) replies.push("A avaliação é gratuita e sem compromisso. 😊");
   if (topics.has("payment")) {
-    replies.push("Você pode parcelar no cartão de crédito. O número de parcelas depende da oferta. Também aceitamos Pix e débito. O boleto parcelado está sujeito à análise de crédito.");
+    const terms = !context.handoffReason && sbcLaserInstallmentTerms(context.prompt);
+    const card = terms
+      ? `Para o Lipo Laser de tabela, é possível parcelar em ${terms} de crédito.`
+      : "Você pode parcelar no cartão de crédito. O número de parcelas depende da oferta.";
+    replies.push(card + " Também aceitamos Pix e débito. O boleto parcelado está sujeito à análise de crédito.");
   }
   if (topics.has("address")) replies.push("A " + clinic.clinicName + " fica na " + clinic.address + ".\n📍 " + clinic.locationUrl);
   if (topics.has("parking")) replies.push(unit === "SBC" ? "Temos três vagas em frente à clínica."

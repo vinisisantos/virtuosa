@@ -66,7 +66,11 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
       }
       assert.equal(selected.find(doc => doc.source === laserPath).content, read(laserPath));
       for (const expected of ["699,00", "12 vezes sem juros", "10 sessões de drenagem por região", "30 drenagens",
-        "tape ou short de compressão", "CRBM", "Não fixe prazos"]) assert.ok(text.includes(expected), expected);
+        "tape ou short de compressão", "CRBM", "Não fixe prazos", "sem cobrança adicional",
+        "condições especiais diariamente", "três regiões no mesmo dia", "não tenho acesso", "por escrito"]) {
+        assert.ok(text.includes(expected), expected);
+      }
+      assert.doesNotMatch(text, /699,90|garantimos a recuperação|vou confirmar se há cobrança/i);
       assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion] }), null);
       assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion, "Inclui anestesia e medicação?"] }), "clinical_safety");
     }

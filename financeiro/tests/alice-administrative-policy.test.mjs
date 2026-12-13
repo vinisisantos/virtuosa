@@ -31,6 +31,24 @@ test("o pedido administrativo é fechado, local e não inclui orientação clín
   assert.equal(explicitAliceTopic("Quero Botox ou preenchimento facial"), null);
 });
 
+test("parcelamento curto só informa o limite confirmado da ficha de Lipo Laser de tabela em SBC", () => {
+  const manual = { source: "knowledge/manual-atendimento-sbc.md", content: "até 12 vezes sem juros no cartão" };
+  const laser = { source: "knowledge/lipo-laser-sbc.md", content: "Lipo Laser de tabela" };
+  const ask = ({ unit = "SBC", docs = [manual, laser], reason = null, text = "Vocês parcelam?" } = {}) => {
+    const source = { id: "source", type: "text", fromMe: false, body: text };
+    return administrativeReply({ conversation: { instance: { id: unit === "SBC" ? LEADS_SBC_INSTANCE_ID : LEADS_OSASCO_INSTANCE_ID } },
+      prompt: { UNIDADE: unit, CAMPANHA: "LIPO LASER", BASE_ALICE: { documents: docs } },
+      handoffReason: reason, messages: [source], source });
+  };
+  assert.match(ask(), /até 12 vezes sem juros no cartão/);
+  assert.match(ask({ text: "A avaliação é gratuita? Quais são as formas de pagamento?" }), /gratuita[\s\S]*até 12 vezes sem juros/);
+  for (const params of [{ unit: "Osasco" }, { docs: [manual] }, { docs: [laser] }, { reason: "unsupported_procedure" }]) {
+    assert.doesNotMatch(ask(params), /12 vezes/);
+  }
+  assert.equal(ask({ reason: "clinical_safety" }), null);
+  assert.equal(ask({ text: "Vocês parcelam? E o desconto à vista?" }), null);
+});
+
 test("pergunta administrativa de menor em SBC pode receber a política sem confirmação de elegibilidade",() => {
   for (const text of [
     "Menor de idade pode fazer o procedimento?",
