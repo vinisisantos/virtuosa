@@ -45,3 +45,15 @@ test("Alice se apresenta e usa a pergunta certa na primeira mensagem padrão das
   const [ultraformer, pacotao] = SBC_CHRISTMAS_OFFERS;
   assert.equal(sbcCommercialReply(context(ultraformer.opening, { CAMPANHA: pacotao.name })), null);
 });
+
+test("AL-32: só uma pergunta exclusiva de preço da papada usa a resposta de valor fixo", () => {
+  for (const text of ["Quanto tempo dura a lipo de papada?", "Quanto tempo de recuperação da lipo de papada?",
+    "Qual o valor do Lip Up Papada e onde vocês ficam?", "Quanto custa Lip Up Papada e quantas sessões preciso?",
+    "Quanto custa lipo de papada? Posso ir sábado?", "Não quero o valor da lipo de papada"]) {
+    assert.equal(sbcCommercialReply(context(text)), null, text);
+  }
+  for (const text of ["Quanto custa Lip Up Papada?", "Qual o preço da lipo de papada?",
+    "Lipo de papada custa quanto?", "Oi! Qual é o valor do Lip Up Papada?", "Quanto fica a lipo na papada?"]) {
+    assert.match(sbcCommercialReply(context(text)), /R\$ 799,00/, text);
+  }
+});

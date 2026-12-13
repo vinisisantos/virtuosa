@@ -4,7 +4,16 @@ import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
-const price = /\b(?:valor|preco|quanto|custa)\b/u;
+
+function onlyLipUpPrice(text: string) {
+  const procedure = /\b(?:(?:da|do|a|o) )?(?:lip\s*up|liput|lipo) (?:(?:de|na|da) )?papada\b/u;
+  if (!procedure.test(text)) return false;
+  // Uma resposta fixa sobre preço não resolve duração, localização ou outro pedido na mesma mensagem.
+  const question = text.replace(procedure, " ").replace(/\s+/gu, " ").trim()
+    .replace(/^(?:oi|ola|bom dia|boa tarde|boa noite)[!,. ]+/u, "")
+    .replace(/[, ]*por favor[?.! ]*$/u, "").trim();
+  return /^(?:(?:qual (?:e )?)?(?:o )?(?:valor|preco)|quanto(?: custa| fica| sai| e)?|custa quanto|fica quanto)[?.! ]*$/u.test(question);
+}
 
 export function sbcCommercialReply(context: AliceAutonomousContext) {
   if (context.prompt.UNIDADE !== "SBC" || context.bookingFollowup || context.prompt.ANEXOS_NAO_INTERPRETADOS
@@ -29,8 +38,7 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
   if (/^(?:ola[!,. ]+)?vim pela gordura localizada[, ]+posso ter mais informacoes sobre isso\??$/u.test(text)) {
     return "Oi! Sou a Alice, da Virtuosa de São Bernardo. A especialista pode avaliar a gordura localizada e orientar sobre as opções para a região que você deseja tratar. Qual região você gostaria de avaliar?";
   }
-  if (price.test(text) && /\b(?:lip\s*up|liput|lipo(?: de)?)\s+(?:na |da )?papada\b/u.test(text)
-    && !/\b(?:endolaser|combina|pacote|pix|parcela)\b/u.test(text)) {
+  if (onlyLipUpPrice(text)) {
     return "O Lip Up Papada custa R$ 799,00 em São Bernardo. Quer que eu te ajude a agendar uma avaliação gratuita?";
   }
   if (/^(?:(?:qual(?: e)? (?:o )?(?:valor|preco)|quanto (?:custa|fica)) (?:do endolaser )?(?:na|da|para a) papada)[?.! ]*$/u.test(text)
