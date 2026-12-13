@@ -15,7 +15,7 @@ export const evaluationTemporalReference = new RegExp([
 ].join('|'), 'u');
 // Resposta curta a uma oferta, como "11" ou "ss, sexta 11"; o horário só vale se coincidir com a oferta.
 const bareHourSelection = /^(?:(?:ss|sim|ok|pode ser|pode)[,\s]+)?(?:(?:(?:na|no)\s+)?(?:segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?[,\s]+)?(?:(?:as|a)\s+)?\d{1,2}$/u;
-const blocker = /\b(?:nao|nunca|talvez|caso|se|depend\w*|preciso|pensar|espera|aguard\w*|deixa|desisti|cancel\w*|mudei|retrata\w*|te aviso|eu aviso|vou ver|vou confirmar|depois (?:eu )?confirmo|outro horario|outro dia)\b/u;
+const blocker = /\b(?:nao|nunca|talvez|caso|se|desde que|contanto|sendo (?:gratuit\w*|gratis|de graca)|depend\w*|preciso|pensar|espera|aguard\w*|deixa|desisti|cancel\w*|mudei|retrata\w*|te aviso|eu aviso|vou ver|vou confirmar|depois (?:eu )?confirmo|outro horario|outro dia)\b/u;
 const greeting = /^(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|obrigad[ao]|obg(?:d[ao]?)?)$/u;
 const costQuestion = /^(?:tem (?:algum )?custo(?: (?:a|na|para a|da) avaliacao)?|a avaliacao (?:tem (?:algum )?custo|e (?:gratuita|paga))|quanto (?:custa|e) a avaliacao)$/u;
 const addressQuestion = /^(?:(?:qual (?:e )?(?:o )?|(?:me )?(?:manda|mande|envia|envie|pode mandar|pode enviar) (?:o )?)(?:endereco|localizacao)(?: (?:da clinica|pra mim|para mim|por favor))*|onde (?:fica|e) (?:a clinica|a virtuosa|o endereco))$/u;
@@ -29,7 +29,7 @@ export function isEvaluationLocationRequest(body: string) {
 const landmarkQuestion = /^(?:voces|vcs|a clinica) fica(?:m)? (?:proxim[oa]s? (?:a|ao|da|do)|perto (?:da|do|de)) .{1,100}$/u;
 const thanksEmoji = /^(?:🙏[\u{1f3fb}-\u{1f3ff}]?|❤\uFE0F?)+$/u;
 const generalFear = /^(?:(?:eu )?(?:tenho|morro de|estou com|to com) (?:muito )?(?:medo|receio)(?: (?:de|da|do|das|dos|desse|dessa) (?:agulhas?|injecao|dor|doer|procedimento|tratamento|resultado)(?: demais)?)?|(?:mas )?doi(?: muito)?|e doloroso)$/u;
-const supplementaryQuestion = /^(?:mas )?(?:como funciona(?: (?:isso|o procedimento|o tratamento))?|como (?:e feit[oa]|e aplicad[oa])(?: (?:o procedimento|o tratamento))?|o que (?:e|seria)(?: (?:isso|o procedimento|o tratamento))?|e injetavel|tem agulha|usa agulha|tem anestesia|usa anestesia|qual (?:e )?(?:o |a )?(?:produto|marca|valor|preco)|quais (?:sao )?os valores|quanto custa(?: (?:isso|o procedimento|o tratamento))?|quanto tempo dura(?: (?:o procedimento|o tratamento|a sessao|a avaliacao|o efeito))?|como (?:ficou|fica|ficam|vai ficar)(?: o resultado)?(?: (?:apos|depois) (?:d?o|de) (?:procedimento|tratamento))?|qual (?:e )?o resultado|fica natural|tem (?:mais )?fotos(?: (?:pra|para) ver)?|pode (?:me )?(?:mandar|enviar) (?:mais )?fotos(?: por favor)?)$/u;
+const supplementaryQuestion = /^(?:mas )?(?:como funciona(?: (?:isso|o procedimento|o tratamento))?|como (?:e feit[oa]|e aplicad[oa])(?: (?:o procedimento|o tratamento))?|o que (?:e|seria)(?: (?:isso|o procedimento|o tratamento))?|e injetavel|tem agulha|usa agulha|tem anestesia|usa anestesia|qual (?:e )?(?:o |a )?(?:produto|marca|valor|preco)(?: d[oe] (?:procedimento|tratamento))?|quais (?:sao )?os valores|quanto (?:custa|fica|sai)(?: (?:isso|o procedimento|o tratamento))?|quanto tempo dura(?: (?:o procedimento|o tratamento|a sessao|a avaliacao|o efeito))?|como (?:ficou|fica|ficam|vai ficar)(?: o resultado)?(?: (?:apos|depois) (?:d?o|de) (?:procedimento|tratamento))?|qual (?:e )?o resultado|fica natural|tem (?:mais )?fotos(?: (?:pra|para) ver)?|pode (?:me )?(?:mandar|enviar) (?:mais )?fotos(?: por favor)?)$/u;
 const schedulingQuestion = /\b(?:horarios?|vagas?|data|dia|agend\w*|marcar|confirm\w*|disponiv\w*)\b/u;
 
 export type EvaluationReplySegments = {
@@ -50,7 +50,8 @@ export function splitEvaluationReply(body: string): EvaluationReplySegments {
   if (evaluationReplyBlocksBooking(body)) return { ...result, blocked: true };
   const boundaries = body
     .replace(/,\s*(?=(?:(?:qual|quais|como|quanto|onde|tem|pode|posso|d[oó]i|morro|tenho medo|a avalia[çc][aã]o)\b))/giu, '\n')
-    .replace(/\s+(?=(?:qual (?:o |[eé] )?endere[çc]o|manda o endere[çc]o|d[oó]i muito|morro de medo|tenho medo|tem algum custo|a avalia[çc][aã]o [eé])\b)/giu, '\n');
+    .replace(/\s+e\s+(?=(?:qual|quais|quanto|onde|como)\b)/giu, '\n')
+    .replace(/\s+(?=(?:qual (?:[eé] )?(?:o )?(?:valor|pre[çc]o)|quanto (?:custa|fica|sai)|qual (?:o |[eé] )?endere[çc]o|manda o endere[çc]o|d[oó]i muito|morro de medo|tenho medo|tem algum custo|a avalia[çc][aã]o [eé])\b)/giu, '\n');
   const clauses = boundaries.match(/[^.!?\n]+[.!?]?/gu) || [];
   for (const raw of clauses) {
     const clause = raw.trim();
