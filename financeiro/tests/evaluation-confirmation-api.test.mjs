@@ -159,6 +159,21 @@ test('AL-21/22: incerteza depois do início do envio nunca autoriza repetição 
   }
 });
 
+test('AL-21: recibo ausente ou malformado não cria confirmação artificial nem reenvio', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  for (const id of [undefined, "", "   ", 42, {value:"inválido"}]) {
+    const send = await rescheduleCase('SBC');
+    let count = 0;
+    globalThis.fetch = async () => { count++; return Response.json({key:{id}}); };
+    assert.equal((await send()).status, 'failed');
+    assert.equal((await send()).status, 'failed');
+    assert.equal(count, 1);
+    assert.equal(messages.length, 0);
+    assert.equal(logs[0].triggerData.deliveryUncertain, true);
+  }
+});
+
 test('AL-22: respeita sucesso legado e permite nova tentativa se a instância nem estava conectada', async () => {
   const send = await rescheduleCase('SBC');
   instance.status = 'disconnected';

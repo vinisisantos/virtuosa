@@ -402,7 +402,7 @@ export async function processAliceAutonomousTurn(
       ? sbcReportedTimePreference(context, now()) : null;
     const requestedDaySlots = reportedTime?.day ? sbcEvaluationOptionsOn(reportedTime.day, now()) : requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
       ? requestedOffer.slots : undefined;
-    const useOperationalReply = (reply: string) => {
+    const prepareOperationalReply = (reply: string) => {
       messages = [reply];
       if (memoryRuntime) payload = { version: 1, persistMemory: false, proposal: { resposta: messages,
         memoria: { resumo: "Resposta operacional sem atualização de fatos da cliente." },
@@ -413,11 +413,11 @@ export async function processAliceAutonomousTurn(
         || bookingFollowup || staleScheduling) return false;
       const reply = recoverUnprovenBooking(context, now(), schedulingState);
       if (!reply || aliceAutonomyResponseClaimsBooking([reply]) || !aliceAutonomySchedulingTextValid([reply], now(), context.prompt)) return false;
-      useOperationalReply(reply);
+      prepareOperationalReply(reply);
       return true;
     };
     const saveOperationalReply = async (reply: string) => {
-      useOperationalReply(reply);
+      prepareOperationalReply(reply);
       const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
         data: { messagesJson: payload || messages, usageRecorded: turn.usageRecorded || !turn.generationStartedAt } });
       return saved.count > 0;

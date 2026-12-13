@@ -59,7 +59,7 @@ async function sendAutomation(params: AutomationTextParams, image?: AutomationIm
   await params.beforeSend?.();
 
   const provider = getInstanceProvider(params.dbInstance);
-  let sendData: any = {};
+  let providerMessageId: unknown;
 
   if (provider === "waha") {
     const signal = params.providerTimeoutMs ? AbortSignal.timeout(params.providerTimeoutMs) : undefined;
@@ -74,7 +74,8 @@ async function sendAutomation(params: AutomationTextParams, image?: AutomationIm
       text: params.message,
       signal,
     });
-    sendData = send.data;
+    const sendData = send.data;
+    providerMessageId = extractWahaMessageId(sendData);
     if (!send.res.ok) {
       if (image) throw new Error(`Envio de imagem pela WAHA retornou HTTP ${send.res.status}.`);
       throw new Error(`Erro ao enviar automação pela WAHA: ${JSON.stringify(sendData).slice(0, 300)}`);
@@ -97,18 +98,19 @@ async function sendAutomation(params: AutomationTextParams, image?: AutomationIm
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
-    sendData = await sendRes.json().catch(() => ({}));
+    const sendData: { key?: { id?: unknown }; id?: unknown } | null = await sendRes.json().catch(() => ({}));
+    providerMessageId = sendData?.key?.id || sendData?.id;
     if (!sendRes.ok) {
       if (image) throw new Error(`Envio de imagem pela Evolution retornou HTTP ${sendRes.status}.`);
       throw new Error(`Erro ao enviar automação: ${JSON.stringify(sendData).slice(0, 300)}`);
     }
   }
 
-  const providerMessageId = provider === "waha" ? extractWahaMessageId(sendData) : sendData?.key?.id || sendData?.id;
-  if ((params.requireProviderMessageId || params.aliceAutonomous) && (typeof providerMessageId !== "string" || !providerMessageId.trim())) {
+  const receiptId = typeof providerMessageId === "string" && providerMessageId.trim() ? providerMessageId : null;
+  if ((params.requireProviderMessageId || params.aliceAutonomous) && !receiptId) {
     throw new Error("Provedor não confirmou o identificador da mensagem. Não repetir automaticamente.");
   }
-  const messageId = providerMessageId || (provider === "waha"
+  const messageId = receiptId || (provider === "waha"
     ? `auto_waha_${params.conversationId}_${Date.now()}` : `auto_${params.conversationId}_${Date.now()}`);
   const sentAt = new Date();
 
@@ -150,7 +152,7 @@ async function sendAutomation(params: AutomationTextParams, image?: AutomationIm
     data: { lastMessage: image ? whatsAppConversationPreview(params.message, "image") : params.message, lastMessageAt: sentAt },
   }).catch((error: unknown) => {
     // Uma prévia atrasada não invalida o recibo do provedor nem a mensagem já gravada na conversa.
-    if (!(params.aliceAutonomous || params.requireProviderMessageId) || !savedMessage.id || !providerMessageId) throw error;
+    if (!(params.aliceAutonomous || params.requireProviderMessageId) || !savedMessage.id || !receiptId) throw error;
     console.error("[Automação] Mensagem gravada, mas a prévia do Inbox não foi atualizada.", { messageRowId: savedMessage.id });
   });
 
