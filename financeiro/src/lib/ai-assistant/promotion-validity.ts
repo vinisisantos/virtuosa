@@ -26,7 +26,7 @@ export function belongsToCurrentCampaign(message: { timestamp: Date }, opening: 
 export function explicitAliceTopic(body: string) {
   const text = body.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
     .replace(/[!.,?]+/gu, " ").replace(/\s+/gu, " ").trim();
-  const match = /^(?:(?:oi|ola|bom dia|boa tarde|boa noite|agora) )*(?:eu )?(?:quero|queria|gostaria de|tenho interesse (?:em|no|na|nos)|voces fazem|qual (?:e )?o (?:valor|preco) d[oa]s?|quanto custa) (?:(?:saber (?:mais )?sobre|(?:mais )?informacoes (?:de|sobre)|fazer|agendar (?:uma )?avaliacao (?:de|para)) )?(?:(?:o|a|os) )?(gluteos? perfeitos?|botox|endo ?laser|lipo ?laser|gordura localizada)$/u.exec(text);
+  const match = /^(?:(?:oi|ola|bom dia|boa tarde|boa noite|agora) )*(?:eu )?(?:quero|queria|gostaria de|tenho interesse (?:em|no|na|nos)|voces fazem|qual (?:e )?o (?:valor|preco) d[oa]s?|quanto custa) (?:(?:saber (?:mais )?(?:sobre|d[aeo]s?)|(?:mais )?informacoes (?:de|sobre)|fazer|agendar (?:uma )?avaliacao (?:de|para)) )?(?:(?:o|a|os) )?(gluteos? perfeitos?|botox|endo ?laser|lipo ?laser|gordura localizada)$/u.exec(text);
   if (!match) return null;
   if (match[1].startsWith("gluteo")) return "Glúteo Perfeito";
   if (match[1] === "botox") return "Botox";

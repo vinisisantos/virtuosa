@@ -88,3 +88,20 @@ test("encaminhamento clínico, Osasco, Botox e outras campanhas preservados", ()
   assert.equal(isSbcOpeningSequenceContext("SBC", prompt([welcome])), true);
   assert.equal(isSbcOpeningSequenceContext("Osasco", prompt([welcome], { UNIDADE: "Osasco" })), true);
 });
+
+test("a última correção de objetivo ou dúvida corrente prevalece sobre a campanha de glúteos", () => {
+  for (const UNIDADE of ["SBC", "Osasco"]) {
+    for (const [request, response] of [
+      ["Agora eu quero saber do Botox", "Você quer conhecer o Botox para qual região?"],
+      ["Não quero volume, quero melhorar a flacidez.", "Vamos conversar sobre a flacidez."],
+      ["Quero saber as formas de pagamento", "Vou conferir as formas de pagamento."],
+    ]) {
+      const input = prompt([intro, client("Quero volume"), client(request)], { UNIDADE });
+      assert.deepEqual(apply(input, generated(response)).messages, [response], UNIDADE + " " + request);
+    }
+    const corrected = prompt([intro, client("Não quero volume. Só flacidez"), client("Pode explicar melhor")], { UNIDADE });
+    assert.equal(sbcGluteoConversationFlow(corrected).needsVolumeDiscovery, false);
+    const changed = prompt([...corrected.CONVERSA, client("Quero volume também")], { UNIDADE });
+    assert.equal(sbcGluteoConversationFlow(changed).needsVolumeDiscovery, true);
+  }
+});

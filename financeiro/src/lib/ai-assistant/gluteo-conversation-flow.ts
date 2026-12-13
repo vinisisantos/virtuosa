@@ -1,3 +1,4 @@
+import { explicitAliceTopic } from "@/lib/ai-assistant/promotion-validity";
 import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import { readAliceContextDialogue, readAliceContinuityControls } from "@/lib/alice/context-controls";
@@ -17,15 +18,23 @@ export function sbcGluteoConversationFlow(input: unknown) {
   const team = dialogue.filter((item) => item.role === "atendente");
   const { introduced, introduction } = sbcConversationPresentation(input)!;
   const clientMessages = dialogue.filter((item) => item.role === "cliente");
-  const preference = clientMessages.findLast((item) => {
+  // Uma campanha antiga não invalida uma mudança de assunto ou correção de objetivo.
+  const correction = clientMessages.findLastIndex(item => {
+    const text = normalize(item.text);
+    const topic = explicitAliceTopic(text);
+    return Boolean(topic && topic !== "Glúteo Perfeito")
+      || /\b(?:nao (?:quero|busco|preciso de) (?:mais )?(?:ganhar |aumentar |aumento de |ganho de )?volume|sem (?:ganho de )?volume)(?:$|[.,!?]|\s+(?:quero|prefiro|e sim|so|apenas|mas))|\b(?:so|apenas|somente) (?:a )?flacidez\b/u.test(text);
+  });
+  const relevant = clientMessages.slice(correction + 1);
+  const preference = relevant.findLast((item) => {
     const text = normalize(item.text);
     return /\b(?:medio|moderado|grande|maior|marcante|discreto|pequeno|sutil|natural)\b/u.test(text)
       && (/\b(?:volum\w*|bumbum|resultado|ganho)\b/u.test(text) || /^(?:quero |prefiro |busco |um |mais |bem )*(?:medio|moderado|grande|maior|marcante|discreto|pequeno|sutil|natural)[.!\s]*$/u.test(text));
   });
   // Uma negação ou dúvida mais recente não confirma a preferência anterior.
   const volumeKnown = preference ? !/\b(?:nao|nem|talvez|duvida|ou)\b|\?/u.test(normalize(preference.text))
-    : Boolean(readAliceContinuityControls(input)?.resultLevelKnown);
-  const hasVolumeGoal = Boolean(preference || clientMessages.some((item) => /\b(?:volum\w*|aument\w*|projecao)\b/u.test(normalize(item.text))));
+    : correction < 0 && Boolean(readAliceContinuityControls(input)?.resultLevelKnown);
+  const hasVolumeGoal = Boolean(preference || relevant.some((item) => /\b(?:volum\w*|aument\w*|projecao)\b/u.test(normalize(item.text))));
   const awaitingVolume = dialogue.at(-1)?.role === "atendente" && team.some((item) =>
     /\b(?:medio|moderado)\b/u.test(normalize(item.text)) && /\b(?:grande|maior|marcante)\b/u.test(normalize(item.text)) && /\?/u.test(item.text));
   const pending = Array.isArray(prompt.MENSAGENS_RECENTES_SEM_RESPOSTA) ? prompt.MENSAGENS_RECENTES_SEM_RESPOSTA : [];
@@ -35,7 +44,7 @@ export function sbcGluteoConversationFlow(input: unknown) {
   if (!questions.length) questions.push(lastClient?.text || "");
   const directQuestion = questions.some((text) => {
     const normalized = normalize(text);
-    return /\b(?:preco|valor|quanto|custa|duracao|parcel\w*|marca|produto|composicao|como funciona)\b/u.test(normalized)
+    return /\b(?:preco|valor|quanto|custa|duracao|pagamento|pagar|pix|boleto|cartao|parcel\w*|marca|produto|composicao|como funciona)\b/u.test(normalized)
       || (/\?/u.test(normalized) && !/vim pel[oa]|mais informacoes sobre isso/u.test(normalized));
   });
   return { introduced, volumeKnown, needsVolumeDiscovery: hasVolumeGoal && !volumeKnown, awaitingVolume, directQuestion, introduction, volumeQuestion };
