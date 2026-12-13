@@ -275,7 +275,8 @@ export async function upsertPipelineEvaluationAppointment(params: {
     const groupNotice = scheduleChanged ? await enqueueEvaluationGroupStatusNotice(database, {
       appointment, previousStatus: existing.status, previousStartTime: existing.startTime,
     }) : null;
-    return { ...appointment, evaluationGroupNoticeId: groupNotice?.status === "queued" ? groupNotice.noticeId : null };
+    return { ...appointment, rescheduledFrom: scheduleChanged ? existing.startTime : null,
+      evaluationGroupNoticeId: groupNotice?.status === "queued" ? groupNotice.noticeId : null };
   }
 
   const appointment = await database.agendamento.create({
@@ -293,7 +294,7 @@ export async function upsertPipelineEvaluationAppointment(params: {
   if (evaluationGroupNoticeId && appointment.status === "confirmado") {
     await enqueueEvaluationGroupStatusNotice(database, { appointment, previousStatus: "pendente" });
   }
-  return { ...appointment, evaluationGroupNoticeId };
+  return { ...appointment, rescheduledFrom: null, evaluationGroupNoticeId };
 }
 
 export async function findEvaluationScheduleConflict(params: {

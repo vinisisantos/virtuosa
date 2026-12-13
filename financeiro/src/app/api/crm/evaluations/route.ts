@@ -763,6 +763,7 @@ export async function PATCH(req: NextRequest) {
           clientPhone: updated.clientPhone,
           previousStartTime: previous.startTime,
           startTime: updated.startTime,
+          updatedAt: updated.updatedAt,
           createdBy: guard.userName,
         })
       : null;

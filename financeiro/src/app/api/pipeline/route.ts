@@ -779,9 +779,6 @@ export async function POST(req: NextRequest) {
         nextStage: effectiveStage,
         nextStageId: placement.stageId,
       });
-      const existingAppointment = evaluationStartTime
-        ? (await getPipelineEvaluationAppointments([existingEntry.id])).get(existingEntry.id) || null
-        : null;
       const existingProcedureSelections = !hasProcedureSubmission
         ? await getPipelineProcedureSelections(prisma, [existingEntry.id])
         : new Map<string, string[]>();
@@ -912,17 +909,16 @@ export async function POST(req: NextRequest) {
         : { status: 'not_applicable' as const };
       const rescheduleNotification = (
         !movedToScheduled
-        && existingAppointment
-        && updated.appointment
-        && existingAppointment.startTime.getTime() !== updated.appointment.startTime.getTime()
+        && updated.appointment?.rescheduledFrom
       )
         ? await sendEvaluationRescheduleNotification({
             unit: updated.saved.unit,
             appointmentId: updated.appointment.id,
             clientName: updated.saved.clientName,
-            clientPhone: contactPhone || existingAppointment.clientPhone,
-            previousStartTime: existingAppointment.startTime,
+            clientPhone: updated.appointment.clientPhone,
+            previousStartTime: updated.appointment.rescheduledFrom,
             startTime: updated.appointment.startTime,
+            updatedAt: updated.appointment.updatedAt,
             createdBy: guard.userName || ownerAssignedName || 'Sistema',
           })
         : { status: 'not_applicable' as const };
@@ -1249,7 +1245,7 @@ export async function PUT(req: NextRequest) {
     }
 
     const shouldLoadExistingAppointment = Boolean(
-      evaluationStartTime || requestedEvaluationClientName || (isClosing && targetStage === 'fechado' && !closedAt),
+      (!evaluationStartTime && requestedEvaluationClientName) || (isClosing && targetStage === 'fechado' && !closedAt),
     );
     const existingAppointment = shouldLoadExistingAppointment
       ? (await getPipelineEvaluationAppointments([existing.id])).get(existing.id) || null
@@ -1434,17 +1430,16 @@ export async function PUT(req: NextRequest) {
       : { status: 'not_applicable' as const };
     const rescheduleNotification = (
       !isMovingToScheduled
-      && existingAppointment
-      && updated.appointment
-      && existingAppointment.startTime.getTime() !== updated.appointment.startTime.getTime()
+      && updated.appointment?.rescheduledFrom
     )
       ? await sendEvaluationRescheduleNotification({
           unit: updated.saved.unit,
           appointmentId: updated.appointment.id,
           clientName: updated.saved.clientName,
-          clientPhone: existingClient?.phone || contactPhone || existingAppointment.clientPhone,
-          previousStartTime: existingAppointment.startTime,
+          clientPhone: updated.appointment.clientPhone,
+          previousStartTime: updated.appointment.rescheduledFrom,
           startTime: updated.appointment.startTime,
+          updatedAt: updated.appointment.updatedAt,
           createdBy: guard.userName || assignedName || 'Sistema',
         })
       : { status: 'not_applicable' as const };

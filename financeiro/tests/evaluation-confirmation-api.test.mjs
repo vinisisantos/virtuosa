@@ -36,7 +36,7 @@ globalThis.prisma = {
     upsert: async ({create}) => { writes++; const c = {id:'contact',...create}; contacts.push(c); return c; },
     update: async ({where,data}) => { writes++; const c=contacts.find(c=>c.id===where.id); Object.assign(c,data);return c; },
   },
-  whatsAppMessage: { create: async ({data}) => { writes++; messages.push(data); return data; } },
+  whatsAppMessage: { create: async ({data}) => { writes++; messages.push(data); return { ...data, id:'message-row' }; } },
   automation: {
     findFirst: async () => automation,
     create: async ({data}) => { writes++; automation = {id:'automation',...data}; return automation; },
@@ -44,9 +44,18 @@ globalThis.prisma = {
     update: async () => { writes++; return automation; },
   },
   automationLog: {
-    findFirst: async ({where}) => logs.find(l => l.automationId===where.automationId && where.result.in.includes(l.result) && l.triggerData.executionKey===where.OR[0].triggerData.equals),
+    findFirst: async ({where}) => logs.find(l => l.automationId===where.automationId
+      && (where.result.in ? where.result.in.includes(l.result) : where.result === l.result)
+      && (!where.NOT || !l.id.startsWith(where.NOT.id.startsWith))
+      && (!where.executedAt || l.executedAt >= where.executedAt.gte)
+      && l.triggerData.executionKey === (where.triggerData ?? where.OR[0].triggerData).equals),
+    findUnique: async ({where}) => logs.find(l => l.id === where.id) ?? null,
     create: async ({data}) => { if(logs.some(l=>l.id===data.id)) throw Object.assign(new Error('unique'),{code:'P2002'}); writes++; logs.push({...data}); return data; },
-    updateMany: async () => ({count:0}),
+    updateMany: async ({where,data}) => {
+      const row = logs.find(l => l.id === where.id && l.result === where.result);
+      if (row) Object.assign(row,data);
+      return {count:row ? 1 : 0};
+    },
     update: async ({where,data}) => { writes++; Object.assign(logs.find(l=>l.id===where.id),data); },
   },
   $transaction: async operations => Promise.all(operations),
@@ -67,6 +76,7 @@ function setup(unit='Osasco') {
   const config=getEvaluationScheduleUnitConfigByUnit(unit);
   instance={id:config.instanceId,name:'synthetic-instance',unit,userId:'operator',status:'connected',members:[],assignmentMode:'OWNER'};
   appointment={id:'appointment',clientName:'Cliente Instagram',clientPhone:'(11) 90000-0001',unit,procedimento:'Avaliação',status:'pendente',startTime:new Date(Date.now()+86400000),notes:`[pipelineDealId:deal] ${evaluationAssignedUserMarker('operator')}`,profissional:{name:'Operador Teste'}};
+  appointment.updatedAt = new Date(Date.now() - 5000);
   deal={id:'deal',clientId:'client',unit,stage:'agendado',source:'Instagram'};
   client={id:'client',phone:'5511900000001',unit,originUnit:unit,source:'Instagram'};
   automation={id:'automation',unit,name:'Confirmação',description:'Confirmação',isActive:true,triggerConfig:{windowHours:72,windowConfigVersion:2},steps:[]};
@@ -96,6 +106,90 @@ test('só SBC registra o recibo da remarcação e do lembrete, sem repetir o env
     }
   }
 });
+async function rescheduleCase(unit) {
+  setup(unit);
+  appointment.startTime = new Date(Date.now() + 3 * 86400000);
+  conversations.push({id:'reschedule-chat', instanceId:instance.id, contact:{phone:client.phone}, lastKnownJid:null});
+  const {sendEvaluationRescheduleNotification} = await import('../src/lib/whatsapp/evaluation-reschedule-notification.ts');
+  const params = { ...appointment, appointmentId:appointment.id, previousStartTime:new Date(+appointment.startTime - 86400000) };
+  return (changes={}) => sendEvaluationRescheduleNotification({...params, ...changes});
+}
+
+test('AL-22: uma única confirmação por versão mesmo sob concorrência e ao voltar ao mesmo horário', async () => {
+  for (const unit of ['SBC', 'Osasco']) {
+    const send = await rescheduleCase(unit);
+    const outcomes = await Promise.all(Array.from({length:8}, () => send()));
+    assert.equal(sends.length, 1);
+    assert.equal(logs.length, 1);
+    assert.equal(outcomes.filter(r => r.status === 'sent').length, 1);
+    assert.equal((await send()).status, 'already_sent');
+    assert.equal(sends.length, 1);
+    const target = appointment.startTime;
+    appointment.startTime = new Date(+target - 86400000);
+    appointment.updatedAt = new Date(+appointment.updatedAt + 1000);
+    assert.equal((await send({...appointment, previousStartTime:target})).status, 'sent');
+    appointment.startTime = target;
+    appointment.updatedAt = new Date(+appointment.updatedAt + 1000);
+    assert.equal((await send({...appointment})).status, 'sent');
+    assert.equal(sends.length, 3);
+  }
+});
+
+test('AL-22: não confirma versão obsoleta, cancelada, de outra unidade ou outro telefone', async () => {
+  for (const change of [{unit:'Osasco'}, {status:'desmarcou'}, {clientPhone:'11900004242'},
+    {startTime:new Date(Date.now()+8640000)}, {updatedAt:new Date()}]) {
+    const send = await rescheduleCase('SBC');
+    Object.assign(appointment, change);
+    assert.notEqual((await send()).status, 'sent');
+    assert.equal(sends.length, 0);
+  }
+});
+
+test('AL-21/22: incerteza depois do início do envio nunca autoriza repetição automática', async () => {
+  for (const unit of ['SBC','Osasco']) {
+    const send = await rescheduleCase(unit);
+    providerFails = true;
+    assert.equal((await send()).status, 'failed');
+    providerFails = false;
+    assert.equal((await send()).status, 'failed');
+    assert.equal(sends.length, 1);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].result, 'failed');
+    assert.equal(logs[0].triggerData.deliveryUncertain, true);
+  }
+});
+
+test('AL-22: respeita sucesso legado e permite nova tentativa se a instância nem estava conectada', async () => {
+  const send = await rescheduleCase('SBC');
+  instance.status = 'disconnected';
+  assert.equal((await send()).status, 'failed');
+  assert.equal(sends.length, 0);
+  instance.status = 'connected';
+  assert.equal((await send()).status, 'sent');
+  logs[1].id = 'legacy-log';
+  logs[1].executedAt = new Date();
+  assert.equal((await send()).status, 'already_sent');
+  assert.equal(sends.length, 1);
+});
+
+test('AL-22: falha no contador ou na gravação do recibo não libera segundo envio', async () => {
+  for (const table of [globalThis.prisma.automation, globalThis.prisma.automationLog]) {
+    const send = await rescheduleCase('Osasco');
+    const original = table.update;
+    const counter = table === globalThis.prisma.automation;
+    try {
+      table.update = async () => { throw new Error('falha sintética'); };
+      assert.equal((await send()).status, counter ? 'sent' : 'failed');
+    } finally {
+      table.update = original;
+    }
+    assert.equal((await send()).status, counter ? 'already_sent' : 'failed');
+    if (!counter) assert.equal(logs[0].triggerData.savedMessageRowId, 'message-row');
+    assert.equal(sends.length, 1);
+    assert.equal(logs.length, 1);
+  }
+});
+
 async function request(method='GET', options={}) {
   const {role='VENDEDOR',unit=appointment?.unit||'Osasco',permissions={crm:true},authenticated=true}=options;
   const token=authenticated?await signToken({userId:'operator',name:'Operador Teste',email:'synthetic@example.invalid',role,unit,permissions}):null;
