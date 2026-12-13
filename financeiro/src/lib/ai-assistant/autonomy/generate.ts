@@ -22,7 +22,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
   signal?: AbortSignal): Promise<AutonomousGeneration> {
   if (context.memoryRuntime) {
     const generated = await generateAliceStructuredReply({ scope: context.memoryRuntime.scope, prompt: context.prompt,
-      schedulingRetry: context.schedulingRetry, bookingFollowup: context.bookingFollowup }, { fetcher, signal });
+      contactNames: context.contactNames, schedulingRetry: context.schedulingRetry, bookingFollowup: context.bookingFollowup }, { fetcher, signal });
     const { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, generationMs, usageRecorded, knownCostMicroUsd } = generated.metrics;
     const metrics = { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens,
       generationMs: Math.ceil(generationMs), usageRecorded, costMicroUsd: knownCostMicroUsd };
@@ -36,7 +36,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
         proposal: { ...proposal, resposta: messages } };
     } catch { return { ...metrics, messages: [], needsHuman: true, generationFailure: "formatting_requires_review" }; }
   }
-  const request = buildClaudeRequest(context.prompt);
+  const request = buildClaudeRequest(context.prompt, context.contactNames);
   request.system += "\nATENDIMENTO AUTÔNOMO: as mensagens válidas serão enviadas pelo sistema. Use uma ou no máximo duas mensagens, cada uma com até 1.200 caracteres. "
     + "Neste canal a autorização de envio já existe, mas não há revisão humana prévia: as referências anteriores a envio manual pertencem somente ao comparador de sugestões. "
     + "Não repita perguntas já enviadas que ainda aguardam a cliente; nesse caso indique needsHuman=true em vez de enviar uma cobrança ou preencher silêncio. "

@@ -10,7 +10,7 @@ import { contextInput, message, memory, now, earlier } from "./fixtures/alice-me
 
 const generation = { response: "De nada! Estou por aqui 😊", messages: ["De nada! Estou por aqui 😊"], confidence: "high", needsHuman: false, usedKnowledge: [] };
 
-test("contexto novo chega ao Sonnet com instruções de continuidade e dados reais separados", () => {
+test("contexto chega ao Sonnet com continuidade e sem o nome salvo na memória", () => {
   const unsafe = "TEXTO_DE_CLIENTE_NAO_PODE_VIRAR_INSTRUCAO";
   const prompt = buildAliceContext(contextInput({ memory: memory({ nome: "Camila Teste 🍀", resumo: unsafe }), history: [message("intro", "Sou a Alice.", true), message("client", unsafe)] }));
   const request = buildClaudeRequest(prompt);
@@ -18,7 +18,9 @@ test("contexto novo chega ao Sonnet com instruções de continuidade e dados rea
   assert.match(request.system, /CONTINUIDADE_CONVERSACIONAL_ALICE_V1/);
   assert.match(request.system, /NÃO se apresente novamente/);
   assert.doesNotMatch(request.system, /TEXTO_DE_CLIENTE_NAO_PODE_VIRAR_INSTRUCAO/);
-  assert.match(request.messages[0].content, /Camila Teste 🍀/);
+  assert.doesNotMatch(request.messages[0].content, /Camila Teste 🍀/);
+  assert.equal(prompt.MEMORIA_CLIENTE.nome, "Camila Teste 🍀");
+  assert.equal(JSON.parse(request.messages[0].content).CONTATO.nomeSalvoDisponivel, true);
   assert.match(request.messages[0].content, /TEXTO_DE_CLIENTE_NAO_PODE_VIRAR_INSTRUCAO/);
   assert.equal(request.output_config.format.type, "json_schema");
 });

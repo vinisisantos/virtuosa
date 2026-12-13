@@ -82,7 +82,8 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
   const resolveName = unit === "SBC" ? resolveSbcAliceContactName : resolveAiAssistantContactName;
   const contactName = resolveName(crmName) || resolveName(conversation.contact.name);
-  const names = [conversation.contact.name || "", crmName || "", ...messages.map((message) => message.respondedByName || "")];
+  const contactNames = [conversation.contact.name || "", crmName || ""];
+  const names = [...contactNames, ...messages.map((message) => message.respondedByName || "")];
   const textMessages = messages.filter((message) => isAliceTextInput(message) && message.body.trim()).slice(-12);
   const lastTeam = textMessages.findLastIndex((message) => message.fromMe);
   const pending = textMessages.slice(lastTeam + 1).filter((message) => !message.fromMe);
@@ -111,7 +112,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   }
   return {
     conversation, messages, source, mediaTextContext, originCampaignName,
-    contactName, appointment, campaignOpenedAt: topicStart, explicitTopic: topic,
+    contactName, contactNames, appointment, campaignOpenedAt: topicStart, explicitTopic: topic,
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
       BASE_ALICE: knowledge, UNIDADE: unit, CAMPANHA: sanitizeAiAssistantText(campaignName, names),

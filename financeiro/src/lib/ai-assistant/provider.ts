@@ -6,6 +6,7 @@ import { containsAliceIntroduction, sbcConversationPresentation } from "@/lib/ai
 import { formatAliceResponse } from "@/lib/ai-assistant/response-format";
 import { applySbcPromotionValidity, sbcPromotionValidityInstructions } from "@/lib/ai-assistant/promotion-validity";
 import { aliceContinuityInstructions } from "@/lib/alice/context-controls";
+import { providerConversation } from "@/lib/ai-assistant/privacy";
 import { aliceFearInstructions, aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { SBC_VARIABLE_OFFER_INSTRUCTIONS } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { SBC_OUT_OF_HOURS_INSTRUCTIONS, sbcRecessInstruction } from "@/lib/ai-assistant/sbc-attendance-hours";
@@ -148,7 +149,7 @@ function assembleAliceInstructions(instructions: SystemInstruction[], sharedPref
   return ordered.map(line => typeof line === "string" ? line : line.contextual).join("\n");
 }
 
-export function buildAliceAssistantRequest(input: unknown) {
+export function buildAliceAssistantRequest(input: unknown, contactNames?: readonly string[]) {
   const { BASE_ALICE = null, ...conversationInput } = (input && typeof input === "object" && !Array.isArray(input))
     ? input as Record<string, unknown>
     : {};
@@ -213,17 +214,9 @@ export function buildAliceAssistantRequest(input: unknown) {
       source,
       "</base_privada_aprovada>",
     ], autonomousSbc),
-    input: JSON.stringify(removeConversationIdentifiers(conversationInput)),
+    input: JSON.stringify(providerConversation(conversationInput, contactNames)),
     store: false,
     reasoning: "xhigh",
     responseSchema: RESPONSE_SCHEMA,
   };
-}
-
-function removeConversationIdentifiers(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(removeConversationIdentifiers);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !["id", "conversationId", "targetMessageId", "messageId", "phone", "email", "name"].includes(key))
-    .map(([key, item]) => [key, removeConversationIdentifiers(item)]));
 }

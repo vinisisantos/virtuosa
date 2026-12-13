@@ -5,8 +5,8 @@ import { buildAliceAssistantRequest, parseGeneration, type AiAssistantUsage } fr
 export const CLAUDE_MODEL = "claude-sonnet-4-6";
 export const CLAUDE_MAX_OUTPUT_TOKENS = 1024;
 
-export function buildClaudeRequest(input: unknown) {
-  const request = buildAliceAssistantRequest(input);
+export function buildClaudeRequest(input: unknown, contactNames?: readonly string[]) {
+  const request = buildAliceAssistantRequest(input, contactNames);
   return {
     model: CLAUDE_MODEL,
     max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,

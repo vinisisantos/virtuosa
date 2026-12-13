@@ -3,6 +3,7 @@ import { CLAUDE_MODEL, serializeAutonomousClaudeRequest } from "@/lib/ai-assista
 import { aliceAutonomyCostMicroUsd, aliceAutonomyResponseClaimsBooking, aliceHumanReviewReason, type AliceHumanReviewReason } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceStructuredDraftSchema, aliceStructuredOutputSchema, type AliceStructuredOutput } from "@/lib/alice/schema";
 import { splitAliceMessageParts } from "@/lib/alice/message-parts";
+import { isAiAssistantNamePlaceholder } from "@/lib/ai-assistant/privacy";
 import { buildAliceStructuredRequest, AliceStructuredRequestError, type AliceStructuredContext,
   type AliceStructuredRequestErrorCode } from "@/lib/alice/structured-request";
 
@@ -120,6 +121,7 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
       const reviewReason = aliceHumanReviewReason(parsed.data);
       if (reviewReason) return handoff(reviewReason);
       if (aliceAutonomyResponseClaimsBooking(parsed.data.resposta)) return handoff("unproven_booking");
+      if (parsed.data.memoria.nome && isAiAssistantNamePlaceholder(parsed.data.memoria.nome)) delete parsed.data.memoria.nome;
       try {
         const proposal = aliceStructuredOutputSchema.parse({ ...parsed.data, resposta: splitAliceMessageParts(parsed.data.resposta) });
         return { status: "draft", proposal, metrics: snapshot() };

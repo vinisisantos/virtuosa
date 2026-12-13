@@ -5,7 +5,9 @@ import { ALICE_STRUCTURED_OUTPUT_JSON_SCHEMA } from "@/lib/alice/schema";
 import { aliceFearInstructions } from "@/lib/alice/fear-policy";
 import { aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 
-export type AliceStructuredContext = { scope: AliceMemoryScope; prompt: unknown; schedulingRetry?: boolean; bookingFollowup?: boolean };
+export type AliceStructuredContext = {
+  scope: AliceMemoryScope; prompt: unknown; contactNames?: readonly string[]; schedulingRetry?: boolean; bookingFollowup?: boolean;
+};
 export type AliceStructuredRequestErrorCode = "invalid_scope" | "invalid_context" | "context_too_large";
 
 export class AliceStructuredRequestError extends Error {
@@ -39,7 +41,7 @@ function structuredRequest(context: AliceStructuredContext, repair: boolean | "w
   const scope = context?.scope;
   if (!isAliceMemoryScope(scope)) throw new AliceStructuredRequestError("invalid_scope");
   if (!readAliceContinuityControls(context.prompt) || (context.prompt as Record<string, unknown>).UNIDADE !== scope.unidade) throw new AliceStructuredRequestError("invalid_context");
-  const request = { ...buildClaudeRequest(context.prompt), max_tokens: 2048, output_config: { format: {
+  const request = { ...buildClaudeRequest(context.prompt, context.contactNames), max_tokens: 2048, output_config: { format: {
     type: "json_schema", schema: ALICE_STRUCTURED_OUTPUT_JSON_SCHEMA,
   } } };
   request.system += `\n${structuredInstructions}${repair ? `\n${repairInstruction}` : ""}`;

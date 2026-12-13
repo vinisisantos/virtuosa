@@ -60,7 +60,7 @@ export function aliceContinuityInstructions(input: unknown): string | null {
     "Uma correção explícita mais recente da cliente prevalece sobre fatos antigos da memória. Não use um resumo desatualizado para contradizer a conversa atual.",
   ];
   if (controls.presentationAt) instructions.push("A apresentação pessoal já foi registrada. NÃO se apresente novamente, não diga que se chama Alice ou Claudenice, não dê outra mensagem de boas-vindas e não reinicie o atendimento. Um cumprimento breve não é nova apresentação.");
-  if (controls.nameKnown) instructions.push("O nome já está disponível nos dados desta conversa. Use-o com naturalidade quando pertinente, sem perguntar novamente ou inventar outro nome.");
+  if (controls.nameKnown) instructions.push("O nome já está disponível no cadastro. Não pergunte novamente nem invente outro nome. Se for natural usar o primeiro nome, escreva [pessoa] somente na resposta. O sistema fará a substituição. Nunca grave o marcador como nome na memória.");
   if (controls.complaintKnown) instructions.push("A queixa já está registrada. Retome o objetivo informado em vez de perguntar novamente o que incomoda.");
   if (controls.firstTimeKnown) instructions.push("Já se sabe se é a primeira vez no procedimento, inclusive quando a resposta é não. Não repita essa pergunta.");
   if (controls.resultLevelKnown) instructions.push("O nível de resultado desejado já está registrado. Não pergunte o volume ou intensidade novamente sem uma mudança ou correção explícita da cliente.");

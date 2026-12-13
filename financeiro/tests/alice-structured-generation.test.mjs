@@ -7,6 +7,8 @@ import { generateAliceStructuredReply } from "../src/lib/alice/structured-genera
 import { aliceAutonomyCostMicroUsd } from "../src/lib/ai-assistant/autonomy/policy.ts";
 import { contextInput, scope, memory, message } from "./fixtures/alice-memory-context.mjs";
 import { structuredOutput, providerResult, providerResponse } from "./fixtures/alice-structured-output.mjs";
+import { LEADS_OSASCO_INSTANCE_ID } from "../src/lib/ai-assistant/autonomy/unit-window.ts";
+import { buildAliceAssistantRequest } from "../src/lib/ai-assistant/provider.ts";
 
 const context = () => ({ scope, prompt: buildAliceContext(contextInput()) });
 const cost = aliceAutonomyCostMicroUsd({ input: 100, output: 20, cacheRead: 10, cacheCreation: 5 });
@@ -31,9 +33,45 @@ test("requisição mantém Sonnet e base aprovada; substitui contrato sem promov
   assert.match(request.system, /não comprova|nunca significa apresentação/);
   assert.match(request.system, /perguntas desta resposta ainda não enviada/);
   assert.doesNotMatch(request.system, /CONTEUDO_NAO_CONFIAVEL_DE_CLIENTE/);
-  assert.match(request.messages[0].content, /CONTEUDO_NAO_CONFIAVEL_DE_CLIENTE/);
+  assert.doesNotMatch(request.messages[0].content, /CONTEUDO_NAO_CONFIAVEL_DE_CLIENTE/);
+  assert.equal(input.prompt.MEMORIA_CLIENTE.resumo, marker);
   assert.match(request.system, /Informação sintética do procedimento/);
   assert.match(request.system, /não escale só por esse conflito de nomes/);
+});
+
+test("AL-23: filtra dados do cadastro, áudio, memória e mensagens em ambas as tentativas e unidades", async () => {
+  const markers = "TesteZeta exemplo@exemplo.invalid 000.000.000-00 https://example.invalid/marcador +55 (00) 00000-0000";
+  const blocked = /TesteZeta|exemplo@|000\.000|example\.invalid|00000-0000|Marcador(Saude|Resumo|Escala|Autor|Anexo|Extra)|IDprivado|NomeMemoria/iu;
+  for (const unitScope of [scope, {...scope, unidade:"Osasco", instanceId:LEADS_OSASCO_INSTANCE_ID}]) {
+    const prompt = buildAliceContext(contextInput({ scope: unitScope, contactName:"TesteZeta",
+      memory: memory({ unidade:unitScope.unidade, nome:"NomeMemoria", saudeObservacoes:"MarcadorSaude",
+        resumo:"MarcadorResumo", motivoEscalonamento:"MarcadorEscala", procedimentoInteresse:"Lipo Laser",
+        queixaPrincipal:"abdômen", objecoes:[markers], precoInformado:"R$ 699,00" }),
+      history:[message("IDprivado", markers, false, {audioTranscribed:true})] }));
+    prompt.HISTORICO_ANTERIOR = [{role:"atendente", text:"Oi, TesteZeta!", author:"MarcadorAutor"}];
+    prompt.ANEXOS_NAO_INTERPRETADOS = {textMessageId:"MarcadorAnexo", attachmentMessageIds:["MarcadorAnexo"], instruction:"Não interprete o anexo."};
+    prompt.MEMORIA_CLIENTE.extra = "MarcadorExtra";
+    prompt.MENSAGEM_ALVO = { id:"IDprivado", text:markers };
+    prompt.MENSAGENS_RECENTES_SEM_RESPOSTA = [{text:markers + "\n" + "a".repeat(1200) + " sexta às 16 horas"}];
+    const original = structuredClone(prompt);
+    const bodies = [];
+    const result = await generateAliceStructuredReply({scope:unitScope,prompt}, dependencies(async (_,options) => {
+      bodies.push(options.body);
+      return providerResponse(bodies.length === 1 ? "inválido" : structuredOutput({memoria:{nome:"[pessoa]", resumo:"Interesse na avaliação"}}));
+    }));
+    assert.equal(bodies.length, 2);
+    for (const body of [...bodies, JSON.stringify(buildAliceAssistantRequest(prompt))]) {
+      assert.doesNotMatch(body, blocked);
+      assert.match(body, /sexta às 16 horas/);
+      assert.match(body, /Lipo Laser/);
+      assert.match(body, /R\$ 699,00/);
+      assert.match(body, /transcricao_audio/);
+      assert.match(body, /2026-11-09T12:00:00/);
+    }
+    assert.equal(result.status, "draft");
+    assert.equal(result.proposal.memoria.nome, undefined);
+    assert.deepEqual(prompt, original);
+  }
 });
 
 test("medo geral recebe instruções de acolhimento sem remover as travas clínicas", () => {
@@ -41,6 +79,17 @@ test("medo geral recebe instruções de acolhimento sem remover as travas clíni
   const request = buildAliceStructuredRequest(fearContext);
   assert.match(request.system, /ACOLHIMENTO_SEM_PRESSAO_SBC_V1/);
   assert.match(request.system, /Condição de saúde, medicação, gestação\/amamentação ou problema anterior exigem avaliação/);
+});
+
+test("AL-23: o primeiro nome local e os nomes completos do CRM e do WhatsApp ficam fora do transporte", () => {
+  const input = context();
+  input.contactNames = ["Érica da Silva", "ZU"];
+  input.prompt.CONTATO.nome = "Érica";
+  input.prompt.CONVERSA = [{role:"cliente", text:"Érica da Silva. Pode me chamar de ZU. Tel 90000-0000. Tenho preferência por 14/12 às 11h30."}];
+  const data = JSON.parse(buildAliceStructuredRequest(input).messages[0].content);
+  assert.doesNotMatch(data.CONVERSA[0].text, /Érica|Silva|ZU|90000-0000/);
+  assert.match(data.CONVERSA[0].text, /14\/12 às 11h30/);
+  assert.equal(input.prompt.CONTATO.nome, "Érica");
 });
 
 test("complemento após reserva responde só à dúvida sem repetir a confirmação ou sugerir outra agenda", () => {
