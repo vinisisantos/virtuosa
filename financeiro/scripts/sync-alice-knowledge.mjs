@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = resolve(root, "src/generated/alice-knowledge.ts");
 const repository = "vinisisantos/virtuosa-agent";
-const revision = "4ad42b0f2b2c7343b69754731239993ccc0d03ad";
+const revision = "548644935dac54d0e028b227bb9bdecda2b1aef5";
 const maxDocumentBytes = 60_000;
 const maxTotalBytes = 180_000;
 const approvedDocuments = new Set([
@@ -13,7 +13,7 @@ const approvedDocuments = new Set([
   "knowledge/barriga-trincada.md", "knowledge/clinic.md", "knowledge/emagreca-2kg.md", "knowledge/manual-atendimento-sbc.md",
   "knowledge/explicacoes-procedimentos.md", "knowledge/faq.md", "knowledge/gluteos-perfeitos-120ml.md",
   "knowledge/gluteos-perfeitos.md", "knowledge/gordura-localizada.md", "knowledge/orientacoes-clinicas.md",
-  "knowledge/payments.md", "knowledge/prices.md", "knowledge/reticulado-corporal.md",
+  "knowledge/lipo-laser-sbc.md", "knowledge/payments.md", "knowledge/prices.md", "knowledge/reticulado-corporal.md",
   "knowledge/tecnologias-corporais.md", "workflows/follow-up.md", "workflows/human-handoff.md",
   "knowledge/pink-friday-sbc.md", "knowledge/pink-friday-sbc-botox.md",
   "knowledge/pink-friday-sbc-gluteos.md", "knowledge/pink-friday-sbc-combo.md", "knowledge/pink-friday-sbc-endolaser.md",

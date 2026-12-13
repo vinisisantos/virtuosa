@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { selectAliceKnowledgeDocuments } from "#lib/ai-assistant/alice-knowledge-selection";
+import { classifyAliceHandoff } from "#lib/ai-assistant/safety";
 
 const core = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"]
   .map((path) => ({ path, content: "Regra da Alice. ".repeat(200) }));
@@ -22,6 +25,52 @@ const documents = [
 function sources(campaignName, messageText) {
   return selectAliceKnowledgeDocuments({ documents, campaignName, messageText })?.map((document) => document.source);
 }
+
+const laserPath = "knowledge/lipo-laser-sbc.md";
+const laserQuestion = "Lipo Laser, 3 regiões no mesmo dia, qual o valor? Tem desconto e drenagens? E o short de compressão?";
+
+test("a ficha da tabela de SBC acompanha só o Lipo Laser avulso, inclusive em perguntas de seguimento", () => {
+  const content = "Lipo Laser de tabela. Drenagens e short de compressão.";
+  const docs = [...documents, { path: laserPath, content },
+    { path: "knowledge/payments.md", content: "## À vista\nSem exceção.\n## Limites\nConsulte a equipe." }];
+  const select = (unit, campaignName, messageText) =>
+    selectAliceKnowledgeDocuments({ unit, campaignName, documents: docs, messageText });
+  for (const name of ["LIPO LASER", "Lipolaser", "Endolaser", "Endo Laser"]) {
+    const selected = select("SBC", name, "E o que está incluído?");
+    assert.equal(selected.find(doc => doc.source === laserPath)?.content, content);
+    const payment = selected.find(doc => doc.source === "knowledge/payments.md").content;
+    assert.doesNotMatch(payment, /Sem exceção/);
+    assert.match(payment, /Consulte a equipe/);
+  }
+  for (const [unit, name] of [["Osasco", "LIPO LASER"], ["SBC", "LIPO LASER 2"], ["SBC", "Lipo sem corte"],
+    ["SBC", "Glúteos Perfeitos"], ["SBC", "Endolaser papada"], ["SBC", ""]]) {
+    const selected = select(unit, name, laserQuestion);
+    assert.ok(selected);
+    assert.ok(!selected.some(doc => doc.source === laserPath));
+    assert.match(selected.find(doc => doc.source === "knowledge/payments.md").content, /Sem exceção/);
+  }
+});
+
+test("a base real inclui os benefícios e preserva a triagem e as campanhas especiais",
+  { skip: !process.env.ALICE_TEST_KNOWLEDGE_DIR }, () => {
+    const read = path => readFileSync(join(process.env.ALICE_TEST_KNOWLEDGE_DIR, path), "utf8");
+    const docs = JSON.parse(read("runtime-scope.json")).activeDocuments.map(path => ({ path, content: read(path) }));
+    for (const [unit, campaignName] of [["SBC", "LIPO LASER"], ["SBC", "LIPO LASER 2"], ["Osasco", "LIPO LASER"],
+      ["SBC", "ENDOLASER PINK FRIDAY"], ["SBC", "PACOTÃO DE NATAL"]]) {
+      const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: laserQuestion });
+      assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_000);
+      const text = selected.map(doc => doc.content).join("\n");
+      if (unit !== "SBC" || campaignName !== "LIPO LASER") {
+        assert.doesNotMatch(text, /10 sessões de drenagem por região|tape ou short/i);
+        continue;
+      }
+      assert.equal(selected.find(doc => doc.source === laserPath).content, read(laserPath));
+      for (const expected of ["699,00", "12 vezes sem juros", "10 sessões de drenagem por região", "30 drenagens",
+        "tape ou short de compressão", "CRBM", "Não fixe prazos"]) assert.ok(text.includes(expected), expected);
+      assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion] }), null);
+      assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion, "Inclui anestesia e medicação?"] }), "clinical_safety");
+    }
+  });
 
 test("seleção mantém ficha da campanha, preços e regras centrais antes de pendências genéricas", () => {
   for (const [campaign, path] of [

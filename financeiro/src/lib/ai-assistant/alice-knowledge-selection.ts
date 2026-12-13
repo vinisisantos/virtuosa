@@ -5,6 +5,7 @@ import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, aliceChris
 type AliceDocument = { path: string; content: string };
 export const CORE_DOCUMENTS = ["AGENTS.md", "IDENTITY.md", "RULES.md", "SAFETY.md", "SALES.md", "MEMORY.md"];
 const SBC_MANUAL = "knowledge/manual-atendimento-sbc.md";
+const SBC_LIPO_LASER = "knowledge/lipo-laser-sbc.md";
 const GENERAL_DOCUMENTS = [
   "knowledge/clinic.md",
   "knowledge/prices.md",
@@ -20,6 +21,7 @@ const MAX_DOCUMENTS = 14;
 // atendimento quando a base cresce.
 const MAX_CHARS = 40_000;
 const PROCEDURE_DOCUMENTS = new Set([
+  SBC_LIPO_LASER,
   "knowledge/gluteos-perfeitos.md",
   "knowledge/gluteos-perfeitos-120ml.md",
   "knowledge/barriga-trincada.md",
@@ -80,8 +82,7 @@ function selectOfferDocuments(byPath: Map<string, AliceDocument>, offer: OfferDo
       }
     }
     if (path === "knowledge/payments.md" && offer.pricesHeading === SBC_CHRISTMAS_PRICES_HEADING) {
-      selectedContent = selectedContent.replace(/^## À vista[\s\S]*?(?=^## |(?![\s\S]))/mu,
-        "## À vista\nSiga a condição da campanha selecionada em prices.md.\n\n");
+      selectedContent = withCashPaymentRule(selectedContent, "Siga a condição da campanha selecionada em prices.md.");
     }
     return [{ source: path, content: selectedContent }];
   });
@@ -96,6 +97,10 @@ function normalized(value: string) {
 
 function terms(value: string) {
   return new Set(normalized(value).split(/[^a-z0-9]+/).filter((word) => word.length >= 4));
+}
+
+function withCashPaymentRule(content: string, rule: string) {
+  return content.replace(/^## À vista[\s\S]*?(?=^## |(?![\s\S]))/mu, `## À vista\n${rule}\n\n`);
 }
 
 function procedurePaths(value: string) {
@@ -155,6 +160,14 @@ export function selectAliceKnowledgeDocuments(params: {
   if (!unitDocuments.every((path) => byPath.has(path))) return null;
 
   const campaignPaths = procedurePaths(params.campaignName);
+  // Só a campanha de tabela autoriza os benefícios. Palavras na conversa podem citar outra oferta.
+  if (params.unit === "SBC" && /^(?:lipo|endo)[ -]?laser$/u.test(normalized(params.campaignName).trim())
+    && byPath.has(SBC_LIPO_LASER)) {
+    campaignPaths.push(SBC_LIPO_LASER);
+    const payments = byPath.get("knowledge/payments.md");
+    if (payments) byPath.set(payments.path, { ...payments, content: withCashPaymentRule(payments.content,
+      "Para o Lipo Laser de tabela, siga a ficha específica. Só a especialista confirma descontos. Não negocie.") });
+  }
   const messagePaths = procedurePaths(`${params.campaignName} ${params.messageText}`);
   const unitContext = params.unit === "SBC" || params.unit === "Osasco" ? ["knowledge/clinic.md"] : [];
   const essentialPaths = new Set([...CORE_DOCUMENTS, ...unitDocuments, ...unitContext, ...campaignPaths, "knowledge/prices.md"]);
