@@ -99,6 +99,7 @@ import {
   normalizeReceiptJid,
   processStatusReceipt,
 } from "@/lib/whatsapp/status-receipt-processing";
+import { INBOUND_TRANSACTION_OPTIONS, isTransientDatabaseError, persistWithRetry } from "@/lib/whatsapp/inbound-persistence";
 import { downloadEvolutionMediaDataUrl } from "@/lib/whatsapp/inbound-media";
 import { needsEvolutionMediaDownload } from "@/lib/whatsapp/inbound-media-policy";
 import {
@@ -1152,14 +1153,23 @@ async function persistIncomingMessageFast(params: {
   const initialMediaUrl = shouldDiscardTemporaryEvolutionMediaUrl(
     getInstanceProvider(params.dbInstance), media.mediaUrl,
   ) ? null : media.mediaUrl;
+  const isFirstInboundMessage = !params.isFromMe &&
+    !params.conversation.lastInboundAt && !params.conversation.lastOutboundAt;
+  const previousMessageAt = params.conversation.lastMessageAt
+    ? new Date(params.conversation.lastMessageAt).getTime() : null;
+  // No reenvio de uma falha, a conversa já existe com o horário desta mensagem, mas a chegada do lead ainda não foi tratada.
+  const conversationWasCreated = params.conversationWasCreated
+    || isFirstInboundMessage && previousMessageAt === params.timestamp.getTime();
+  // Uma mensagem reenviada com atraso não pode substituir a prévia de outra mais nova (o WhatsApp trunca em segundos).
+  const isLatestMessage = previousMessageAt === null || params.timestamp.getTime() >= previousMessageAt - 1_000;
   const jobPayload = compactInboundPostProcessPayload({
     message: params.msg,
     webhook: params.payload || {},
-    conversationWasCreated: params.conversationWasCreated,
+    conversationWasCreated,
     receivedAt: params.receivedAt,
   });
 
-  return prisma.$transaction(async (tx) => {
+  return persistWithRetry(() => prisma.$transaction(async (tx) => {
     const inserted = await tx.whatsAppMessage.createMany({
       data: [{
         conversationId: params.conversation.id,
@@ -1231,8 +1241,6 @@ async function persistIncomingMessageFast(params: {
       return { message: persisted, isNew: false, queued: false };
     }
 
-    const isFirstInboundMessage = !params.isFromMe &&
-      !params.conversation.lastInboundAt && !params.conversation.lastOutboundAt;
     if (params.isSendablePhone) {
       if (params.isFromMe) {
         await recordOutboundForCallbackTracking(tx, params.conversation.id, params.timestamp, {
@@ -1251,8 +1259,10 @@ async function persistIncomingMessageFast(params: {
     await tx.whatsAppConversation.update({
       where: { id: params.conversation.id },
       data: {
-        lastMessage: whatsAppConversationPreview(params.messageBody, persisted.type),
-        lastMessageAt: params.timestamp,
+        ...(isLatestMessage ? {
+          lastMessage: whatsAppConversationPreview(params.messageBody, persisted.type),
+          lastMessageAt: params.timestamp,
+        } : {}),
         unreadCount: await unreadCountForNewWhatsAppMessage(params, tx),
         ...(isFirstInboundMessage ? { status: "waiting_response" } : {}),
         ...(params.isSendablePhone
@@ -1276,7 +1286,7 @@ async function persistIncomingMessageFast(params: {
     }
 
     return { message: persisted, isNew: true, queued: shouldQueue };
-  });
+  }, INBOUND_TRANSACTION_OPTIONS), params.receivedAt);
 }
 
 async function hydratePersistedMedia(params: {
@@ -1543,6 +1553,7 @@ async function handleWahaWebhook(payload: any, event: string | undefined, dbInst
  */
 export async function POST(req: Request) {
   let statusEvent = false;
+  let messageEvent = false;
   try {
     const receivedAt = new Date();
     const payload = await req.json();
@@ -1552,6 +1563,7 @@ export async function POST(req: Request) {
     const rawEvent = payload.event || payload.EventType || payload.action;
     const event = normalizeEvolutionWebhookEvent(rawEvent);
     statusEvent = event === "messages.update" || event === "messages_update";
+    messageEvent = event === "messages.upsert" || event === "messages_upsert" || event === "messages";
     const instanceName = payload.instance || payload.instanceName || payload.session;
 
     if (event === INBOUND_POSTPROCESS_EVENT) {
@@ -1649,7 +1661,7 @@ export async function POST(req: Request) {
           await processMessage(msg, dbInstance, payload, { receivedAt });
         } catch (messageError: any) {
           console.error("[WhatsApp Webhook Message Error]:", messageError);
-          await prisma.webhookLog.create({
+          const logFailure = () => prisma.webhookLog.create({
             data: {
               source: "whatsapp",
               eventType: "message_error",
@@ -1666,6 +1678,14 @@ export async function POST(req: Request) {
               errorMessage: messageError?.message || "Erro ao processar mensagem",
             },
           }).catch(() => {});
+          // Responder sucesso descartaria a mensagem. O provedor reenvia o evento e a gravação ignora o que já existe.
+          // Erro permanente não melhora com reenvio e segue só registrado.
+          if (messageEvent && isTransientDatabaseError(messageError)) {
+            // O registro também depende da conexão ocupada: não pode atrasar a resposta.
+            after(logFailure);
+            return NextResponse.json({ success: false, error: "Mensagem não persistida; tente novamente." }, { status: 503 });
+          }
+          await logFailure();
         }
       }
     }
@@ -1719,6 +1739,9 @@ export async function POST(req: Request) {
     console.error("[WhatsApp Webhook Error]:", error);
     if (statusEvent) {
       return NextResponse.json({ success: false, error: "Confirmação não persistida; tente novamente." }, { status: 503 });
+    }
+    if (messageEvent && isTransientDatabaseError(error)) {
+      return NextResponse.json({ success: false, error: "Mensagem não persistida; tente novamente." }, { status: 503 });
     }
     return NextResponse.json({ success: false, error: error.message });
   }
