@@ -264,6 +264,11 @@ export async function processAliceAutonomousTurn(
         });
     }
     const savedCatalog = readAliceCatalogPhotos(turn.messagesJson);
+    // O lote salvo indica quais fotos faltam. A autorização depende da triagem de cada continuação.
+    if (savedCatalog && (context.handoffReason === "clinical_safety" || memoryRuntime?.guard.fear?.requiresHuman)) {
+      return human("clinical_safety");
+    }
+    if (savedCatalog && context.handoffReason === "unsupported_procedure") return human("unsupported_procedure");
     const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
       && turn.error !== "sbc_recovery_team_review"

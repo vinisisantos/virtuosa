@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { registerHooks } from "node:module";
 import { readAliceCatalogPhotos, requestedAliceCatalog } from "../src/lib/ai-assistant/autonomy/catalog-photos.ts";
-import { claimAliceAutonomousTurn } from "../src/lib/ai-assistant/autonomy/queue.ts";
+import { claimAliceAutonomousTurn, enqueueAliceAutonomousTurn } from "../src/lib/ai-assistant/autonomy/queue.ts";
 import { runnerFixture } from "./fixtures/alice-autonomy-runner.mjs";
 
 registerHooks({ resolve(specifier, context, next) {
@@ -206,5 +206,37 @@ test("declaração de menoridade em Osasco impede a oferta no turno seguinte", a
     assert.equal((await f.readTurn()).error, "minor_requires_review");
     assert.deepEqual(requests, []);
     assert.equal(f.state.handoffs[0].reason, "clinical_safety");
+  } finally { await f.pg.close(); }
+});
+
+test("AL-02: uma recusa recebida após a primeira imagem cancela as fotos restantes", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const {sentImages} = useCatalogFixture(f, [message("source-a", "Quero fotos de glúteos.")]);
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "queued");
+    const at = new Date(+f.state.clock + 1000);
+    const {conversationId,instanceId} = f.claim.turn;
+    await f.pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId",timestamp,"createdAt",body)
+      VALUES ('refusal',$1,'refusal',$2,$2,'Não quero receber mais mensagens.')`, [conversationId,at]);
+    await enqueueAliceAutonomousTurn({conversationId,instanceId,sourceMessageId:"refusal",timestamp:at,origin:"inbound"}, f.adapter, at);
+    assert.equal(await nextPhotoClaim(f), null);
+    assert.equal(sentImages.length, 1);
+    assert.equal((await f.readTurn()).providerMessageIds.length, 1);
+  } finally { await f.pg.close(); }
+});
+
+test("AL-03: a triagem atual interrompe o catálogo já iniciado e preserva o recibo da primeira imagem", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const {sentImages} = useCatalogFixture(f, [message("source-a", "Quero fotos de glúteos.")]);
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "queued");
+    const claim = await nextPhotoClaim(f);
+    f.state.handoffReason = "clinical_safety";
+    assert.equal(await processAliceAutonomousTurn(claim, {}, f.deps), "needs_human");
+    assert.equal((await f.readTurn()).error, "clinical_safety");
+    assert.equal(sentImages.length, 1);
+    assert.equal((await f.readTurn()).providerMessageIds.length, 1);
+    assert.equal(f.state.handoffs.length, 1);
+    assert.equal(await nextPhotoClaim(f), null);
   } finally { await f.pg.close(); }
 });
