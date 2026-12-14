@@ -508,3 +508,87 @@ test("Osasco oferece apenas a tarde do dia salvo e registra as vagas oferecidas"
     assert.deepEqual(f.state.schedulingRows.get(pair.conversationId).offeredSlots, ["2026-12-14T14:00"]);
   } finally { await f.pg.close(); }
 });
+
+async function fragmentedChoice(parts, { dayKey = '2026-12-16', question, period = null } = {}) {
+  const f = await fixture();
+  const { SBC_BOOKING_TIME_QUESTION } = await import('#lib/ai-assistant/sbc-scheduling-exchange');
+  const { buildSbcEvaluationOptions } = await import('#lib/ai-assistant/sbc-scheduling-policy');
+  const now = new Date('2026-12-14T18:02:16Z');
+  f.state.clock = now;
+  const grid = buildSbcEvaluationOptions(now, 8);
+  const { conversationId, instanceId } = f.claim.turn;
+  f.state.schedulingRows.set(conversationId, { instanceId, dayKey, period, time: null, offerMessageId: 'ask',
+    offeredSlots: grid, offerExpiresAt: new Date(+now + 60_000), filledFromMessageId: dayKey ? 'day' : null });
+  const prompt = { id: 'ask', fromMe: true, type: 'text', status: 'read', respondedByName: 'Alice',
+    timestamp: new Date(+now - 50_000), body: 'Qual dia e período ficam melhores para você fazer sua avaliação?' };
+  const replies = parts.map((body, i) => ({ id: i === parts.length - 1 ? 'source-a' : 'part-' + i, fromMe: false,
+    body, type: 'text', status: 'delivered', timestamp: new Date(+now - 13_000 + i * 3000) }));
+  const messages = [prompt];
+  if (dayKey) messages.push({ ...replies[0], id: 'day', body: 'Quarta feira', timestamp: new Date(+now - 39_000) },
+    { ...prompt, id: 'ask-time', timestamp: new Date(+now - 28_000), body: question || SBC_BOOKING_TIME_QUESTION });
+  messages.push(...replies);
+  const load = f.deps.loadContext;
+  f.deps.loadContext = async (...args) => ({ ...await load(...args), messages, source: replies.at(-1),
+    prompt: { UNIDADE: 'SBC', HORARIOS_SBC: grid, MENSAGENS_RECENTES_SEM_RESPOSTA: parts.map(text => ({ text })) } });
+  const generate = f.deps.generate;
+  f.deps.generate = async ctx => ({ ...await generate(ctx), needsHuman: true, messages: [], generationFailure: 'unproven_booking' });
+  const scheduled = [];
+  f.deps.schedule = async ({ schedulingState }) => {
+    scheduled.push([schedulingState?.dayKey, schedulingState?.time]);
+    return { status: 'review', missingClientName: true };
+  };
+  try {
+    await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    return { scheduled, sends: f.state.sends, generations: f.state.generations, mode: (await f.readChat()).aiMode };
+  } finally { await f.pg.close(); }
+}
+
+test('SBC encaminha 14 + Horas ao agendamento com a quarta-feira já escolhida', async () => {
+  const result = await fragmentedChoice(['14', 'Horas']);
+  assert.deepEqual(result.scheduled, [['2026-12-16', '14:00']]);
+  assert.equal(result.generations, 0);
+  assert.match(result.sends.join(' '), /ainda não foi agendada.*como você se chama/i);
+});
+
+test('SBC entende 14 isolado depois de perguntar pelo horário do dia escolhido', async () => {
+  const result = await fragmentedChoice(['14']);
+  assert.deepEqual(result.scheduled, [['2026-12-16', '14:00']]);
+  assert.equal(result.generations, 0);
+});
+
+test('SBC lê Quarta + feira e De + manhã e pede somente o que falta', async () => {
+  for (const [parts, expected] of [
+    [['Quarta', 'feira'], /horário nesse dia/],
+    [['De', 'manhã'], /qual dia.*manhã/i],
+    [['Quarta', 'feira', 'De', 'manhã'], /horário/i],
+  ]) {
+    const result = await fragmentedChoice(parts, { dayKey: null });
+    assert.deepEqual(result.scheduled, []);
+    assert.equal(result.generations, 0, parts.join('/'));
+    assert.match(result.sends[0] || '', expected);
+  }
+});
+
+test('SBC esclarece dúvidas de horário sem criar reserva, confirmar presença ou deixar em manual', async () => {
+  for (const [parts, expected] of [
+    [['14?'], /Posso reservar.*16\/12\/2026.*14h\?/],
+    [['14:30?'], /Posso reservar.*16\/12\/2026.*14h30\?/],
+    [['14', 'Horas?'], /Posso reservar.*16\/12\/2026.*14h\?/],
+    [['14 ou 15'], /qual.*horário/i],
+    [['14', '15'], /qual.*horário/i],
+    [['2'], /qual.*horário/i],
+    [['23'], /qual.*horário/i],
+  ]) {
+    const result = await fragmentedChoice(parts);
+    assert.deepEqual(result.scheduled, [], parts.join('/'));
+    assert.equal(result.generations, 0, parts.join('/'));
+    assert.equal(result.mode, 'agent');
+    assert.match(result.sends[0] || '', expected);
+  }
+});
+
+test('SBC mantém o dia ao esclarecer duas horas e aceita a resposta curta à nova pergunta', async () => {
+  const doubt = await fragmentedChoice(['14 ou 15']);
+  const result = await fragmentedChoice(['14'], { question: doubt.sends[0] });
+  assert.deepEqual(result.scheduled, [['2026-12-16', '14:00']]);
+});

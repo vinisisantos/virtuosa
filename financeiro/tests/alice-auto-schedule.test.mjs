@@ -32,7 +32,7 @@ function fixture(options = {}) {
   const [hour, minute] = time.split(":");
   const activation = JSON.stringify({ enabled: true, activatedAt: new Date(now - 60_000).toISOString() });
   const offer = { id: "offer", body: options.offerBody || `Podemos agendar em ${day}/${month}/${year} às ${hour}h${minute}?`, fromMe: true, status: "delivered", respondedByName: 'Alice', respondedBy: null, timestamp: new Date(now - 30_000), createdAt: new Date(now - 30_000) };
-  const reply = { id: options.replyId || "reply", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000) };
+  const reply = { id: options.replyId || "reply", type: "text", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000) };
   const extraReplies = (options.beforeReply || []).map((body, index) => ({ ...reply, id: `part-${index}`, body, timestamp: new Date(now - 20_000 + index) }));
   const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, ...message, id: `continuation-${index}`,
     timestamp: new Date(now - 25_000 + index), ...(message.fromMe ? { respondedByName: 'Alice' } : {}) }));
@@ -788,4 +788,72 @@ for (const unit of ["SBC", "Osasco"]) test(`reserva sem dúvida adicional em ${u
   assert.equal(result.status, "booked", result.reason);
   assert.equal(f.state.turnPatch?.appointmentId, "appointment");
   assert.equal("messagesJson" in f.state.turnPatch, false);
+});
+
+test("SBC grava 14 + Horas só uma vez e revalida ambos os textos antes da confirmação", async () => {
+  const slot = "2026-12-16T14:00";
+  const schedulingState = { offerMessageId: "initial", offeredSlots: [slot], dayKey: "2026-12-16",
+    period: null, time: "14:00", filledFromMessageId: "reply", offerExpiresAt: new Date("2026-12-15T18:00:00Z") };
+  for (const changedPart of [false, true]) {
+    const f = fixture({ autonomy: true, now: "2026-12-14T18:02:16Z", slot, changedPart,
+      offerBody: schedulingExchange.SBC_BOOKING_TIME_QUESTION, beforeReply: ["14"], replyBody: "Horas" });
+    const results = await Promise.all([f.run({ schedulingState }), f.run({ schedulingState })]);
+    assert.equal(results.filter(r => r.status === "booked").length, changedPart ? 0 : 1, JSON.stringify(results));
+    assert.equal(f.state.sent, changedPart ? 0 : 1);
+    if (!changedPart) {
+      assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-16T17:00:00.000Z");
+      assert.equal(f.state.ledger.replyMessageId, "reply");
+    }
+  }
+});
+
+test("SBC não infere uma hora de outro contexto, de uma recusa ou de mensagens distantes", () => {
+  const now = new Date("2026-12-14T18:02:16Z");
+  const state = { offerMessageId: "original", offeredSlots: buildSbcEvaluationOptions(now),
+    dayKey: "2026-12-16", period: null, time: "14:00", filledFromMessageId: "last",
+    offerExpiresAt: new Date(+now + 60_000) };
+  const prompt = { id: "ask", fromMe: true, status: "read", type: "text", timestamp: new Date(+now - 300_000),
+    respondedByName: "Alice", body: schedulingExchange.SBC_BOOKING_TIME_QUESTION };
+  function slot(parts, ask = prompt, overrides = {}, spacing = 3000) {
+    const messages = [ask, ...parts.map((body, i) => ({ id: i === parts.length - 1 ? "last" : "r" + i,
+      fromMe: false, type: "text", body, status: "read", timestamp: new Date(+now - (parts.length - 1 - i) * spacing) }))];
+    return selectSbcSchedulingExchange(messages, now, { state, allowDirectRequest: true, ...overrides })?.slot;
+  }
+  const split = ["14", "Horas"];
+  assert.equal(slot(split), "2026-12-16T14:00");
+  assert.equal(slot(["14"]), "2026-12-16T14:00");
+  for (const parts of [["14", "horas?"], ["14", "Horas", "Não posso"], ["14", "ou 15"],
+    ["14", "Horas", "Qual o preço?"], ["14", "parcelas"], ["14", "Horas", "15h"]]) {
+    assert.ok(!slot(parts), parts.join("/"));
+  }
+  assert.ok(!slot(["14"], { ...prompt, body: "Que dia você prefere?" }));
+  assert.ok(!slot(["14"], { ...prompt, body: "Quantas parcelas?" }));
+  assert.ok(!slot(split, { ...prompt, respondedBy: "equipe" }));
+  assert.ok(!slot(split, { ...prompt, status: "failed" }));
+  assert.ok(!slot(split, prompt, { state: { ...state, offerExpiresAt: new Date(+now - 1) } }));
+  assert.ok(!slot(split, prompt, {}, 180_000));
+  assert.ok(!slot(split, prompt, { availableSlots: ["2026-12-16T14:00"] }));
+});
+
+test("SBC conclui após aceite explícito de uma pergunta com data e hora únicas", async () => {
+  const f = fixture({ autonomy: true, now: "2026-12-14T18:02:16Z", slot: "2026-12-16T14:00",
+    offerBody: "Posso reservar sua avaliação para 16/12/2026 às 14h?", replyBody: "Sim" });
+  assert.equal((await f.run()).status, "booked");
+  assert.equal(f.state.sent, 1);
+  assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-16T17:00:00.000Z");
+});
+
+test("SBC usa a quarta escolhida mesmo com uma oferta antiga de terça às 14h", async () => {
+  const now = "2026-12-14T18:02:16Z";
+  for (const [beforeReply, replyBody] of [[[], "14"], [["14"], "Horas"], [[], "14:00"]]) {
+    const f = fixture({ autonomy: true, now, slot: "2026-12-16T14:00",
+      offerBody: "Você prefere 10h ou 14h em 15/12/2026?",
+      afterOffer: [{ body: "Quarta feira" }, { fromMe: true, body: schedulingExchange.SBC_BOOKING_TIME_QUESTION }],
+      beforeReply, replyBody });
+    const schedulingState = { offerMessageId: "offer", offeredSlots: ["2026-12-15T10:00", "2026-12-15T14:00"],
+      dayKey: "2026-12-16", period: null, time: "14:00", filledFromMessageId: "reply",
+      offerExpiresAt: new Date("2026-12-15T18:00:00Z") };
+    assert.equal((await f.run({ schedulingState })).status, "booked");
+    assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-16T17:00:00.000Z");
+  }
 });

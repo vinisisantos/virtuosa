@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { sbcSchedulingParts, type SbcSchedulingPrompt, type SchedulingReply } from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { readEvaluationRequest } from "#lib/ai-assistant/evaluation-choice-parser";
 import { splitDirectEvaluationReplies } from "#lib/ai-assistant/evaluation-reply-segments";
 import { mergeSchedulingIntent, readSchedulingIntent, type SchedulingIntent, type SchedulingState }
@@ -62,13 +63,16 @@ export async function recordAliceSchedulingPrompt(params: {
  */
 export async function recordAliceSchedulingChoice(params: {
   conversationId: string; instanceId: string; grid: readonly string[];
-  replies: readonly { id: string; body: string }[];
+  replies: readonly SchedulingReply[];
+  sbcPrompt?: SbcSchedulingPrompt;
 }, database: Database = prisma): Promise<SchedulingState> {
   const current = await loadAliceSchedulingState(params.conversationId, database, params.instanceId);
   if (!current.offerMessageId) return current;
   // Validar o conjunto antes de gravar. Em "domingo" + "10h", ignorar a
   // primeira parte tornaria a segunda um aceite do dia da oferta anterior.
-  const parsed = splitDirectEvaluationReplies(params.replies.map(reply => reply.body));
+  const parsed = splitDirectEvaluationReplies(params.sbcPrompt
+    ? sbcSchedulingParts(params.sbcPrompt.message, params.replies, current, params.sbcPrompt.now)
+    : params.replies.map(reply => reply.body));
   const choice = !parsed.blocked && readEvaluationRequest(parsed.selections, params.grid);
   if (!choice || choice.time && choice.time === parsed.rejectedTime) return current;
   const { period } = readSchedulingIntent(choice.text, params.grid);

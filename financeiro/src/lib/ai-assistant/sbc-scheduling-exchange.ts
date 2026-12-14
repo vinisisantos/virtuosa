@@ -49,6 +49,7 @@ export const SBC_BOOKING_CHOICE_CLARIFICATION = 'Para concluir sua avaliação, 
 // a cliente responder de novo o que acabou de dizer; pergunta-se só o que falta.
 // Sem verbo de registro: "anotei o horário" era lido como anúncio de reserva
 // pela trava de agendamento não comprovado, e a resposta nunca saía.
+const SBC_EXACT_TIME_QUESTION = 'Qual horário fica melhor para você nesse dia? Me mande uma opção com hora e minutos 😊';
 export const SBC_BOOKING_TIME_QUESTION = 'Certo! Para concluir sua avaliação, me confirme um único horário nesse dia 😊';
 export const SBC_BOOKING_DAY_QUESTION = 'Certo! Para concluir sua avaliação, me confirme em qual dia você prefere esse horário 😊';
 
@@ -98,7 +99,7 @@ export function sbcSchedulingChoiceReply(state: SchedulingState | null | undefin
 
 /** Perguntas que só completam uma escolha em curso: não abrem negociação nova nem renovam a validade da anterior. */
 export function asksOnlyMissingBookingChoice(body?: string | null) {
-  return isSbcBookingChoiceClarification(body) || periodQuestions.has(body || '');
+  return isSbcBookingChoiceClarification(body) || body === SBC_EXACT_TIME_QUESTION || periodQuestions.has(body || '');
 }
 
 export function isSbcBookingChoiceClarification(body?: string | null) {
@@ -138,12 +139,79 @@ function authoredByAlice(message: Message): boolean | null {
   return /^alice(?: automacao)?$/u.test(normalize(message.respondedByName));
 }
 
-function offerExpired(offer: Message, reply: Message, now: Date) {
+function offerExpired(offer: Message, reply: Pick<Message, 'timestamp'>, now: Date) {
   if (!offer.timestamp) return false;
   const from = offer.timestamp.getTime();
   const until = (reply.timestamp || now).getTime();
   return !Number.isFinite(from) || !Number.isFinite(until) || from > now.getTime() || until < from
     || until - from >= 24 * 60 * 60_000 || now.getTime() - from >= 24 * 60 * 60_000;
+}
+
+export type SchedulingReply = Pick<Message, 'id' | 'body' | 'timestamp' | 'type' | 'quotedMessageId'> & { fromMe?: boolean };
+export type SbcSchedulingPrompt = { message: Message | undefined; now: Date };
+
+function asksForTimeOnChosenDay(body: string) {
+  return body === SBC_BOOKING_TIME_QUESTION || body === SBC_EXACT_TIME_QUESTION
+    || Object.keys(PERIOD_LABELS).some(period => body === timeForPeriodQuestion(period))
+    || /^(?:qual|que) horario (?:fica melhor para voce|voce prefere)(?: nesse dia)?$/u.test(normalize(body));
+}
+
+function activeSbcReply(prompt: Message | undefined, replies: readonly SchedulingReply[],
+  state: SchedulingState | null | undefined, now: Date): prompt is Message {
+  const first = replies[0], last = replies.at(-1);
+  if (!state?.offerMessageId || !state.offerExpiresAt || state.offerExpiresAt <= now
+    || !prompt?.fromMe || authoredByAlice(prompt) !== true || !['sent', 'delivered', 'read', 'played'].includes(prompt.status)
+    || (prompt.id !== state.offerMessageId && !asksOnlyMissingBookingChoice(prompt.body))
+    || !prompt.timestamp || !first?.timestamp || !last?.timestamp || first.timestamp < prompt.timestamp
+    || +last.timestamp - +first.timestamp > 120_000 || offerExpired(prompt, last, now)
+    || replies.some(m => m.fromMe || m.type !== 'text' || m.quotedMessageId && m.quotedMessageId !== prompt.messageId)) return false;
+  return true;
+}
+
+function hourOnChosenDay(state: SchedulingState, number: string, now: Date, minutes = '00') {
+  const day = schedulingDayKey(state);
+  const time = number.padStart(2, '0') + ':' + minutes;
+  if (!day || state.period && evaluationSlotPeriod(time) !== state.period) return null;
+  const slot = day + 'T' + time;
+  return sbcEvaluationOptionsOn(day, now).includes(slot) ? slot : null;
+}
+
+export function sbcTimeAnswer(prompt: Message | undefined, replies: readonly SchedulingReply[]) {
+  if (!prompt?.fromMe || authoredByAlice(prompt) !== true || !asksForTimeOnChosenDay(prompt.body)
+    || !replies.length || replies.length > 2 || replies.some(m => m.type !== 'text' || m.quotedMessageId)) return null;
+  const text = replies.map(m => m.body.trim()).join(' ');
+  const match = /^(\d{1,2})(?:[:h](\d{2})|\s*(?:h|horas?))?(?: (?:ou )?(\d{1,2})(?:[:h]\d{2}|\s*(?:h|horas?))?)?\s*(\?*)$/iu.exec(text);
+  return match ? { hour: match[3] ? null : match[1], minutes: match[2], question: Boolean(match[4]) } : null;
+}
+
+export function clarifySbcTime(answer: NonNullable<ReturnType<typeof sbcTimeAnswer>>, prompt: Message | undefined, replies: readonly SchedulingReply[],
+  state: SchedulingState | null, now: Date) {
+  if (!state || !activeSbcReply(prompt, replies, state, now) || !schedulingDayKey(state)) return null;
+  const slot = answer.hour && hourOnChosenDay(state, answer.hour, now, answer.minutes);
+  if (!slot) return prompt.body === SBC_EXACT_TIME_QUESTION ? null : SBC_EXACT_TIME_QUESTION;
+  if (!answer.question) return null;
+  const date = slot.slice(0, 10).split('-').reverse().join('/');
+  const time = slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h');
+  return `Posso reservar sua avaliação para ${date} às ${time}?`;
+}
+
+// Só a leitura muda. A reserva volta a conferir cada mensagem original dentro da transação.
+export function sbcSchedulingParts(prompt: Message | undefined, replies: readonly SchedulingReply[],
+  state: SchedulingState | null | undefined, now: Date) {
+  const bodies = replies.map(reply => reply.body);
+  if (!state || !activeSbcReply(prompt, replies, state, now)) return bodies;
+  const text = bodies.map(body => body.trim()).join(' ');
+  if (bodies.length === 1 && /^\d{1,2}$/u.test(text) && asksForTimeOnChosenDay(prompt.body)
+    && hourOnChosenDay(state, text, now)) return [text + 'h'];
+  if (bodies.length === 2 && /^\d{1,2} (?:horas?|h|hs|hrs)[.!]?$/iu.test(text)) {
+    return [bodies[0].trim() + 'h'];
+  }
+  if (bodies.length >= 2 && bodies.length <= 4 && !text.includes('?')
+    && negotiating.test(normalize(text)) && bodies.every(body =>
+      /^(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|feira|de|da|pela|[aà]|manh[aã]|tarde|noite)$/iu.test(body.trim()))) {
+    return [text];
+  }
+  return bodies;
 }
 
 function correspondingDateReply<T extends Message>(dayReply: T, prompt: T, now: Date, latest: T) {
@@ -268,6 +336,18 @@ function resolveSlot<T extends Message>(messages: readonly T[], now: Date, optio
     return { offer: window.pending[0], reply: window.pending[window.pending.length - 1], replies: window.pending,
       slot: window.slot, continuationMessages: window.context, pendingQuestions: window.location.map(message => message.body), asksEvaluationCost: false };
   }
+  // A resposta ao pedido de hora pertence ao dia escolhido, mesmo se outra data foi oferecida antes.
+  if (options.allowDirectRequest && !options.availableSlots && options.state?.dayKey) {
+    const index = messages.findLastIndex(m => m.fromMe);
+    const prompt = messages[index];
+    const replies = messages.slice(index + 1);
+    if (prompt && asksForTimeOnChosenDay(prompt.body) && activeSbcReply(prompt, replies, options.state, now)) {
+      const answer = sbcTimeAnswer(prompt, replies);
+      if (answer && (answer.question || !answer.hour)) return null;
+      const direct = selectDirectRequestExchange(messages, now, null, options);
+      return direct?.slot.startsWith(options.state.dayKey + 'T') ? direct : null;
+    }
+  }
   const offered = selectOfferedExchange(messages, now, options);
   if (offered?.slot || !options.allowDirectRequest) return offered;
   const direct = selectDirectRequestExchange(messages, now, offered, options);
@@ -312,7 +392,8 @@ function selectDirectRequestExchange<T extends Message>(messages: readonly T[], 
   if (burst.length > 8 || burst.some((message) => !unreadVisualAttachment(message)
     && ((message.type && message.type !== 'text' && !message.audioTranscribed) || !message.body.trim()))) return null;
   const replies = burst.filter((message) => message.body.trim());
-  const parsed = splitDirectEvaluationReplies(replies.map((message) => message.body));
+  const parsed = splitDirectEvaluationReplies(availableSlots ? replies.map(message => message.body)
+    : sbcSchedulingParts(lastTeam, burst, options.state, now));
   if (!replies.length || parsed.blocked) return null;
   const asksMissing = Boolean(lastTeam) && authoredByAlice(lastTeam) === true && asksOnlyMissingBookingChoice(lastTeam.body);
   const dateOffer = isSbcBookingChoiceClarification(lastTeam?.body) ? offered?.offer : lastTeam;

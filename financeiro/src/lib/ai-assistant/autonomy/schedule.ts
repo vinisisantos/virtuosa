@@ -32,6 +32,7 @@ export async function scheduleAliceAutonomyAppointment(params: {
   const schedulingState = params.schedulingState ?? await recordAliceSchedulingChoice({
     conversationId: params.turn.conversationId, instanceId: params.turn.instanceId,
     grid: availableSlots ?? buildSbcEvaluationOptions(new Date(), 8), replies,
+    sbcPrompt: params.turn.unit === "SBC" ? { message: params.context.messages[lastTeamIndex], now: new Date() } : undefined,
   }).catch((error) => {
     console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
     return null;

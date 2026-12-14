@@ -34,11 +34,11 @@ import { prepareAliceAudioTurn, REQUEST_WRITTEN_AUDIO } from "@/lib/alice/audio/
 import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answered-read";
 import { AliceContextError } from "@/lib/alice/build-context";
 import { localEvaluationSlots } from "@/lib/ai-assistant/autonomy/schedule";
-import { recordAliceSchedulingChoice, recordAliceSchedulingOffer, recordAliceSchedulingPrompt } from "@/lib/ai-assistant/scheduling-state-repository";
+import { loadAliceSchedulingState, recordAliceSchedulingChoice, recordAliceSchedulingOffer, recordAliceSchedulingPrompt } from "@/lib/ai-assistant/scheduling-state-repository";
 import { sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { aliceFearPolicy } from "@/lib/alice/fear-policy";
 import { sbcOutOfHoursReply } from "@/lib/ai-assistant/autonomy/out-of-hours";
-import { asksOnlyMissingBookingChoice, isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, sbcSchedulingChoiceReply,
+import { asksOnlyMissingBookingChoice, clarifySbcTime, sbcTimeAnswer, isSbcBookingChoiceClarification, SBC_BOOKING_CHOICE_CLARIFICATION, sbcSchedulingChoiceReply,
   thanksForQuotedEvaluationAddress } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
@@ -263,17 +263,27 @@ export async function processAliceAutonomousTurn(
     const answersPrompt = answersSchedulingPrompt(context.messages, pending);
     const availableSlots = localEvaluationSlots(turn.unit, context.prompt);
     const localSchedule = autonomousUnit(turn.instanceId) === turn.unit && context.prompt.UNIDADE === turn.unit;
+    const lastPrompt = context.messages.findLast(m => m.fromMe);
+    const timeAnswer = turn.unit === "SBC" ? sbcTimeAnswer(lastPrompt, pending) : null;
     let schedulingState: SchedulingState | null = null;
+    let timeClarification: string | null = null;
     if (localSchedule && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
       && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
-      && context.source.type === "text" && pending.at(-1)?.id === context.source.id && answersPrompt) {
-      schedulingState = await recordAliceSchedulingChoice({ conversationId: turn.conversationId, instanceId: turn.instanceId,
-        grid: availableSlots ?? buildSbcEvaluationOptions(now(), 8),
-        replies: pending.map(({ id, body }) => ({ id, body })) }, database)
-        .catch((error) => {
-          console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
-          return null;
-        });
+      && context.source.type === "text" && pending.at(-1)?.id === context.source.id && (answersPrompt || timeAnswer)) {
+      // Pergunta de horário não é aceite. Consultar a negociação sem gravar uma escolha.
+      const readOnly = timeAnswer && (timeAnswer.question || !timeAnswer.hour);
+      try {
+        schedulingState = readOnly
+          ? await loadAliceSchedulingState(turn.conversationId, database, turn.instanceId)
+          : await recordAliceSchedulingChoice({
+              conversationId: turn.conversationId, instanceId: turn.instanceId,
+              grid: availableSlots ?? buildSbcEvaluationOptions(now(), 8), replies: pending,
+              sbcPrompt: turn.unit === "SBC" ? { message: lastPrompt, now: now() } : undefined,
+            }, database);
+      } catch (error) {
+        console.error("[AliceAutonomy] Escolha de agenda não pôde ser acumulada:", error);
+      }
+      if (timeAnswer) timeClarification = clarifySbcTime(timeAnswer, lastPrompt, pending, schedulingState, now());
     }
     const savedCatalog = readAliceCatalogPhotos(turn.messagesJson);
     // O lote salvo indica quais fotos faltam. A autorização depende da triagem de cada continuação.
@@ -490,7 +500,7 @@ export async function processAliceAutonomousTurn(
           : missingChoice;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : conflictReply || reportedReply || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : conflictReply || reportedReply || timeClarification || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";
