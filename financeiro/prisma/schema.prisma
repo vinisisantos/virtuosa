@@ -1506,6 +1506,7 @@ model WhatsAppConversation {
   aiLearningObservation     AiLearningObservation?
   aiLearningCandidates      AiLearningCandidate[]
   aiAssistantDraft          AiAssistantDraft?
+  aliceSbcReturn             AliceSbcReturn?
   aliceMemory               LeadMemory?
 
   @@unique([contactId, instanceId])
@@ -1687,6 +1688,26 @@ model AliceAutonomousTurn {
   @@index([status, availableAt])
   @@index([unit, createdAt])
   @@index([instanceId, conversationId, status])
+}
+
+model AliceSbcReturn {
+  conversationId String               @id
+  sourceId       String
+  outboundId     String
+  sentAt         DateTime
+  topic          String?
+  variant        String?
+  exposedAt      DateTime?
+  state          String
+  step           Int                  @default(2)
+  dueAt          DateTime?
+  attemptedAt    DateTime?
+  nudgeId        String?
+  nudgedAt       DateTime?
+  updatedAt      DateTime             @default(now()) @updatedAt
+  conversation   WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([state, dueAt])
 }
 
 model WhatsAppCallbackAttempt {

@@ -1,9 +1,12 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { activateFixture, database, insertTurn } from "./alice-autonomy-database.mjs";
 import { ALICE_AUTONOMY_INSTANCE_ID } from "../../src/lib/ai-assistant/autonomy/policy.ts";
 
 export async function runnerFixture(claimTurn, options) {
   const { pg, adapter } = await database(options);
+  await pg.exec('ALTER TABLE "WhatsAppConversation" ADD COLUMN "createdAt" timestamp DEFAULT now()');
+  await pg.exec(await readFile(new URL("../../prisma/migrations/20261214141500_alice_sbc_returns/migration.sql", import.meta.url), "utf8"));
   const state = { clock: new Date(), generations: 0, sends: [], handoffs: [], transactionOpen: false };
   await activateFixture(pg, ALICE_AUTONOMY_INSTANCE_ID, state.clock);
   await pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"='agent', "unreadCount"=1,

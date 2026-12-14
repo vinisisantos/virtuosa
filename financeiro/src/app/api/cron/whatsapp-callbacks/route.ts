@@ -1,3 +1,7 @@
+import { prisma } from "@/lib/db";
+import { sendAutomationText } from "@/lib/whatsapp/automation-sender";
+import { processSbcReturns } from "@/lib/ai-assistant/autonomy/sbc-return-worker";
+import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-assistant/autonomy/config";
 import { sendSbcEveRequests } from "@/lib/whatsapp/sbc-evaluation-eve-dispatch";
 import { NextResponse } from "next/server";
 
@@ -17,6 +21,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   }
 
+  const deadline = Date.now() + 55_000;
   try {
     const eveDispatch = sendSbcEveRequests().catch(error => {
       console.error("[SBC] Confirmações da véspera", error);
@@ -30,8 +35,16 @@ export async function POST(req: Request) {
       evaluationDayReminders = { error: "Erro ao processar lembretes de avaliação" };
     }
     const [callbackResult, eveRequests] = await Promise.all([processExpiredWhatsAppCallbacks(), eveDispatch]);
+    const sbcReturns = Date.now() < deadline - 5000 ? await processSbcReturns({
+      db: prisma, send: sendAutomationText, now: () => new Date(), deadline,
+      enabled: async () => aliceAutonomyRuntimeStatus().ready && (await loadAliceAutonomyConfig()).enabled,
+    }).catch(() => {
+      console.error("[SBC] Falha ao processar as retomadas da Alice");
+      return { error: "Falha nas retomadas" };
+    }) : { skipped: "deadline" };
     return NextResponse.json({
       success: true,
+      sbcReturns,
       ...callbackResult,
       evaluationDayReminders,
       eveRequests,

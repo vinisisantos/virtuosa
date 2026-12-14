@@ -1,3 +1,5 @@
+import { sbcLipoTrial, SHORT_LIPO_OPENING, returnTopic } from "@/lib/ai-assistant/autonomy/sbc-return-policy";
+import { activeSbcTrial, recordSbcReturn } from "@/lib/ai-assistant/autonomy/sbc-return-queue";
 import { aliceCustomerBoundary } from "@/lib/ai-assistant/autonomy/customer-boundary";
 import { schedulingDateConflictReply } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -331,7 +333,14 @@ export async function processAliceAutonomousTurn(
     };
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
-    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context);
+    const trackReturn = turn.unit === "SBC" && context.conversation.contact?.unit === "SBC"
+      && turn.origin === "inbound" && !turn.appointmentId
+      && !bookingFollowup && !turn.replyRecoveryAt && !context.handoffReason && !context.mediaTextContext
+      && !context.memoryRuntime?.guard.appointment && !context.memoryRuntime?.guard.fear && !context.prompt.DADOS_AGENDA_ATUAIS;
+    const group = trackReturn && !turn.firstSentAt && !turn.nextMessageIndex && !turn.messagesJson ? sbcLipoTrial(context) : null;
+    const trial = group && await activeSbcTrial(database, turn.conversationId, turn.sourceMessageId).catch(() => false) ? group : null;
+    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
+      : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context);
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
       const currentClinical = classifyAliceHandoff({ unit: "SBC", incomingMessages: incoming.map(m => m.body) }) === "clinical_safety";
@@ -716,6 +725,13 @@ export async function processAliceAutonomousTurn(
       ? bookingFollowup ? { ...bookingFollowup, ...(payload ? { payload } : { messages }) } : payload || messages
       : null;
     const progress = await recordSentProgress(sent, context.conversation.status, continuation);
+    // Nunca repetir uma mensagem aceita se a gravação auxiliar da retomada falhar.
+    if (trackReturn && progress !== "skipped" && (trial || !hasComplement)) {
+      const topic = hasComplement ? null : returnTopic(message, context.catalogHistory ?? context.messages);
+      await recordSbcReturn(database, { conversationId: turn.conversationId, instanceId: turn.instanceId,
+        sourceId: turn.sourceMessageId, outboundId: sent.messageRowId, sentAt: sent.sentAt, topic, trial })
+        .catch(() => console.error("[Alice SBC] Falha ao registrar acompanhamento comercial"));
+    }
     // A oferta passa a viver em uma linha própria: os turnos seguintes leem os
     // horários daqui em vez de reextraí-los do texto já enviado. É dado derivado
     // e fica fora da transação: a mensagem já saiu, e perder o registro apenas

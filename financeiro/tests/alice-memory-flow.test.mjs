@@ -331,3 +331,59 @@ test("Osasco usa memória e agenda local, preserva a origem e não apresenta a A
     await f.pg.close();
   }
 });
+
+test("piloto de abertura curta no anúncio de R$ 699 de SBC registra a exposição e aguarda o lead", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    await f.pg.exec(`UPDATE "AppSetting" SET "createdAt"=now()-interval '1 day' WHERE key='sbc_alice_returns_v1'`);
+    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?' WHERE id='source-a'`);
+    f.deps.loadContext = loadAliceAutonomousContext;
+    const context = await f.deps.loadContext(f.claim.turn, f.adapter, f.state.clock);
+    const { sbcLipoTrial } = await import("@/lib/ai-assistant/autonomy/sbc-return-policy");
+    assert.equal(sbcLipoTrial(context), "short", context.prompt.CAMPANHA);
+    f.deps.schedule = async () => assert.fail("Abertura não pede reserva");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations,0);
+    assert.equal(f.state.sends.length,1);
+    assert.match(f.state.sends[0],/Alice.*699,00 por sessão e por região.*Qual região/u);
+    assert.deepEqual((await f.pg.query('SELECT state,variant,topic FROM "AliceSbcReturn"')).rows,
+      [{state:"pending",variant:"short",topic:"interest"}]);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
+
+test("controle de Lipo Laser mantém a geração em duas partes e conta o prazo após a pergunta", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, {
+    memory: true,
+    beforeClaim: pg => pg.exec(`
+      INSERT INTO "WhatsAppConversation" (id,"instanceId","aiMode","lastInboundAt")
+        SELECT 'trial-1',"instanceId","aiMode","lastInboundAt" FROM "WhatsAppConversation" WHERE id='conversation-a';
+      UPDATE "WhatsAppMessage" SET "conversationId"='trial-1', body='Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?' WHERE id='source-a';
+      UPDATE "AliceAutonomousTurn" SET "conversationId"='trial-1' WHERE id='turn-a';
+      UPDATE "AppSetting" SET "createdAt"=now()-interval '1 day' WHERE key='sbc_alice_returns_v1';
+    `),
+  });
+  try {
+    const reply = structuredOutput({ resposta: ["Olá! Sou a Alice, da Virtuosa.", "Qual região mais te incomoda hoje?"] });
+    const deps = { ...f.deps, loadContext: loadAliceAutonomousContext,
+      generate: (context, _, signal) => generateAliceAutonomousReply(context, async () => providerResponse(reply), signal) };
+    const result = async () => (await f.pg.query('SELECT variant, state, "outboundId", "exposedAt", "dueAt" FROM "AliceSbcReturn"')).rows[0];
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, deps), "queued", (await f.readTurn()).error);
+    const exposure = await result();
+    assert.equal(exposure.variant, "control");
+    assert.equal(exposure.state, "observed");
+    assert.equal(exposure.dueAt, null);
+    f.state.clock = new Date(+f.state.clock + 3000);
+    await f.pg.query(`UPDATE "AliceAutonomousTurn" SET "availableAt"=clock_timestamp()-interval '1 second'`);
+    const next = await claimAliceAutonomousTurn(f.adapter);
+    assert.equal(await processAliceAutonomousTurn(next, {}, deps), "sent");
+    assert.deepEqual(f.state.sends, reply.resposta);
+    const row = await result();
+    assert.equal(row.variant, "control");
+    assert.equal(row.state, "pending");
+    assert.equal(row.outboundId, "provider-fixture-2");
+    assert.deepEqual(row.exposedAt, exposure.exposedAt);
+    assert.equal(+row.dueAt - +row.exposedAt, 7203000);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
