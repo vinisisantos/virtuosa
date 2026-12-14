@@ -96,3 +96,21 @@ test("fazer avaliação e aplicação na mesma visita é logística, com triagem
   }
   assert.equal(classifyAliceHandoff({ unit: "SBC", incomingMessages: ["Posso fazer o procedimento?"] }), "clinical_safety");
 });
+
+test("endereço junto com anúncio preserva perguntas extras, triagem e unidade", () => {
+  const ad = "Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?";
+  const reply = (texts, unit = "SBC", extra = {}) => {
+    const messages = texts.map((body,i) => ({ type:"text", id:String(i), body, fromMe:false }));
+    return administrativeReply({ conversation: { instance: { id: unit === "SBC" ? LEADS_SBC_INSTANCE_ID : LEADS_OSASCO_INSTANCE_ID } },
+      prompt: { UNIDADE:unit }, messages, source:messages.at(-1), ...extra });
+  };
+  assert.match(reply([ad + " Qual o endereço?"]), /Nações Unidas/);
+  assert.match(reply(["Quero mais informações sobre os GLÚTEOS PERFEITOS!", "Localização"]), /Nações Unidas/);
+  assert.match(reply(["Olá! Eu vim pelo GLÚTEOS PERFEITOS, gostaria de saber mais sobre isso.", "Onde fica?"]), /Nações Unidas.*Glúteos Perfeitos/s);
+  for (const suffix of ["Estou grávida", "Quanto fica?", "Quero cancelar", "Qual o produto?"]) {
+    assert.equal(reply([ad,"Endereço",suffix]), null);
+    assert.equal(reply([ad+" "+suffix, "Endereço"]), null);
+  }
+  assert.equal(reply([ad,"Endereço"],"Osasco"), null);
+  assert.equal(reply([ad,"Endereço"],"SBC",{handoffReason:"clinical_safety"}), null);
+});

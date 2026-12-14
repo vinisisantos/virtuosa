@@ -387,3 +387,42 @@ test("controle de Lipo Laser mantém a geração em duas partes e conta o prazo 
     assert.equal(+row.dueAt - +row.exposedAt, 7203000);
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
 });
+
+test("abertura do anúncio seguida de Endereço em SBC usa a localização oficial e continua sem agendar", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Endereço' WHERE id='source-a';
+      INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,type,timestamp,"createdAt",status)
+      SELECT 'ad', "conversationId",'ad', false, 'Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?', 'text',
+      timestamp-interval '22 seconds',"createdAt"-interval '22 seconds','delivered' FROM "WhatsAppMessage" WHERE id='source-a'`);
+    f.deps.loadContext = loadAliceAutonomousContext;
+    f.deps.schedule = async () => assert.fail("Um endereço não autoriza reserva");
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Alice[\s\S]+Nações Unidas, 30[\s\S]+https:\/\/[\s\S]+Lipo Laser[\s\S]+região/i);
+    assert.doesNotMatch(f.state.sends[0], /reservad|agendad|confirmad|Osasco/i);
+    assert.equal((await f.readChat()).aiMode, "agent");
+    assert.equal((await f.pg.query('SELECT * FROM "AliceSbcReturn" WHERE variant IS NOT NULL')).rows.length, 0);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
+
+test("se a geração afirmar reserva sem prova, SBC descarta o texto e pergunta a preferência somente no pedido simples", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Quero agendar uma avaliação' WHERE id='source-a'`);
+    f.deps.loadContext = loadAliceAutonomousContext;
+    const generate = f.deps.generate;
+    f.deps.generate = async ctx => ({ ...await generate(ctx), needsHuman:true, messages:[], generationFailure:"unproven_booking" });
+    f.deps.schedule = async () => assert.fail("Sem escolha de horário");
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 1);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /dia.*período/i);
+    assert.doesNotMatch(f.state.sends[0], /reservad|agendad|confirmad|\d{1,2}h/i);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});

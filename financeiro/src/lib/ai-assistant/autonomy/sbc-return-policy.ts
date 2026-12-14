@@ -14,6 +14,18 @@ function plain(text: string) {
     .trim();
 }
 
+function isLipoOpening(body: string) {
+  return /^(?:(?:ola|oi)[!,. ]+)?(?:eu )?vim pelo lipo laser (?:r\$ ?)?699(?:[,.]00)?[, .!]+(?:posso ter|gostaria de|quero) mais informacoes(?: sobre isso)?[?.! ]*$/u.test(plain(body));
+}
+
+export function sbcOpeningQuestion(body: string) {
+  if (isLipoOpening(body)) return "Sobre o Lipo Laser, qual região você gostaria de tratar?";
+  const text = plain(body).replace(/^(?:oi|ola)[!,. ]+/u, "").replace(/[?!. ]+$/u, "");
+  if (/^(?:(?:eu )?vim pelos? gluteos perfeitos[, ]+(?:gostaria de saber mais|posso ter mais informacoes) sobre isso|quero mais informacoes sobre os gluteos perfeitos)$/u.test(text))
+    return "Sobre o Glúteos Perfeitos, o que você gostaria de melhorar?";
+  return null;
+}
+
 export const SHORT_LIPO_OPENING =
   "Oi! Sou a Alice, da Virtuosa de São Bernardo 😊 O Lipo Laser do anúncio custa R$ 699,00 por sessão e por região. Qual região você gostaria de tratar?";
 
@@ -40,12 +52,7 @@ export function sbcLipoTrial(context: AliceAutonomousContext) {
 
   const campaign = plain(String(prompt.CAMPANHA ?? ""));
   if (!["", "lipo laser", "lipo laser 699", "lipo laser 699,00", "nao identificada"].includes(campaign)) return null;
-  if (
-    !/^(?:(?:ola|oi)[!,. ]+)?(?:eu )?vim pelo lipo laser (?:r\$ ?)?699(?:[,.]00)?[, .!]+(?:posso ter|gostaria de|quero) mais informacoes(?: sobre isso)?[?.! ]*$/u.test(
-      plain(source.body),
-    )
-  )
-    return null;
+  if (!isLipoOpening(source.body)) return null;
   const bucket = createHash("sha256")
     .update("lipo-sbc-v1:" + conversation.id)
     .digest()[0];

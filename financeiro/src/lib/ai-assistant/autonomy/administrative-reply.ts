@@ -2,6 +2,8 @@ import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-sched
 import { isOsascoFacialOffer } from "../../facial-osasco.ts";
 import { sbcLaserInstallmentTerms } from "@/lib/ai-assistant/alice-knowledge-selection";
 import { isEvaluationLocationRequest } from "@/lib/ai-assistant/evaluation-reply-segments";
+import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
+import { sbcOpeningQuestion } from "./sbc-return-policy.ts";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 
 const normalize = (body: string) => body.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
@@ -30,6 +32,14 @@ export function administrativeTopics(texts: string[]) {
   return topics.size ? topics : null;
 }
 
+// A abertura deve ser integral. Nunca descartar uma pergunta ou condição adicional do lead.
+function openingAndQuestions([first, ...rest]: string[]) {
+  if (!first) return null;
+  const [ad, ...tail] = first.split(/(?<=[?!])\s+(?=(?:qual|onde|aonde|endere[cç]o|localiza|como chegar|me (?:passa|manda|envia)))/iu);
+  const followUp = sbcOpeningQuestion(ad);
+  return followUp ? { followUp, questions: [...tail, ...rest] } : null;
+}
+
 export function administrativeReply(context: AliceAutonomousContext) {
   if (context.bookingFollowup || context.memoryRuntime?.guard.fear || context.prompt.ANEXOS_NAO_INTERPRETADOS
     || context.handoffReason === "clinical_safety" || context.source.type !== "text") return null;
@@ -42,7 +52,11 @@ export function administrativeReply(context: AliceAutonomousContext) {
     && ["sent", "delivered", "read", "played"].includes(m.status));
   const pending = history.slice(last + 1).filter(m => !m.fromMe);
   if (pending.at(-1)?.id !== context.source.id || pending.some(m => m.type !== "text" || !m.body.trim())) return null;
-  const topics = administrativeTopics(pending.map(m => m.body));
+  const texts = pending.map(m => m.body);
+  const opening = unit === "SBC" && last === -1 && !context.handoffReason && !context.prompt.DADOS_AGENDA_ATUAIS
+    && !context.memoryRuntime?.guard.appointment && !pending.some(m => m.quotedMessageId) ? openingAndQuestions(texts) : null;
+  const topics = administrativeTopics(opening?.questions ?? texts);
+  if (opening && !topics?.has("address")) return null;
   if (!topics) return null;
   const replies = [];
   if (topics.has("free")) replies.push("A avaliação é gratuita e sem compromisso. 😊");
@@ -57,5 +71,10 @@ export function administrativeReply(context: AliceAutonomousContext) {
   if (topics.has("address")) replies.push("A " + clinic.clinicName + " fica na " + clinic.address + ".\n📍 " + clinic.locationUrl);
   if (topics.has("parking")) replies.push(unit === "SBC" ? "Temos três vagas em frente à clínica."
     : "Sobre o estacionamento em Osasco, a equipe da unidade precisa confirmar a disponibilidade.");
+  if (opening) {
+    if (!context.memoryRuntime?.guard.presentationAt && !sbcConversationPresentation(context.prompt)?.introduced)
+      replies.unshift("Olá! Sou a Alice, da Clínica Virtuosa. 😊");
+    replies.push(opening.followUp);
+  }
   return replies.join("\n\n");
 }

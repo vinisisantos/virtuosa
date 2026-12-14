@@ -1,3 +1,5 @@
+import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
+import { sbcOpeningQuestion } from "./sbc-return-policy.ts";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
@@ -64,6 +66,17 @@ export function recoverUnprovenBooking(context: AliceAutonomousContext, now: Dat
   const index = history.findLastIndex(m => m.fromMe);
   const offer = beforePaymentDetails(history, index);
   const replies = history.slice(index + 1);
+  // Sem escolha de horário, a alternativa só pode partir de um pedido simples do lead.
+  if (unit === "SBC" && !state && replies.length === 1 && replies[0].id === context.source.id
+    && replies[0].type === "text" && !replies[0].quotedMessageId) {
+    const body = replies[0].body;
+    const initial = index < 0 && !context.memoryRuntime?.guard.presentationAt && !sbcConversationPresentation(context.prompt)?.introduced;
+    const intro = initial ? "Olá! Sou a Alice, da Clínica Virtuosa. 😊\n\n" : "";
+    const followUp = initial && sbcOpeningQuestion(body);
+    if (followUp) return intro + followUp;
+    if (/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[!,. ]+)?(?:eu )?(?:quero|queria|gostaria de|posso) (?:agendar|marcar) (?:uma |a |minha )?avaliacao(?: gratuita)?[?!. ]*$/u.test(normalize(body).trim()))
+      return intro + "Qual dia e período você prefere para a avaliação gratuita?";
+  }
   const weekdayOffer = offer?.respondedBy && /\b(?:temos|tenho) (?:horario )?disponivel (?:as|para as) /u.test(normalize(offer.body))
     && /\bpode ser\s*\?\s*$/u.test(normalize(offer.body)) && !offer.body.includes("/");
   if (!offer || !offer.timestamp || !["sent", "delivered", "read", "played"].includes(offer.status)
