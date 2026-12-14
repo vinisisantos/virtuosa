@@ -55,6 +55,16 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
   { skip: !process.env.ALICE_TEST_KNOWLEDGE_DIR }, () => {
     const read = path => readFileSync(join(process.env.ALICE_TEST_KNOWLEDGE_DIR, path), "utf8");
     const docs = JSON.parse(read("runtime-scope.json")).activeDocuments.map(path => ({ path, content: read(path) }));
+    const question = "Nunca fiz. Como funciona a aplicação, qual o produto e quanto tempo dura?";
+    for (const unit of ["SBC", "Osasco"]) {
+      for (const campaignName of ["Glúteos Perfeitos", "Glúteos Perfeitos 120 ml"]) {
+        const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: question });
+        assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_000);
+        const pump = selected.find(doc => doc.source === "knowledge/gluteos-perfeitos.md");
+        assert.equal(pump.content.includes("12 a 14 meses"), unit === "SBC");
+        assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [question] }), null);
+      }
+    }
     for (const [unit, campaignName] of [["SBC", "LIPO LASER"], ["SBC", "LIPO LASER 2"], ["Osasco", "LIPO LASER"],
       ["SBC", "ENDOLASER PINK FRIDAY"], ["SBC", "PACOTÃO DE NATAL"]]) {
       const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: laserQuestion });
@@ -170,4 +180,17 @@ test("o conjunto essencial de SBC cabe no teto com folga", () => {
     ? { ...documento, content: documento.content + texto(1_500) } : documento);
   assert.ok(selectAliceKnowledgeDocuments({ unit: "SBC", campaignName: "Glúteo Perfeito",
     messageText: "qual o valor?", documents: folga }), "não há folga para a base crescer");
+});
+
+test("estimativa do Pump da clínica fica restrita a SBC e fora da ficha do reticulado", () => {
+  const scoped = documents.map(d => d.path === "knowledge/gluteos-perfeitos.md"
+    ? { ...d, content: d.content + "\n\n## Estimativa do Pump em SBC\nEm torno de 12 a 14 meses, sem garantia individual." } : d);
+  const select = (unit, campaignName) => selectAliceKnowledgeDocuments({
+    documents: scoped, unit, campaignName, messageText: "Nunca fiz. Qual produto usam e quanto tempo dura?"
+  }).map(d => d.content).join("\n");
+  for (const name of ["Glúteos Perfeitos", "Glúteos Perfeitos 120 ml"]) {
+    assert.match(select("SBC", name), /12 a 14 meses/);
+    for (const unit of ["Osasco", undefined]) assert.equal(select(unit, name).includes("12 a 14 meses"), false);
+  }
+  assert.equal(select("SBC", "Reticulado corporal").includes("12 a 14 meses"), false);
 });

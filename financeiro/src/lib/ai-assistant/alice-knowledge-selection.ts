@@ -146,6 +146,10 @@ export function selectAliceKnowledgeDocuments(params: {
 }) {
   const byPath = new Map(params.documents.map((document) => [document.path, document]));
   if (!CORE_DOCUMENTS.every((path) => byPath.has(path))) return null;
+  const pump = byPath.get("knowledge/gluteos-perfeitos.md");
+  if (pump && params.unit !== "SBC") {
+    byPath.set(pump.path, { ...pump, content: pump.content.replace(/\n## Estimativa do Pump em SBC\n[\s\S]*?(?=\n## |$)/u, "") });
+  }
   if (params.unit === "Osasco") {
     for (const [path, doc] of byPath) {
       let content = doc.content;
