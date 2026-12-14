@@ -17,7 +17,8 @@ export function noResponseConfig(value: unknown) {
   };
 }
 
-// A ocorrência pertence ao agendamento, não à configuração editável da unidade.
-export function noResponseExecutionId(appointmentId: string, startTime: Date) {
-  return `${EVALUATION_NO_RESPONSE_TRIGGER}:${appointmentId}:${startTime.toISOString()}`;
+// A primeira chave é a histórica. Cliques concorrentes após a mesma saída disputam a mesma chave.
+export function noResponseExecutionId(appointmentId: string, startTime: Date, previousMessageId?: string | null) {
+  const root = `${EVALUATION_NO_RESPONSE_TRIGGER}:${appointmentId}:${startTime.toISOString()}`;
+  return previousMessageId ? `${root}:after:${previousMessageId}` : root;
 }

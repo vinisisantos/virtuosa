@@ -32,7 +32,7 @@ export async function sendEvaluationNoResponseReminder(context: {
   const clock = options.clock || Date.now;
   const now = new Date(clock());
   const hasTime = () => !options.deadlineAt || clock() + 20000 < options.deadlineAt;
-  const result = { checked: 0, sent: 0, skipped: 0, uncertain: 0 };
+  const result = { checked: 0, sent: 0, skipped: 0, uncertain: 0, retryAfterMs: null as number | null };
   const unit = getEvaluationScheduleUnitConfigByUnit(context.unit);
   if (!context.conversationId || !context.actorId || !unit || unit.instanceId !== context.instanceId) {
     throw new Error("Contexto de envio inválido.");
@@ -54,9 +54,18 @@ export async function sendEvaluationNoResponseReminder(context: {
     result.skipped = 1;
     return result;
   }
-  const claimId = noResponseExecutionId(candidate.appointmentId, candidate.startTime);
+  const delayMs = config.delayHours * 3_600_000;
+  if (candidate.previousSentAt) {
+    const retryAt = new Date(candidate.previousSentAt.getTime() + delayMs);
+    if (retryAt > now) return { ...result, reason: "cooldown" as const, retryAt, startTime: candidate.startTime };
+  }
+  const claimId = noResponseExecutionId(candidate.appointmentId, candidate.startTime, candidate.previousMessageId);
   const triggerData = {
     topic: "AGENDA", action: EVALUATION_NO_RESPONSE_TRIGGER, source: "manual",
+    ...(candidate.previousMessageId && {
+      reminderRootId: noResponseExecutionId(candidate.appointmentId, candidate.startTime),
+      previousMessageId: candidate.previousMessageId,
+    }),
     actorId: context.actorId, actorName: context.actorName,
     sourceLogId: candidate.sourceLogId, appointmentId: candidate.appointmentId,
     startTime: candidate.startTime.toISOString(), conversationId: candidate.conversationId,
@@ -92,6 +101,9 @@ export async function sendEvaluationNoResponseReminder(context: {
           sourceLogId: candidate.sourceLogId, claimId,
         }));
         if (!fresh || !hasVerifiedConfirmation(fresh) || fresh.conversationId !== candidate.conversationId
+          || fresh.previousMessageId !== candidate.previousMessageId
+          || fresh.previousSentAt?.getTime() !== candidate.previousSentAt?.getTime()
+          || fresh.appointmentId !== candidate.appointmentId || fresh.startTime.getTime() !== candidate.startTime.getTime()
           || fresh.confirmationMessageId !== candidate.confirmationMessageId
           || fresh.sentAt.getTime() !== candidate.sentAt.getTime()
           || fresh.contactPhone !== candidate.contactPhone || fresh.lastKnownJid !== candidate.lastKnownJid
@@ -106,6 +118,7 @@ export async function sendEvaluationNoResponseReminder(context: {
       result: "success", error: null, triggerData: { ...triggerData, messageId: sent.messageId },
     } });
     result.sent = 1;
+    if (unit.unit === "SBC") result.retryAfterMs = delayMs;
     await database.automation.update({ where: { id: automation.id }, data: {
       executionCount: { increment: 1 }, lastExecutedAt: new Date(clock()),
     } }).catch(() => console.error("[Evaluation no response] Contador não atualizado após envio."));

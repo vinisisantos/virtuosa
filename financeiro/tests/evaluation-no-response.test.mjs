@@ -141,14 +141,25 @@ for (const status of ['processing','success','failed','uncertain','skipped']) te
   assert.equal((await candidates()).length,0);
 });
 
-function adapter({beforeQuery,failLogSuccess=false}={}) {
+function adapter({beforeQuery,failLogSuccess=false,executedAt=now}={}) {
   let queryCount=0;
   return {
     automation:{findFirst:async({where})=>automations.find(a=>a.unit===where.unit),update:async()=>({})},
     $queryRaw:async q=>{queryCount++;await beforeQuery?.(queryCount);return (await pg.query(q.text,q.values)).rows;},
     automationLog:{
-      create:async({data})=>{try{await pg.query('INSERT INTO "AutomationLog" (id,"automationId",result,"triggerData") VALUES ($1,$2,$3,$4)',[data.id,data.automationId,data.result,JSON.stringify(data.triggerData)]);}catch(e){if(e.code==='23505')throw {code:'P2002'};throw e;}return data;},
-      update:async({where,data})=>{if(failLogSuccess&&data.result==='success')throw new Error('audit unavailable');await pg.query('UPDATE "AutomationLog" SET result=$1,error=$2 WHERE id=$3',[data.result,data.error,where.id]);return data;},
+      create:async({data})=>{
+        try {
+          await pg.query('INSERT INTO "AutomationLog" (id,"automationId",result,"triggerData","executedAt") VALUES ($1,$2,$3,$4,$5)',
+            [data.id,data.automationId,data.result,JSON.stringify(data.triggerData),executedAt]);
+        } catch(e) { if(e.code==='23505')throw {code:'P2002'};throw e; }
+        return data;
+      },
+      update:async({where,data})=>{
+        if(failLogSuccess&&data.result==='success')throw new Error('audit unavailable');
+        await pg.query('UPDATE "AutomationLog" SET result=$1,error=$2,"triggerData"=coalesce($4::jsonb,"triggerData") WHERE id=$3',
+          [data.result,data.error,where.id,data.triggerData ? JSON.stringify(data.triggerData) : null]);
+        return data;
+      },
     },
   };
 }
@@ -338,4 +349,91 @@ test('legado respeita prazo personalizado de 1h, sem substituir pelo padrão de 
   const due=sentAt.getTime()+3600000;
   assert.equal((await run(adapter(),mustNotSend,{clock:()=>due-1})).sent,0);
   assert.equal((await run(adapter(),simulatedSend,{clock:()=>due})).sent,1);
+});
+
+const sbcContext = { ...context, unit: 'SBC', conversationId: 'chat-SBC',
+  instanceId: EVALUATION_SCHEDULE_UNIT_CONFIGS.find(c => c.unit === 'SBC').instanceId };
+const morning = new Date('2026-12-14T09:57:00-03:00');
+const evening = new Date('2026-12-13T23:24:00-03:00');
+const visit = new Date('2026-12-14T14:00:00-03:00');
+const firstId = noResponseExecutionId('appointment-SBC', visit);
+
+async function previousReminder() {
+  const request = new Date('2026-12-13T14:00:00-03:00');
+  await pg.query('UPDATE "Agendamento" SET "startTime"=$1 WHERE unit=\'SBC\'', [visit]);
+  await pg.query('UPDATE "WhatsAppMessage" SET timestamp=$1,"createdAt"=$1 WHERE id=\'message-SBC\'', [request]);
+  await pg.query(`UPDATE "AutomationLog" SET "executedAt"=$1,"triggerData"="triggerData"||$2::jsonb WHERE id='source-SBC'`,
+    [request, JSON.stringify({ startTime: visit.toISOString() })]);
+  const previous = { action: 'evaluation_confirmation_no_response', source: 'manual', sourceLogId: 'source-SBC',
+    appointmentId: 'appointment-SBC', startTime: visit.toISOString(), conversationId: 'chat-SBC',
+    instanceId: sbcContext.instanceId, unit: 'SBC', confirmationMessageId: 'same-provider-id', messageId: 'prior' };
+  await pg.query(`INSERT INTO "AutomationLog" (id,"automationId",result,"triggerData","executedAt") VALUES ($1,$2,'success',$3,$4)`,
+    [firstId, scope('SBC').id, JSON.stringify(previous), evening]);
+  await pg.query(`INSERT INTO "WhatsAppMessage" VALUES ('prior-row','chat-SBC','prior',true,$1,$1,'delivered')`, [evening]);
+}
+
+function clickSbc(sendText, at = morning, database = adapter({ executedAt: at })) {
+  return sendEvaluationNoResponseReminder(sbcContext, { database, sendText, clock: () => +at });
+}
+
+test('SBC: clique às 09h57 pode lembrar novamente a avaliação das 14h após envio às 23h24 sem resposta', async () => {
+  await previousReminder();
+  const sends = [];
+  const result = await clickSbc(async p => {
+    await p.beforeSend();
+    sends.push(p.conversationId);
+    await pg.query(`INSERT INTO "WhatsAppMessage" VALUES ('second-row','chat-SBC','second',true,$1,$1,'sent')`, [morning]);
+    return { messageId: 'second', sentAt: morning };
+  });
+  assert.equal(result.sent, 1);
+  assert.equal(result.retryAfterMs, 7200000);
+  assert.deepEqual(sends, ['chat-SBC']);
+  const logs = await pg.query(`SELECT id, "triggerData"->>'messageId' AS msg FROM "AutomationLog" WHERE "automationId"=$1 ORDER BY "executedAt"`, [scope('SBC').id]);
+  assert.deepEqual(logs.rows, [{ id: firstId, msg: 'prior' }, { id: noResponseExecutionId('appointment-SBC', visit, 'prior'), msg: 'second' }]);
+  const due = new Date(+morning + 7200000);
+  const early = await clickSbc(mustNotSend, new Date(+due - 1));
+  assert.equal(early.reason, 'cooldown');
+  assert.deepEqual(early.retryAt, due);
+  assert.equal((await clickSbc(simulatedSend, due)).sent, 1);
+});
+
+test('SBC: dois operadores após o prazo disputam o mesmo reenvio', async () => {
+  await previousReminder();
+  let sends = 0;
+  const send = async p => { await p.beforeSend(); sends++; return {messageId: 'one', sentAt: morning}; };
+  const results = await Promise.all([clickSbc(send), clickSbc(send)]);
+  assert.equal(sends, 1);
+  assert.equal(results.filter(r => r.sent).length, 1);
+});
+
+test('SBC: prazo personalizado conta do último lembrete, inclusive na virada do dia', async () => {
+  await previousReminder();
+  automations.find(a => a.unit === 'SBC').triggerConfig.delayHours = 11;
+  const result = await clickSbc(mustNotSend);
+  assert.equal(result.reason, 'cooldown');
+  assert.equal(+result.retryAt, +evening + 11 * 3600000);
+  assert.equal((await clickSbc(simulatedSend, result.retryAt)).sent, 1);
+});
+
+test('SBC: falha incerta do segundo envio não permite voltar ao primeiro', async () => {
+  await previousReminder();
+  const result = await clickSbc(async p => { await p.beforeSend(); throw new Error('timeout'); });
+  assert.equal(result.uncertain, 1);
+  assert.equal((await clickSbc(mustNotSend, new Date(+morning + 10800000))).checked, 0);
+});
+
+for (const [name, sql] of [
+  ['resposta recebida', `UPDATE "WhatsAppConversation" SET "lastInboundAt"='2026-12-14 10:15' WHERE id='chat-SBC'`],
+  ['outra conversa', `UPDATE "WhatsAppMessage" SET "conversationId"='chat-Osasco' WHERE id='prior-row'`],
+  ['horário reagendado', `UPDATE "Agendamento" SET "startTime"="startTime"+interval '1 hour'`],
+  ['presença confirmada', `UPDATE "Agendamento" SET status='confirmado'`],
+  ['cancelamento', `UPDATE "Agendamento" SET status='cancelado'`],
+  ['lembrete excluído', `UPDATE "WhatsAppMessage" SET status='deleted' WHERE id='prior-row'`],
+  ['reserva pendente', `UPDATE "AutomationLog" SET result='processing' WHERE "triggerData"->>'messageId'='prior'`],
+]) test(`SBC: revalidação do reenvio impede disparo com ${name}`, async () => {
+  await previousReminder();
+  const db = adapter({executedAt: morning, beforeQuery: async n => { if (n === 2) await pg.exec(sql); }});
+  const result = await clickSbc(simulatedSend, morning, db);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.sent, 0);
 });

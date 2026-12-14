@@ -110,7 +110,12 @@ export function EvaluationNoResponseDialog({ open, unit, onOpenChange, initial, 
               <textarea id="no-response-message" rows={7} maxLength={4000} value={message} disabled={saving} onChange={(event) => setMessage(event.target.value)} className="w-full resize-y rounded-lg border border-border bg-background p-3 text-base leading-relaxed outline-none [overflow-wrap:anywhere] focus:border-primary" />
               <p className="break-words text-xs leading-relaxed text-muted-foreground">Use {"{{primeiro_nome}}"}, {"{{data}}"}, {"{{hora}}"} e {"{{unidade}}"} para personalizar.</p>
             </div>
-            <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Qualquer resposta interrompe o lembrete. Não envia se a avaliação for confirmada, cancelada ou reagendada. Uma mensagem por agendamento; não cancela o horário.</p>
+            <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              <span>Qualquer resposta interrompe o lembrete. Não envia se a avaliação for confirmada, cancelada ou reagendada.{" "}
+                {unit === "SBC" ? "Para enviar outro lembrete, aguarde o mesmo prazo após o último envio e clique de novo." : "Uma mensagem por agendamento."} O lembrete não cancela o horário.
+              </span>
+            </p>
             <p className="rounded-lg bg-primary/10 p-3 text-xs leading-relaxed">Salvar ou habilitar não envia mensagens. Não há disparo automático nem em lote; cada envio depende do botão na conversa escolhida.</p>
           </> : null}
           {error && <div role="alert" className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{error}</p>{!record && !loading && <Button variant="outline" className="min-h-11" onClick={() => setRetry((value) => value + 1)}>Tentar novamente</Button>}</div>}

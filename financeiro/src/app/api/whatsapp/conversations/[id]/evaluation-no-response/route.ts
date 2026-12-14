@@ -34,11 +34,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       conversationId: id, instanceId: instance.id, unit: instance.unit,
       actorId: auth.user.userId, actorName: auth.user.name || "Atendente",
     }, { deadlineAt });
-    if (result.sent) return NextResponse.json({ status: "sent" });
+    if (result.sent) return NextResponse.json({ status: "sent", ...(result.retryAfterMs && { retryAfterMs: result.retryAfterMs }) });
+    if ("reason" in result && result.reason === "cooldown") {
+      const when = result.retryAt.toLocaleString("pt-BR", {
+        timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+      });
+      const error = result.retryAt >= result.startTime
+        ? "Já foi enviado um lembrete. O prazo para repetir termina depois do início da avaliação."
+        : `Já foi enviado um lembrete. Se não houver resposta, você pode enviar outro a partir de ${when}.`;
+      return NextResponse.json({ error }, { status: 409 });
+    }
     if (result.uncertain) return NextResponse.json({ error: "O resultado do envio ficou incerto. Confira o histórico da conversa antes de qualquer nova ação; o lembrete não será repetido." }, { status: 502 });
     const reason = "reason" in result ? result.reason : null;
     const error = reason === "disabled" ? "O envio de lembrete está desabilitado para esta unidade em Automações."
       : reason === "timeout" ? "Não foi possível concluir a verificação. Tente novamente."
+      : instance.unit === "SBC" ? "Lembrete não enviado. Verifique se a avaliação ainda está pendente, se não houve resposta e se o prazo desde o pedido de confirmação já passou. Confira também o último envio e a conexão da caixa."
       : "Lembrete não enviado. É necessário ter confirmação enviada há pelo menos o prazo configurado (padrão: 2 horas), avaliação pendente e futura, sem resposta e sem lembrete anterior. Confira também a conexão da caixa.";
     return NextResponse.json({ error }, { status: 409 });
   } catch (error) {

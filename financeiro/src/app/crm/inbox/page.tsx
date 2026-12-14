@@ -3696,7 +3696,13 @@ export default function InboxPage() {
   const [evaluationConfirmationRefreshKey, setEvaluationConfirmationRefreshKey] = useState(0);
   const [sendingNoResponse, setSendingNoResponse] = useState(false);
   const sendingNoResponseRef = useRef(false);
-  const [noResponseSentKey, setNoResponseSentKey] = useState<string | null>(null);
+  const [noResponseSent, setNoResponseSent] = useState<{ key: string; retryAfterMs?: number } | null>(null);
+  const noResponseSentKey = noResponseSent?.key;
+  useEffect(() => {
+    if (!noResponseSent?.retryAfterMs) return;
+    const timer = window.setTimeout(() => setNoResponseSent(null), noResponseSent.retryAfterMs);
+    return () => window.clearTimeout(timer);
+  }, [noResponseSent]);
   const [isSendingEvaluationConfirmation, setIsSendingEvaluationConfirmation] = useState(false);
 
   // Close modal
@@ -4901,7 +4907,7 @@ export default function InboxPage() {
       const response = await fetch(endpoint.toString(), { method: "POST" });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Não foi possível enviar o lembrete.");
-      setNoResponseSentKey(sentKey);
+      setNoResponseSent({ key: sentKey, retryAfterMs: data.retryAfterMs });
       toast("Lembrete enviado com sucesso!", "success");
       if (selectedConversationIdRef.current === conversation.id) await fetchMessages(conversation.id, false);
     } catch (error) {

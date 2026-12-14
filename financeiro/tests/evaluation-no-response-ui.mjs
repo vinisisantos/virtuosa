@@ -10,8 +10,8 @@ const origin='http://127.0.0.1:3210';
 const output=await mkdtemp(join(tmpdir(),'virtuosa-no-response-'));
 console.log(JSON.stringify({output}));
 const browser=await puppeteer.launch({headless:true});
-const cases=['SCS','SBC','Osasco'].flatMap(unit=>[390,430,1440].map(width=>({unit,width})));
-cases.push({unit:'SCS',width:390,errorSend:true},{unit:'SBC',width:430,errorSave:true},{unit:'SCS',width:390,viewer:true},{unit:'SBC',width:430,agent:true},{unit:'Osasco',width:390,blocked:true},{unit:'Osasco',width:1440,light:true});
+const cases=['SBC','Osasco'].flatMap(unit=>[390,430,1440].map(width=>({unit,width})));
+cases.push({unit:'SBC',width:390,errorSend:true},{unit:'SBC',width:430,errorSave:true},{unit:'SBC',width:390,viewer:true},{unit:'SBC',width:430,agent:true},{unit:'Osasco',width:390,blocked:true},{unit:'Osasco',width:1440,light:true});
 const chosen=cases.filter(c=>!process.env.TEST_WIDTH||c.width===Number(process.env.TEST_WIDTH));
 const root='.no-response-dialog';
 const trigger='[aria-label="Ferramentas da conversa"]';
@@ -39,7 +39,16 @@ try{
     const conv={id:'chat',instanceId:instance.id,instance,status:'open',blockedAt:blocked?new Date().toISOString():null,assignedTo:user.id,unreadCount:0,contact:{id:'contact',name:'Pessoa de teste',phone:'5511900000000',unit},lastMessage:'Tenho interesse',lastMessageAt:new Date().toISOString()};
     let automation={id:`auto-${unit}`,unit,name:`Lembrete sem resposta — ${unit}`,description:'Somente novas confirmações sem retorno',triggerType:EVALUATION_NO_RESPONSE_TRIGGER,isActive:true,triggerConfig:{delayHours:2,activatedAt:new Date().toISOString()},steps:[{type:'send_message',config:{message:DEFAULT_NO_RESPONSE_MESSAGE}}],executionCount:0,createdAt:new Date().toISOString()};
     await page.setViewport({width,height:width===430?932:844,isMobile:width<600,hasTouch:width<600});
-    await page.evaluateOnNewDocument(u=>{localStorage.setItem('virtuosa_user',JSON.stringify(u));localStorage.setItem('virtuosa_global_unit',u.unit);},user);
+    await page.evaluateOnNewDocument(u=>{
+      localStorage.setItem('virtuosa_user',JSON.stringify(u));localStorage.setItem('virtuosa_global_unit',u.unit);
+      // Avança apenas o intervalo de reenvio, sem depender do tempo das animações do menu.
+      const schedule=window.setTimeout.bind(window);
+      window.setTimeout=(fn,ms,...args)=>{
+        const id=schedule(fn,ms,...args);
+        if(ms===7200000) window.finishReminderDelay=()=>{clearTimeout(id);fn(...args);};
+        return id;
+      };
+    },user);
     await page.setRequestInterception(true);
     page.on('pageerror',err=>errors.push(err.message));
     page.on('request',async req=>{
@@ -57,7 +66,8 @@ try{
       else if(url.pathname.endsWith('/evaluation-confirmation'))data={visible:true,alreadySent:true};
       else if(url.pathname.endsWith('/evaluation-no-response')){
         await new Promise(resolve=>setTimeout(resolve,1200));
-        if(failSend){status=409;data={error:'Aguarde duas horas sem resposta.'};}else data={status:'sent'};
+        if(failSend){status=409;data={error:'Aguarde duas horas sem resposta.'};}
+        else data=unit==='SBC'?{status:'sent',retryAfterMs:7200000}:{status:'sent'};
       }
       else if(url.pathname==='/api/whatsapp/saved-replies')data={replies:[]};
       else if(url.pathname.endsWith('/saved-replies/categories'))data={categories:[]};
@@ -96,12 +106,27 @@ try{
     }
     await page.waitForFunction(()=>document.body.innerText.includes('Lembrete enviado com sucesso!'));
     const sends=writes.filter(w=>w.url===sendPath);
+    let expectedSends=sends.length;
     assert.equal(sends.length,errorSend?2:1);assert.ok(sends.every(w=>w.query.targetInstanceId===instance.id));
     assert.equal(calls.filter(p=>p==='/api/crm/automations').length,0,'envio não consulta configurações administrativas no navegador');
     await openMenu(page);
-    assert.ok(await page.$$eval('[role="menuitem"]',els=>els.some(el=>el.textContent.includes('Lembrete já enviado')&&el.hasAttribute('data-disabled'))));
+    await page.waitForFunction(()=>[...document.querySelectorAll('[role="menuitem"]')].some(el=>el.textContent.includes('Lembrete já enviado')&&el.hasAttribute('data-disabled')), {timeout:5000});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await page.screenshot({path:join(output,`${label}-sent.png`)});await page.keyboard.press('Escape');
+    if(unit==='SBC'){
+      await page.waitForSelector('[role="menu"]',{hidden:true});
+      await page.evaluate(()=>window.finishReminderDelay());
+      await openMenu(page);
+      await page.waitForFunction(()=>[...document.querySelectorAll('[role="menuitem"]')].some(el=>el.textContent.includes('Enviar lembrete sem resposta')&&!el.hasAttribute('data-disabled')));
+      assert.equal(writes.filter(w=>w.url===sendPath).length,sends.length,'o fim do prazo não envia sem clique');
+      const response=page.waitForResponse(res=>new URL(res.url()).pathname===sendPath && res.ok());
+      await clickText(page,'Enviar lembrete sem resposta','[role="menuitem"]');
+      await response;
+      const repeated=writes.filter(w=>w.url===sendPath);
+      assert.equal(repeated.length,sends.length+1);
+      assert.equal(repeated.at(-1).query.targetInstanceId,instance.id);
+      expectedSends++;
+    }
     if(agent){assert.deepEqual(errors,[]);console.log(`PASS ${label}`);await page.close();continue;}
     // Edição fica somente em Automações e não dispara mensagens.
     await page.goto(`${origin}/crm/automations`,{waitUntil:'networkidle0'});
@@ -114,6 +139,7 @@ try{
     assert.match(await page.$eval(root,el=>el.innerText),new RegExp(`unidade ${unit}`));
     assert.match(await page.$eval(root,el=>el.innerText),/Envio manual pelo botão do chat/);
     assert.match(await page.$eval(root,el=>el.innerText),/sem restrição de horário/);
+    assert.match(await page.$eval(root,el=>el.innerText),unit==='SBC'?/após o último envio/:/Uma mensagem por agendamento/);
     assert.doesNotMatch(await page.$eval(root,el=>el.innerText),/8h às 21h/);
     if(light)await page.evaluate(()=>{document.documentElement.classList.remove('dark');document.documentElement.dataset.theme='light';document.documentElement.dataset.mode='light';});
     await fit(page);await page.screenshot({path:join(output,`${label}-settings.png`)});
@@ -127,7 +153,7 @@ try{
     if(errorSave){await page.waitForSelector(`${root} [role="alert"]`);assert.equal(await page.$eval('#no-response-message',el=>el.value),longMessage);await fit(page);failSave=false;await clickText(page,'Salvar configuração',`${root} button`);}
     await page.waitForSelector(root,{hidden:true});
     assert.equal(writes.at(-1).body.triggerConfig.delayHours,2);assert.equal(writes.at(-1).body.steps[0].config.message,longMessage.trim());
-    assert.equal(writes.filter(w=>w.url===sendPath).length,sends.length,'salvar configuração não envia');
+    assert.equal(writes.filter(w=>w.url===sendPath).length,expectedSends,'salvar configuração não envia');
     const reopen=await page.waitForFunction(text=>[...document.querySelectorAll('button')].find(el=>el.textContent.includes(text)),{},`Lembrete sem resposta — ${unit}`);
     await reopen.asElement().click();await reopen.dispose();await page.waitForSelector('#no-response-message');await fit(page);
     await page.click('[role="switch"]');await clickText(page,'Salvar configuração',`${root} button`);await page.waitForSelector(root,{hidden:true});

@@ -96,3 +96,24 @@ test('membro AGENT usa apenas o chat selecionado e recebe erro quando não eleg�
   assert.deepEqual(lastConversationWhere,{id:'chat',instanceId:{in:[instance.id]}});
   assert.equal(rawQueries.length,1);assert.ok(rawQueries[0].values.includes('chat'));assert.equal(writes,0);
 });
+
+test('SBC: API informa o fim do intervalo em São Paulo e não cria nova reserva antes do prazo', async t => {
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-14T09:57:00-03:00')});
+  instance.unit = 'SBC';
+  instance.id = getEvaluationScheduleUnitConfigByUnit('SBC').instanceId;
+  record = {...noResponseAutomationData('SBC', date), updatedAt:date};
+  const prior = {
+    unit: 'SBC', confirmationReference: 'message_id', clientPhone:'11900000000', contactPhone:'5511900000000',
+    previousMessageId:'prior', previousSentAt:new Date('2026-12-14T09:10:00-03:00'),
+    startTime:new Date('2026-12-14T14:00:00-03:00'),
+  };
+  t.mock.method(globalThis.prisma, '$queryRaw', async () => [prior]);
+  const res = await sendRequest({unit:'SBC'});
+  assert.equal(res.status,409);
+  assert.match((await res.json()).error,/14\/12.*11:10/);
+  prior.startTime = new Date('2026-12-14T10:00:00-03:00');
+  const tooLate = await sendRequest({unit:'SBC'});
+  assert.equal(tooLate.status,409);
+  assert.match((await tooLate.json()).error,/início da avaliação/);
+  assert.equal(writes,0);
+});

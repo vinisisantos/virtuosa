@@ -13,6 +13,7 @@ export type NoResponseCandidate = {
   clientName: string; clientPhone: string; contactPhone: string; conversationId: string;
   instanceId: string; instanceName: string; provider: string; lastKnownJid: string | null;
   unit: string; sentAt: Date;
+  previousMessageId: string | null; previousSentAt: Date | null;
   confirmationMessageId: string; confirmationReference: "message_id" | "legacy_audit";
   confirmationBody: string; confirmationSteps: unknown;
 };
@@ -20,6 +21,7 @@ export type NoResponseCandidate = {
 export function noResponseCandidatesQuery(scopes: NoResponseScope[], now: Date, conversationId: string, revalidate?: { sourceLogId: string; claimId: string }) {
   if (!scopes.length) throw new Error("Nenhuma unidade habilitada.");
   if (!conversationId) throw new Error("Selecione a conversa para enviar o lembrete.");
+  const rootId = Prisma.sql`${EVALUATION_NO_RESPONSE_TRIGGER} || ':' || a.id || ':' || (source."triggerData"->>'startTime')`;
   const values = scopes.map((scope) => Prisma.sql`(${scope.id}, ${scope.unit}, ${scope.instanceId}, ${scope.delayHours}::int, ${scope.updatedAt}::timestamp)`);
   return Prisma.sql`
     WITH scopes(id, unit, instance_id, delay_hours, updated_at) AS (VALUES ${Prisma.join(values)})
@@ -27,6 +29,7 @@ export function noResponseCandidatesQuery(scopes: NoResponseScope[], now: Date, 
       a."startTime", a."clientName", a."clientPhone", contact.phone AS "contactPhone",
       c.id AS "conversationId", i.id AS "instanceId", i.name AS "instanceName", i.provider,
       c."lastKnownJid", a.unit, sent.timestamp AS "sentAt",
+      reminder."messageId" AS "previousMessageId", reminder.timestamp AS "previousSentAt",
       sent."messageId" AS "confirmationMessageId", sent.reference AS "confirmationReference",
       sent.body AS "confirmationBody", request.steps AS "confirmationSteps"
     FROM scopes s
@@ -73,19 +76,38 @@ export function noResponseCandidatesQuery(scopes: NoResponseScope[], now: Date, 
       AND to_char(a."startTime", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') = source."triggerData"->>'startTime'
     JOIN "SalesPipeline" deal ON deal.id = substring(a.notes from '[[]pipelineDealId:([^]]+)[]]')
       AND deal.unit = a.unit AND deal.stage = 'agendado'
+    -- Selecionar a última tentativa antes de conferir o resultado. Uma tentativa incerta bloqueia a sequência.
+    LEFT JOIN LATERAL (
+      SELECT attempt.id, attempt.result, attempt."triggerData", attempt."automationId"
+      FROM "AutomationLog" attempt
+      WHERE (attempt.id = ${rootId} OR (
+        s.unit = 'SBC' AND attempt."automationId" = target.id
+        AND attempt."executedAt" >= source."executedAt"
+        AND attempt."triggerData"->>'reminderRootId' = ${rootId}
+      ))
+      ${revalidate ? Prisma.sql`AND attempt.id <> ${revalidate.claimId}` : Prisma.empty}
+      ORDER BY attempt."executedAt" DESC, attempt.id DESC LIMIT 1
+    ) prior ON true
+    LEFT JOIN "WhatsAppMessage" reminder ON s.unit = 'SBC' AND prior.result = 'success'
+      AND prior."automationId" = target.id AND prior."triggerData"->>'source' = 'manual'
+      AND prior."triggerData"->>'sourceLogId' = source.id
+      AND prior."triggerData"->>'conversationId' = c.id AND prior."triggerData"->>'instanceId' = i.id
+      AND prior."triggerData"->>'confirmationMessageId' = sent."messageId"
+      AND reminder."conversationId" = c.id AND reminder."messageId" = prior."triggerData"->>'messageId'
+      AND reminder."fromMe" = true AND reminder.status IN ('sent', 'delivered', 'read')
+      AND reminder.timestamp >= sent.timestamp
     WHERE sent.timestamp + s.delay_hours * interval '1 hour' <= ${now}::timestamp
+      AND (prior.id IS NULL OR reminder."messageId" IS NOT NULL)
       AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" < source."executedAt")
       AND ${phoneKeySql(Prisma.sql`a."clientPhone"`)} = ${phoneKeySql(Prisma.sql`contact.phone`)}
       AND NOT EXISTS (
         SELECT 1 FROM "WhatsAppMessage" inbound WHERE inbound."conversationId" = c.id AND inbound."fromMe" = false
           AND (inbound.timestamp >= source."executedAt" OR inbound."createdAt" >= source."executedAt")
       )
-      AND NOT EXISTS (
-        SELECT 1 FROM "AutomationLog" attempt
-        WHERE attempt.id = ${EVALUATION_NO_RESPONSE_TRIGGER} || ':' || a.id || ':' || (source."triggerData"->>'startTime')
-          ${revalidate ? Prisma.sql`AND attempt.id <> ${revalidate.claimId}` : Prisma.empty}
-      )
-      ${revalidate ? Prisma.sql`AND source.id = ${revalidate.sourceLogId}` : Prisma.empty}
+      ${revalidate ? Prisma.sql`AND source.id = ${revalidate.sourceLogId} AND EXISTS (
+        SELECT 1 FROM "AutomationLog" claim WHERE claim.id = ${revalidate.claimId}
+          AND claim."automationId" = target.id AND claim.result = 'processing'
+      )` : Prisma.empty}
     ORDER BY sent.timestamp ASC, source.id ASC
     LIMIT 1
   `;
