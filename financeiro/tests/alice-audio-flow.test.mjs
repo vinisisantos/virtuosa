@@ -3,6 +3,8 @@ import test from 'node:test';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { runnerFixture } from './fixtures/alice-autonomy-runner.mjs';
+import { insertTurn } from './fixtures/alice-autonomy-database.mjs';
+import { structuredOutput } from './fixtures/alice-structured-output.mjs';
 import { claimAliceAutonomousTurn } from '../src/lib/ai-assistant/autonomy/queue.ts';
 import { buildSbcEvaluationOptions } from '../src/lib/ai-assistant/sbc-scheduling-policy.ts';
 globalThis.prisma = {};
@@ -184,4 +186,100 @@ test('worker interrompido encerra o indicador de transcrição e exige equipe, s
     await prepareAliceAudioTurn(f.claim.turn, f.adapter, f.state.clock, f.dependencies);
     assert.equal(f.audio.requests, 0);
   } finally { await f.pg.close(); }
+});
+
+test("falha do provedor em SBC pede texto uma única vez e preserva a Alice para a resposta", async () => {
+  for (const preprocessed of [true,false]) {
+    const f = await fixture();
+    process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED = 'true';
+    try {
+      f.dependencies.transcribe = async () => { f.audio.requests++; throw new Error('audio_provider_http_401'); };
+      const deps = { ...f.deps, loadContext:loadAliceAutonomousContext,
+        prepareAudio:(turn,db,now) => prepareAliceAudioTurn(turn,db,now,f.dependencies) };
+      if (preprocessed) {
+        await deps.prepareAudio(f.claim.turn,f.adapter,f.state.clock);
+        const { transcribeStoredAliceAudio } = await import('../src/lib/alice/audio/transcribe.ts');
+        assert.equal(await transcribeStoredAliceAudio({ id:"source-a",conversationId:"conversation-a" },
+          f.claim.turn.instanceId,f.adapter,f.state.clock,f.dependencies), "ask_text");
+      }
+      const result = await processAliceAutonomousTurn(f.claim,{},deps);
+      assert.equal(result,'sent',(await f.readTurn()).error);
+      assert.equal((await f.readChat()).aiMode, 'agent');
+      assert.equal(f.state.sends.length,1);
+      assert.match(f.state.sends[0],/áudio.*por escrito/iu);
+      assert.equal(f.state.generations,0);
+      assert.equal(f.audio.requests,1);
+      assert.equal(await deps.prepareAudio(f.claim.turn,f.adapter,f.state.clock),'ready');
+      await processAliceAutonomousTurn(f.claim,{},deps);
+      assert.equal(f.state.sends.length,1);
+      assert.equal(f.audio.requests,1);
+      if (preprocessed) {
+        f.state.clock = new Date(+f.state.clock + 30000);
+        await f.pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",type,status,body,timestamp,"createdAt")
+          VALUES ('written','conversation-a','written',false,'text','received',$1,$2,$2)`,
+          ['Nunca fiz Glúteos Perfeitos. Como funciona a aplicação, qual o produto e quanto tempo dura?', f.state.clock]);
+        await f.pg.query(`UPDATE "WhatsAppConversation" SET "lastInboundAt"=$1 WHERE id='conversation-a'`,[f.state.clock]);
+        await insertTurn(f.pg,{ id:"written-turn",sourceMessageId:"written",instanceId:f.claim.turn.instanceId });
+        const next = await claimAliceAutonomousTurn(f.adapter);
+        const answer = "A aplicação do Pump Glúteo é injetável. Em SBC, a estimativa é de 12 a 14 meses e varia de pessoa para pessoa.";
+        deps.generate = async ctx => ({ ...await f.deps.generate(ctx), messages:[answer], proposal:structuredOutput({ resposta:[answer] }) });
+        const resumed = await processAliceAutonomousTurn(next,{},deps);
+        assert.equal(resumed,'sent',(await f.pg.query(`SELECT error FROM "AliceAutonomousTurn" WHERE id='written-turn'`)).rows[0].error);
+        assert.equal(f.state.sends[1],answer);
+        assert.equal(f.audio.requests,1);
+      }
+    } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+  }
+});
+
+test("um segundo áudio sem transcrição após o pedido de texto vai para revisão, sem insistência", async () => {
+  const f = await fixture();
+  try {
+    f.dependencies.transcribe = async () => { throw new Error('audio_provider_http_401'); };
+    await f.pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",type,status,body,"respondedByName",timestamp,"createdAt")
+      SELECT 'prior',"conversationId",'prior',true,'text','sent',$1,'Alice',timestamp-interval '1 minute',timestamp-interval '1 minute'
+      FROM "WhatsAppMessage" WHERE id='source-a'`, ['Não consegui entender o áudio. Pode me contar por escrito o que você gostaria de saber?']);
+    const deps = { ...f.deps, loadContext:loadAliceAutonomousContext,
+      prepareAudio:(turn,db,now) => prepareAliceAudioTurn(turn,db,now,f.dependencies) };
+    assert.equal(await processAliceAutonomousTurn(f.claim,{},deps),'needs_human');
+    assert.equal(f.state.sends.length,0);
+    assert.equal(f.state.generations,0);
+  } finally { await f.pg.close(); }
+});
+
+test("duas falhas técnicas consecutivas avisam o responsável de SBC uma vez até a recuperação", async () => {
+  const f = await fixture();
+  const owner = process.env.ALICE_OWNER_USER_ID;
+  process.env.ALICE_OWNER_USER_ID = "owner";
+  try {
+    const { transcribeStoredAliceAudio } = await import('../src/lib/alice/audio/transcribe.ts');
+    await f.pg.exec(`CREATE TABLE "User"(id text primary key, "isActive" boolean, role text, unit text, permissions jsonb);
+      INSERT INTO "User" VALUES ('owner',true,'ADMINISTRADOR',null,null),('agent',true,'VENDEDOR','SBC','{"crm":true}');
+      CREATE TABLE "Notification"(id text primary key, "userId" text, unit text, type text, title text, message text,
+        icon text, link text, "isRead" boolean default false, "createdAt" timestamp default now())`);
+    let i = 0;
+    const send = async (code) => {
+      const id = 'audio-'+(++i);
+      await f.pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",type,status,body,timestamp,"createdAt")
+        SELECT $1,"conversationId",$1,false,'audio','received','',timestamp,"createdAt" FROM "WhatsAppMessage" WHERE id='source-a'`,[id]);
+      const deps = code ? { ...f.dependencies, transcribe: async () => { throw new Error(code); } } : f.dependencies;
+      await transcribeStoredAliceAudio({ id,conversationId:"conversation-a" },f.claim.turn.instanceId,
+        f.adapter,new Date(f.state.clock.getTime()+1000*i),deps);
+      return (await f.pg.query('SELECT "userId",unit FROM "Notification"')).rows;
+    };
+    const fail = "audio_provider_http_401";
+    const alert = { userId:"owner",unit:"SBC" };
+    assert.deepEqual(await send(fail),[]);
+    assert.deepEqual(await send("audio_unclear"),[]);
+    assert.deepEqual(await send(fail),[]);
+    assert.deepEqual(await send("audio_processing_failed"),[alert]);
+    assert.deepEqual(await send(fail),[alert]);
+    await send();
+    assert.deepEqual(await send(fail),[alert]);
+    assert.deepEqual(await send(fail),[alert,alert]);
+  } finally {
+    if (owner === undefined) delete process.env.ALICE_OWNER_USER_ID;
+    else process.env.ALICE_OWNER_USER_ID = owner;
+    await f.pg.close();
+  }
 });

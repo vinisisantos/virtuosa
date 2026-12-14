@@ -5,16 +5,18 @@ import { readAlicePrivateAudio, type AliceAudioMedia } from "./media";
 import { transcribeAliceAudio } from "./provider";
 import { transcribeStoredAliceAudio } from "./transcribe";
 
-type PendingAudio = AliceAudioMedia & { status: string | null; eligible: boolean };
+type PendingAudio = AliceAudioMedia & { status: string | null; durationMs: number | null; eligible: boolean };
 type Dependencies = { readAudio: typeof readAlicePrivateAudio; transcribe: typeof transcribeAliceAudio };
-export type AliceAudioPreparation = "ready" | "prepared" | "waiting" | "review";
+export type AliceAudioPreparation = "ready" | "prepared" | "waiting" | "review" | "ask_text";
+
+export const REQUEST_WRITTEN_AUDIO = "Não consegui entender o áudio. Pode me contar por escrito o que você gostaria de saber?";
 
 /** Prepara no máximo um áudio por invocação; a geração Sonnet ocorre na próxima passagem da fila existente. */
 export async function prepareAliceAudioTurn(turn: AliceAutonomousTurn, database = prisma, now = new Date(),
   dependencies: Dependencies = { readAudio: readAlicePrivateAudio, transcribe: transcribeAliceAudio }): Promise<AliceAudioPreparation> {
   if (turn.instanceId !== ALICE_AUTONOMY_INSTANCE_ID || turn.nextMessageIndex > 0) return "ready";
   const rows = await database.$queryRaw<PendingAudio[]>(Prisma.sql`
-    SELECT p.id,p."conversationId",p."mediaUrl",p."mediaSizeBytes",a.status,
+    SELECT p.id,p."conversationId",p."mediaUrl",p."mediaSizeBytes",a.status,a."durationMs",
       COALESCE(s.value::jsonb->>'enabled'='true' AND p."createdAt">(s.value::jsonb->>'activatedAt')::timestamp
         AND p.timestamp>(s.value::jsonb->>'activatedAt')::timestamp,FALSE) AS eligible
     FROM "WhatsAppMessage" p JOIN "WhatsAppConversation" c ON c.id=p."conversationId"
@@ -28,9 +30,14 @@ export async function prepareAliceAudioTurn(turn: AliceAutonomousTurn, database 
         ORDER BY q.timestamp DESC,q.id DESC LIMIT 1),ROW('-infinity'::timestamp,''::text))
     ORDER BY p.timestamp,p.id LIMIT 9`);
   if (!rows.length) return "ready";
-  if (rows.length > 8 || rows.some((row) => !row.eligible || row.status === "failed")) return "review";
+  if (rows.length > 8 || rows.some(row => !row.eligible)) return "review";
+  // Somente a mídia atual, já validada e sem outro áudio pendente, pode gerar um pedido de texto.
+  const canAsk = rows.length === 1 && rows[0].id === turn.sourceMessageId && turn.unit === "SBC"
+    && turn.origin === "inbound" && !turn.firstSentAt && !turn.appointmentId && !turn.messagesJson;
+  if (rows.some(row => row.status === "failed")) return canAsk && rows[0].durationMs ? "ask_text" : "review";
   const audio = rows.find((row) => row.status !== "ready");
   if (!audio) return "ready";
   const result = await transcribeStoredAliceAudio(audio, turn.instanceId, database, now, dependencies);
+  if (result === "ask_text" && !canAsk) return "review";
   return result === "pending" ? "waiting" : result;
 }

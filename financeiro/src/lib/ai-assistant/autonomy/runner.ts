@@ -29,7 +29,7 @@ import { readAliceTurnPayload, legacyAliceTurnPayload, guardAliceTurn, auditAlic
 import { getOrCreateMemory, recordAliceSentMessage } from "@/lib/alice/memory";
 import { applyCurrentAliceMemory } from "@/lib/alice/runtime-memory";
 import { currentAliceAppointment, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
-import { prepareAliceAudioTurn } from "@/lib/alice/audio/prepare";
+import { prepareAliceAudioTurn, REQUEST_WRITTEN_AUDIO } from "@/lib/alice/audio/prepare";
 import { markCompletedAliceRepliesRead } from "@/lib/ai-assistant/autonomy/answered-read";
 import { AliceContextError } from "@/lib/alice/build-context";
 import { localEvaluationSlots } from "@/lib/ai-assistant/autonomy/schedule";
@@ -251,6 +251,13 @@ export async function processAliceAutonomousTurn(
     const reviewed = turn.replyRecoveryInfo?.trim();
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
+    const askWritten = audio === "ask_text";
+    if (askWritten && (turn.unit !== "SBC" || turn.error === "sbc_recovery_team_review"
+      || context.handoffReason !== "model_requested" || context.memoryRuntime?.guard.fear || bookingFollowup
+      || !["audio", "ptt"].includes(context.source.type) || inputs.length !== 1
+      || untilSource[lastAnswer]?.body.includes(REQUEST_WRITTEN_AUDIO))) {
+      return human(context.handoffReason || "model_requested", "audio_requires_review");
+    }
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
     const answersPrompt = answersSchedulingPrompt(context.messages, pending);
     const availableSlots = localEvaluationSlots(turn.unit, context.prompt);
@@ -339,7 +346,8 @@ export async function processAliceAutonomousTurn(
       && !context.memoryRuntime?.guard.appointment && !context.memoryRuntime?.guard.fear && !context.prompt.DADOS_AGENDA_ATUAIS;
     const group = trackReturn && !turn.firstSentAt && !turn.nextMessageIndex && !turn.messagesJson ? sbcLipoTrial(context) : null;
     const trial = group && await activeSbcTrial(database, turn.conversationId, turn.sourceMessageId).catch(() => false) ? group : null;
-    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
+    const commercialReply = askWritten ? REQUEST_WRITTEN_AUDIO
+      : turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
       : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context);
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];

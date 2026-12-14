@@ -25,9 +25,9 @@ export async function prepareIndependentAliceAudio(params: Params, database = pr
   if (!rows[0]) return "ignored" as const;
   const result = await transcribeStoredAliceAudio(rows[0], params.instanceId, database, now, dependencies);
   if (result === "pending") throw new Error("audio_transcription_in_progress");
-  if (result === "review") await dependencies.notify({ conversationId: params.conversationId,
+  if (result === "review" || result === "ask_text") await dependencies.notify({ conversationId: params.conversationId,
     instanceId: params.instanceId, sourceMessageId: rows[0].id, unit: "SBC", reason: "model_requested", notificationOnly: true });
-  return result;
+  return result === "ask_text" ? "review" : result;
 }
 
 /** Envio do CRM não passa pela hidratação do webhook; usa a mesma fila durável, deduplicada por instância/ID. */
