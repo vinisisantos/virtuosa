@@ -58,7 +58,7 @@ before(async()=>{
     CREATE TABLE "AppSetting" (key text PRIMARY KEY, value text);
     CREATE TABLE "WhatsAppSavedReply" (id text PRIMARY KEY, "userId" text, "categoryId" text);
     CREATE TABLE "WhatsAppSavedReplyCategory" (id text PRIMARY KEY, "userId" text, title text, "campaignName" text);
-    CREATE TABLE "Client" (id text PRIMARY KEY, unit text, "arrivedAt" timestamp, "isActive" boolean, "campaignName" text);
+    CREATE TABLE "Client" (id text PRIMARY KEY, unit text, "arrivedAt" timestamp, "isActive" boolean, "campaignName" text, "manualOnly" boolean NOT NULL DEFAULT false);
     CREATE TABLE "WhatsAppConversation" (id text PRIMARY KEY, "instanceId" text, "contactId" text, "createdAt" timestamp, "lastKnownJid" text, "blockedAt" timestamp, "archivedAt" timestamp, "closedAt" timestamp, status text, "assignedTo" text);
     CREATE TABLE "WhatsAppInstance" (id text PRIMARY KEY, unit text, name text, provider text, status text, "capturesLeads" boolean);
     CREATE TABLE "WhatsAppContact" (id text PRIMARY KEY, phone text);
