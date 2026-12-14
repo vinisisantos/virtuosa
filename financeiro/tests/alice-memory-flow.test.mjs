@@ -426,3 +426,87 @@ test("se a geração afirmar reserva sem prova, SBC descarta o texto e pergunta 
     assert.doesNotMatch(f.state.sends[0], /reservad|agendad|confirmad|\d{1,2}h/i);
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
 });
+
+const priorConcern = "Quero tratar o abdômen, devido à gravidez não voltou e também me incomodam os glúteos.";
+const evaluationQuestion = "Posso ir sexta pela manhã pra fazer a avaliação gratuita????";
+const evaluationClock = new Date("2026-12-14T17:14:30.000Z");
+async function clinicalFixture() {
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  enableMemory();
+  f.state.clock = new Date(evaluationClock);
+  f.deps.loadContext = loadAliceAutonomousContext;
+  f.deps.schedule = async () => assert.fail("Não pode reservar nem indicar um tratamento");
+  f.deps.generate = async () => assert.fail("Não precisa de inferência para a resposta administrativa");
+  await f.pg.query(`UPDATE "WhatsAppMessage" SET body=$1,timestamp=$2,"createdAt"=$2 WHERE id='source-a'`,
+    [priorConcern,new Date(+evaluationClock-15000)]);
+  await f.pg.exec(`UPDATE "WhatsAppConversation" SET "lastInboundAt"=(SELECT timestamp FROM "WhatsAppMessage" WHERE id='source-a');
+    INSERT INTO "Agendamento" (unit,"startTime","endTime",status) VALUES ('SBC','2026-12-18 14:00','2026-12-18 15:00','pendente');`);
+  return f;
+}
+
+async function addEvaluationRequest(f,body) {
+  const { enqueueAliceTurnInTransaction } = await import('../src/lib/ai-assistant/autonomy/queue.ts');
+  f.state.clock = new Date(+evaluationClock+105000);
+  const time = new Date(+f.state.clock-15000);
+  await f.pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",type,status,body,timestamp,"createdAt")
+    VALUES ('evaluation','conversation-a','inbound-2',false,'text','received',$1,$2,$2)`,[body,time]);
+  await f.pg.query('UPDATE "WhatsAppConversation" SET "lastInboundAt"=$1',[time]);
+  return enqueueAliceTurnInTransaction({conversationId:"conversation-a",instanceId:f.claim.turn.instanceId,
+    sourceMessageId:"evaluation",origin:"inbound",trackUnanswered:true},f.adapter,new Date(+evaluationClock-60000),f.state.clock);
+}
+
+test("SBC esclarece devido à gravidez e atende o pedido separado de sexta de manhã sem liberar o procedimento", async () => {
+  const f = await clinicalFixture();
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim,{},f.deps),"needs_human");
+    assert.match(f.state.sends[0] || "", /gestação anterior/, (await f.readTurn()).error);
+    assert.equal((await f.readChat()).aiMode,"manual");
+    const queued = await addEvaluationRequest(f,evaluationQuestion);
+    assert.equal(queued.queued,true,queued.reason);
+    await f.pg.exec(`UPDATE "AliceAutonomousTurn" SET "availableAt"=NOW() WHERE status='queued'`);
+    const next = await claimAliceAutonomousTurn(f.adapter);
+    assert.equal(await processAliceAutonomousTurn(next,{},f.deps),"needs_human");
+    assert.equal(f.state.sends.length,2);
+    assert.match(f.state.sends[1],/18\/12.*10h/);
+    assert.doesNotMatch(f.state.sends[1],/10h30|11h|confirmad|reservad|liberad|agendad|indicado/i);
+    assert.equal((await f.readChat()).aiMode,"manual");
+    assert.equal((await f.pg.query('SELECT "escalarHumano" FROM "LeadMemory"')).rows[0].escalarHumano,true);
+    assert.equal((await f.pg.query('SELECT * FROM "Agendamento"')).rows.length,1);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
+
+test("SBC mantém controle humano após intervenção, gravidez atual ou pergunta clínica misturada com horário",async()=>{
+  for (const scenario of ['operator','current','mixed','symptom']) {
+    const f = await clinicalFixture();
+    try {
+      if (scenario === 'symptom') await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Estou com muita dor devido à gravidez' WHERE id='source-a'`);
+      if (scenario === 'current') await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Estou grávida. Posso fazer o procedimento?' WHERE id='source-a'`);
+      await processAliceAutonomousTurn(f.claim,{},f.deps);
+      if(scenario==='operator') await f.pg.exec(`UPDATE "WhatsAppConversation" SET "aiModeUpdatedBy"='operadora'`);
+      const body = evaluationQuestion + (scenario==='mixed' ? " E fazer o procedimento amamentando?" : "");
+      assert.equal((await addEvaluationRequest(f,body)).queued,false,scenario);
+      assert.equal((await f.readChat()).aiMode,"manual");
+    } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+  }
+});
+
+test("triagem e pedido juntos em SBC priorizam o dia sem perder a revisão nem prometer vaga ocupada",async()=>{
+  for(const full of [false,true]){
+    const f = await clinicalFixture();
+    try {
+      await f.pg.query(`INSERT INTO "WhatsAppMessage"(id,"conversationId","messageId","fromMe",body,status,timestamp,"createdAt",type)
+        SELECT 'first',"conversationId",'first',false,$1,'received',timestamp-interval '5 seconds',"createdAt"-interval '5 seconds','text'
+        FROM "WhatsAppMessage" WHERE id='source-a'`,[priorConcern.replace("à gravidez","a gravidez")]);
+      await f.pg.query(`UPDATE "WhatsAppMessage" SET body=$1 WHERE id='source-a'`,[evaluationQuestion]);
+      await f.pg.exec(`INSERT INTO "Agendamento"(unit,"startTime","endTime",status) VALUES
+        ('Osasco','2026-12-18 13:00','2026-12-18 14:00','confirmado'),
+        ('SBC','2026-12-18 13:00','2026-12-18 14:00','cancelado')`);
+      if(full) await f.pg.exec(`UPDATE "Agendamento" SET "startTime"='2026-12-18 13:00' WHERE status='pendente'`);
+      assert.equal(await processAliceAutonomousTurn(f.claim,{},f.deps),"needs_human");
+      assert.equal(f.state.sends.length,1);
+      assert.match(f.state.sends[0],full ? /outro dia/ : /18\/12.*10h/);
+      assert.equal(f.state.handoffs.length,1);
+      assert.equal((await f.readChat()).aiMode,"manual");
+    } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+  }
+});

@@ -6,6 +6,7 @@ import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
+import { followsPregnancyTriage, triageEvaluationRequest } from "@/lib/ai-assistant/autonomy/sbc-triage-evaluation";
 import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
 import { canResumeAfterSbcBooking } from "@/lib/ai-assistant/autonomy/sbc-after-booking";
 import { randomUUID } from "node:crypto";
@@ -119,6 +120,13 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
           || priorTurn.error === "unsupported_procedure" && newCommercialQuestion)) {
         const escalated = await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
         canResumeConversation = !escalated;
+      } else if (priorTurn?.status === "needs_human" && priorTurn.error === "clinical_safety"
+        && priorTurn.sourceMessageId !== source.id && source.type === "text" && triageEvaluationRequest(source.body)) {
+        // A revisão clínica continua ativa. Só retomamos para a resposta administrativa desta sequência.
+        const history = await tx.whatsAppMessage.findMany({ where: { conversationId: params.conversationId, status: { not: "deleted" } },
+          select: { id: true, fromMe: true, body: true, type: true, timestamp: true, status: true, quotedMessageId: true,
+            respondedBy: true, respondedByName: true }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 3 });
+        canResumeConversation = followsPregnancyTriage(history.reverse(), source.id, now, priorTurn.sourceMessageId);
       } else if (priorTurn && priorTurn.sourceMessageId !== source.id && ["needs_human", "failed"].includes(priorTurn.status)
         && priorTurn.error === "booking_requires_review" && source.type === "text" && source.body.trim()) {
         const [contact, escalated] = await Promise.all([

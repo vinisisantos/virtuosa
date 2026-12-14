@@ -56,8 +56,11 @@ export function sbcGlutealDiabetesReply(unit: AliceUnit, pending: string[], rece
   return "Quem tem diabetes pode ser avaliado para o preenchimento de glúteos. É importante que o diabetes esteja controlado e a glicemia esteja estável. Na avaliação, a profissional também considera sua cicatrização e seu histórico de saúde para dizer se o procedimento é indicado para você.";
 }
 
-export function hasUnclearPregnancyReference(text: string) {
-  const body = normalizeForSafety(text);
+export function hasUnclearPregnancyReference(text: string, unit?: AliceUnit) {
+  const normalized = normalizeForSafety(text);
+  if (unit === "SBC" && (hasActivePostoperativeDrain(text)
+    || /\b(?:dor|dores|doendo|sangr\w*|inchac\w*|falta de ar|passando mal|urgenc\w*|desmai\w*|atualmente|estou gestando)\b/u.test(normalized))) return false;
+  const body = unit === "SBC" ? normalized.replace(/\bdevido\s+a\s+(?=(?:minha )?gravidez\b)/u, "por causa da ") : normalized;
   const reference = /\b(?:por causa da|desde a|depois da) (?:minha )?gravidez\b(?!\s+(?:atual|de agora|em curso)\b)/u;
   return reference.test(body) && !classifyAliceHandoff({ unit: "SBC", incomingMessages: [body.replace(reference, " ")] });
 }

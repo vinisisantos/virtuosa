@@ -1,3 +1,4 @@
+import { followsPregnancyTriage, triageEvaluationReply } from "@/lib/ai-assistant/autonomy/sbc-triage-evaluation";
 import { sbcLipoTrial, SHORT_LIPO_OPENING, returnTopic } from "@/lib/ai-assistant/autonomy/sbc-return-policy";
 import { activeSbcTrial, recordSbcReturn } from "@/lib/ai-assistant/autonomy/sbc-return-queue";
 import { aliceCustomerBoundary } from "@/lib/ai-assistant/autonomy/customer-boundary";
@@ -330,7 +331,7 @@ export async function processAliceAutonomousTurn(
       if (!locked.count) return "skipped";
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
         contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid, message: body,
-        aliceAutonomous: true, requireProviderMessageId: true, providerTimeoutMs: 15_000,
+        respondedByName: ALICE_ATTENDANT_NAME, aliceAutonomous: true, requireProviderMessageId: true, providerTimeoutMs: 15_000,
         beforeSend: async () => {
           if (!await deps.validate(turn, token, "sending", database)) throw new AliceAutonomyStopped();
           externalSendStarted = true;
@@ -338,6 +339,19 @@ export async function processAliceAutonomousTurn(
       if (memoryRuntime) await recordAliceSentMessage(memoryRuntime.scope, receipt.messageRowId, database);
       return human(reason, error, receipt);
     };
+    if (turn.unit === "SBC" && context.handoffReason === "clinical_safety" && turn.origin === "inbound"
+      && turn.attempts === 1 && turn.messagesJson === null && !turn.firstSentAt && !turn.appointmentId
+      && turn.nextMessageIndex === 0 && !bookingFollowup && !reviewedInfo && context.source.type === "text"
+      && inputs.at(-1)?.id === context.source.id && !context.prompt.ANEXOS_NAO_INTERPRETADOS) {
+      if (!context.appointment && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
+        && inputs.length <= 2 && followsPregnancyTriage(untilSource, context.source.id, now())) {
+        const reply = await triageEvaluationReply(context.source.body, now(), database);
+        if (reply) return await sendHandoffReply("clinical_safety", reply, "clinical_safety");
+      }
+      if (inputs.length === 1 && !context.source.quotedMessageId && hasUnclearPregnancyReference(context.source.body, "SBC")) {
+        return await sendHandoffReply("clinical_safety", SBC_PREGNANCY_CONTEXT_QUESTION, "clinical_safety");
+      }
+    }
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
     const trackReturn = turn.unit === "SBC" && context.conversation.contact?.unit === "SBC"
@@ -404,7 +418,7 @@ export async function processAliceAutonomousTurn(
       && pending.at(-1)?.id === context.source.id && context.source.type === "text") {
       if (pending.some((message) => message.type === "text" && hasActivePostoperativeDrain(message.body))) {
         clinicalReply = aliceLocalHandoffReply("clinical_safety");
-      } else if (pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
+      } else if (turn.unit !== "SBC" && pending.length === 1 && hasUnclearPregnancyReference(context.source.body)) clinicalReply = SBC_PREGNANCY_CONTEXT_QUESTION;
     }
     const osascoInquiry = availableSlots && !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS
       && (!context.handoffReason || context.handoffReason === "model_requested") && !staleScheduling
