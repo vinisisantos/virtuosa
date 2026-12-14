@@ -1,3 +1,4 @@
+import { isOsascoFacialOffer, OSASCO_FACIAL_OFFER, osascoFacialOpening } from "../facial-osasco.ts";
 import { aliceChristmasOpening, aliceChristmasPromptOffer } from "@/lib/natal-sbc";
 import type { AiAssistantGeneration } from "@/lib/ai-assistant/provider";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
@@ -53,6 +54,7 @@ export function latestAliceCampaignOpening(
       if (/^quero mais informacoes sobre os gluteos perfeitos[!?. ]*$/u.test(text)) {
         return { name: "Glúteo Perfeito", offer: null, timestamp: message.timestamp };
       }
+      if (osascoFacialOpening(unit, message.body)) return { name: OSASCO_FACIAL_OFFER, offer: null, timestamp: message.timestamp };
       const local = campaignFromPrefilledMetaLeadMessage(message.body, unit);
       if (local) return { name: local.campaignName, offer: null, timestamp: message.timestamp };
     }
@@ -95,6 +97,10 @@ function adValidityReply(asksDeadline: boolean, asksActive: boolean) {
 }
 
 export function sbcPromotionValidityInstructions(input: unknown) {
+  const context = input as { UNIDADE?: string; CAMPANHA?: string } | null;
+  if (isOsascoFacialOffer(context?.UNIDADE, context?.CAMPANHA)) {
+    return "Promoção válida enquanto o anúncio estiver ativo. Não afirme que verificou a Meta nem garanta a oferta após o encerramento.";
+  }
   const christmas = aliceChristmasPromptOffer(input);
   if (christmas) return christmas.validityRule;
   const promotion = pinkFridaySbcPromptOffer(input);

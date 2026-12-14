@@ -50,7 +50,9 @@ import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, classifyAliceHandoff, declaresMinorAge, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
 import { sbcGluteosPriceReply } from "@/lib/ai-assistant/autonomy/gluteos-price-reply";
-import { aliceCatalogCaption, loadAliceCatalogPhotos, prepareAliceCatalogImage, readAliceCatalogPhotos,
+import { osascoFacialReply } from "./facial-reply";
+import { isOsascoFacialOffer } from "../../facial-osasco.ts";
+import { isFacialCatalog, aliceCatalogCaption, loadAliceCatalogPhotos, prepareAliceCatalogImage, readAliceCatalogPhotos,
   requestedAliceCatalog } from "@/lib/ai-assistant/autonomy/catalog-photos";
 
 type BookingFollowup = { kind: "booking_followup"; version: 1; questions: string[]; startTime: string;
@@ -268,6 +270,9 @@ export async function processAliceAutonomousTurn(
     if (savedCatalog && (context.handoffReason === "clinical_safety" || memoryRuntime?.guard.fear?.requiresHuman)) {
       return human("clinical_safety");
     }
+    if (savedCatalog && isFacialCatalog(savedCatalog) && !isOsascoFacialOffer(turn.unit, context.prompt.CAMPANHA)) {
+      return human("unsupported_procedure");
+    }
     if (savedCatalog && context.handoffReason === "unsupported_procedure") return human("unsupported_procedure");
     const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
@@ -293,7 +298,7 @@ export async function processAliceAutonomousTurn(
       const sent = await deps.sendImage({
         dbInstance: context.conversation.instance, conversationId: turn.conversationId,
         contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid,
-        message: index === 0 ? aliceCatalogCaption(catalog.catalog) : "", image,
+        message: index === 0 || isFacialCatalog(catalog) ? aliceCatalogCaption(catalog.catalog, photo.pathname) : "", image,
         respondedByName: ALICE_ATTENDANT_NAME, aliceAutonomous: true, requireProviderMessageId: true, providerTimeoutMs: 15_000,
         beforeSend: async () => {
           if (memoryRuntime && (await getOrCreateMemory(memoryRuntime.scope, {}, database)).escalarHumano) {
@@ -326,7 +331,7 @@ export async function processAliceAutonomousTurn(
     };
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
-    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : administrativeReply(context) || sbcCommercialReply(context);
+    const commercialReply = turn.error === "sbc_recovery_team_review" ? null : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context);
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
       const currentClinical = classifyAliceHandoff({ unit: "SBC", incomingMessages: incoming.map(m => m.body) }) === "clinical_safety";
@@ -402,8 +407,8 @@ export async function processAliceAutonomousTurn(
       ? sbcReportedTimePreference(context, now()) : null;
     const requestedDaySlots = reportedTime?.day ? sbcEvaluationOptionsOn(reportedTime.day, now()) : requestedOffer && (messages.length === 0 || messages.length === 1 && messages[0] === requestedOffer.body)
       ? requestedOffer.slots : undefined;
-    const prepareOperationalReply = (reply: string) => {
-      messages = [reply];
+    const prepareOperationalReply = (reply: string | string[]) => {
+      messages = Array.isArray(reply) ? reply : [reply];
       if (memoryRuntime) payload = { version: 1, persistMemory: false, proposal: { resposta: messages,
         memoria: { resumo: "Resposta operacional sem atualização de fatos da cliente." },
         seApresentouNestaResposta: false, escalarHumano: false, confidence: "high", usedKnowledge: [] } };
@@ -416,7 +421,7 @@ export async function processAliceAutonomousTurn(
       prepareOperationalReply(reply);
       return true;
     };
-    const saveOperationalReply = async (reply: string) => {
+    const saveOperationalReply = async (reply: string | string[]) => {
       prepareOperationalReply(reply);
       const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
         data: { messagesJson: payload || messages, usageRecorded: turn.usageRecorded || !turn.generationStartedAt } });

@@ -1,3 +1,4 @@
+import { isOsascoFacialOffer, OSASCO_FACIAL_DOCUMENT, OSASCO_FACIAL_OFFER, OSASCO_FACIAL_PRICES } from "../facial-osasco.ts";
 import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING } from "../pink-friday-sbc.ts";
 
 import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, aliceChristmasKnowledge } from "../natal-sbc.ts";
@@ -73,6 +74,10 @@ function selectOfferDocuments(byPath: Map<string, AliceDocument>, offer: OfferDo
     if (!document) return [];
     let selectedContent = document.content;
     if (path === "knowledge/prices.md") selectedContent = prices;
+    if (path === "RULES.md" && offer.pricesHeading === OSASCO_FACIAL_PRICES) {
+      selectedContent = selectedContent.replace(/^21\. Quando perguntarem,.*10%.*$/mu,
+        "21. Quando perguntarem, responda primeiro com o valor da oferta selecionada de Osasco em knowledge/prices.md. Não negocie nem dê desconto automático.");
+    }
     if (path === SBC_MANUAL) {
       selectedContent = selectedContent.replace(/## Informações comerciais fornecidas pela clínica\n[\s\S]*?(?=\n## |$)/u,
         "## Informações comerciais desta conversa\nUse somente a oferta identificada e a seção de preços selecionada. Não importe condições de outras campanhas.\n");
@@ -80,6 +85,9 @@ function selectOfferDocuments(byPath: Map<string, AliceDocument>, offer: OfferDo
         selectedContent = selectedContent.replace(/^Sobre o sinal,.*$/mu,
           "A avaliação é gratuita e obrigatória antes do tratamento nestas duas ofertas. Encaminhe a contratação e o pagamento à equipe.");
       }
+    }
+    if (path === "knowledge/payments.md" && offer.pricesHeading === OSASCO_FACIAL_PRICES) {
+      selectedContent = "Use exclusivamente as condições da oferta de Osasco em prices.md, sem importar formas de pagamento de outras campanhas.";
     }
     if (path === "knowledge/payments.md" && offer.pricesHeading === SBC_CHRISTMAS_PRICES_HEADING) {
       selectedContent = withCashPaymentRule(selectedContent, "Siga a condição da campanha selecionada em prices.md.");
@@ -156,6 +164,14 @@ export function selectAliceKnowledgeDocuments(params: {
         "As condições valem para o anúncio identificado nesta conversa. Use a ficha correspondente ao procedimento e à modalidade.");
       if (content !== doc.content) byPath.set(path, { ...doc, content });
     }
+  }
+  if (isOsascoFacialOffer(params.unit, params.campaignName)) {
+    return selectOfferDocuments(byPath, { name: OSASCO_FACIAL_OFFER, document: OSASCO_FACIAL_DOCUMENT, pricesHeading: OSASCO_FACIAL_PRICES });
+  }
+  byPath.delete(OSASCO_FACIAL_DOCUMENT);
+  const table = byPath.get("knowledge/prices.md");
+  if (table?.content.includes(OSASCO_FACIAL_PRICES)) {
+    byPath.set(table.path, { ...table, content: table.content.split(OSASCO_FACIAL_PRICES)[0].trimEnd() + "\n" });
   }
   const christmas = aliceChristmasKnowledge(params.unit, params.campaignName);
   if (christmas) return selectOfferDocuments(byPath, { ...christmas, pricesHeading: SBC_CHRISTMAS_PRICES_HEADING });

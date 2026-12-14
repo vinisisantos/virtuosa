@@ -1,5 +1,6 @@
 import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
 import { after, NextResponse } from "next/server";
+import { FACIAL_FILLER_CAMPAIGN_NAME, OSASCO_FACIAL_ID, osascoFacialOpening } from "@/lib/facial-osasco";
 import { sbcChristmasOffer } from "@/lib/natal-sbc";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -2319,7 +2320,9 @@ async function processMessage(
       || fallbackCampaignName
     : null;
 
-  const campaignTag = sbcChristmasOffer(leadUnit, campaignName)?.tag
+  const facialTag = leadUnit === "Osasco" && campaignName === FACIAL_FILLER_CAMPAIGN_NAME
+    && (adId === OSASCO_FACIAL_ID || osascoFacialOpening(leadUnit, messageBody)) ? FACIAL_FILLER_CAMPAIGN_NAME : null;
+  const campaignTag = facialTag || sbcChristmasOffer(leadUnit, campaignName)?.tag
     || (campaignName === BOTOX_TERCO_SUPERIOR_CAMPAIGN_NAME ? campaignName : null);
 
   // ─── Diagnóstico: registrar estrutura de mensagens de anúncio ────────────────

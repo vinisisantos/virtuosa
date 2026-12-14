@@ -1,3 +1,4 @@
+import { isOsascoFacialOffer } from "../facial-osasco.ts";
 import type { AliceUnit } from "@/lib/ai-assistant/policy";
 
 export type AliceHandoffReason = "clinical_safety" | "unsupported_procedure";
@@ -82,9 +83,15 @@ export function classifyAliceHandoff(params: {
   const text = normalizeForSafety([...params.incomingMessages, params.campaignName || ""].join(" "));
   const commercialText = params.procedureMessages
     ? normalizeForSafety([...params.procedureMessages, params.campaignName || ""].join(" ")) : text;
+  const facial = isOsascoFacialOffer(params.unit, params.campaignName);
   const incoming = normalizeForSafety(params.incomingMessages.join(" "));
+  // Pergunta geral sobre o serviço. Alergia, sintomas e decisão individual continuam na triagem.
+  const generalAnesthesia = /^(?:(?:oi|ola)[!,. ]+)?(?:tem|usa|usam|voces usam|e com|voces utilizam|inclui) anestesia(?: local)?[?.! ]*$/u;
+  const safetyText = facial ? params.incomingMessages.map(normalizeForSafety)
+    .filter(message => !generalAnesthesia.test(message.trim())).join(" ") : incoming;
+  if (facial && /\b(?:visao (?:turva|embacada)|perda (?:de|da) visao|pele (?:branca|roxa|azulada)|inchou|muito inchad[oa]|necrose|pus|falta de ar)\b/u.test(incoming)) return "clinical_safety";
   if (hasActivePostoperativeDrain(incoming) || params.unit === "SBC" && /\b(?:glicemia|hipoglicemia|hiperglicemia)\b/u.test(incoming)) return "clinical_safety";
-  if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(incoming)) return "clinical_safety";
+  if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(safetyText)) return "clinical_safety";
   if (CLINICAL_SAFETY_PATTERNS.some((pattern) => pattern.test(text))) return "clinical_safety";
   if (MINOR_ADMINISTRATIVE_CONTEXT.test(incoming) && MINOR_INDIVIDUAL_SAFETY.test(incoming)) return "clinical_safety";
   const eligibilityText = params.incomingMessages.map((message) => {
@@ -96,7 +103,9 @@ export function classifyAliceHandoff(params: {
     return MINOR_ADMINISTRATIVE_CONTEXT.test(eligibility) ? eligibility.replace(/\b(?:posso|pode)\b/gu, "") : eligibility;
   }).join(" ");
   if (PROCEDURE_ELIGIBILITY.test(eligibilityText)) return "clinical_safety";
-  if (unsupportedAliceProcedure(commercialText)) return "unsupported_procedure";
+  if (unsupportedAliceProcedure(facial ? commercialText.replace(/\bpreenchimento\s+facial\b/gu, "") : commercialText)) {
+    return "unsupported_procedure";
+  }
   return null;
 }
 

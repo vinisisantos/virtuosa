@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = resolve(root, "src/generated/alice-knowledge.ts");
 const repository = "vinisisantos/virtuosa-agent";
-const revision = "b848e318a46b69637dde7a4389b9906389933ead";
+const revision = "68bf001fdcdfe09365717b7423bdc195aacf30a0";
 const maxDocumentBytes = 60_000;
 const maxTotalBytes = 180_000;
 const approvedDocuments = new Set([
@@ -17,6 +17,7 @@ const approvedDocuments = new Set([
   "knowledge/tecnologias-corporais.md", "workflows/follow-up.md", "workflows/human-handoff.md",
   "knowledge/pink-friday-sbc.md", "knowledge/pink-friday-sbc-botox.md",
   "knowledge/pink-friday-sbc-gluteos.md", "knowledge/pink-friday-sbc-combo.md", "knowledge/pink-friday-sbc-endolaser.md",
+  "knowledge/preenchimento-osasco.md",
   "knowledge/natal-sbc-ultraformer.md", "knowledge/natal-sbc-pacotao.md",
   "workflows/new-lead.md", "workflows/objections.md", "workflows/qualification.md",
   "workflows/roteiro-procedimentos.md", "workflows/scheduling.md",
@@ -59,7 +60,8 @@ async function main() {
     || manifest.behavior?.sendMessagesAutomatically !== false
     || manifest.behavior?.scheduleAutomatically !== false
     || manifest.behavior?.inferUnverifiedClinicalFacts !== false
-    || !Array.isArray(manifest.activeDocuments)
+    || manifest.offerExceptions?.Osasco?.["Preenchimento Facial"] !== "120254346363040494"
+    || !Array.isArray(manifest.activeDocuments) || !manifest.activeDocuments.includes("knowledge/preenchimento-osasco.md")
     || !["Harmonização de Mamas", "Preenchimento Facial"].every((topic) => manifest.excludedTopics?.includes(topic))
   ) {
     throw new Error("Escopo de produção da Alice não corresponde às restrições aprovadas.");

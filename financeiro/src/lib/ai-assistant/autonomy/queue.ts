@@ -1,5 +1,6 @@
 import { sbcEvaluationTimeWindow } from "#lib/ai-assistant/sbc-evaluation-preferences";
 import { administrativeTopics } from "@/lib/ai-assistant/autonomy/administrative-reply";
+import { osascoFacialOpening } from "../../facial-osasco.ts";
 import { explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
@@ -242,7 +243,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         && source.type === "text" && turn.origin === "inbound" && ["needs_human","failed"].includes(turn.status)
         && (["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")
           || turn.error === "unsupported_procedure" && turn.status === "needs_human" && turn.attempts === 1
-            && !turn.generationStartedAt && administrativeTopics([source.body]))) {
+            && !turn.generationStartedAt && (administrativeTopics([source.body]) || osascoFacialOpening(unit, source.body)))) {
         const resumed = await tx.$executeRaw`
           UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
             "messagesJson"=NULL,"availableAt"=${now},"updatedAt"=${now}

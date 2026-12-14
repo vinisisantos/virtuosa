@@ -1,9 +1,10 @@
+import { isOsascoFacialOffer, OSASCO_FACIAL_OFFER } from "../../facial-osasco.ts";
 import { get, head } from "@vercel/blob";
 import { createPrivateBlobReadUrl, privateBlobPathname } from "@/lib/whatsapp/media-storage";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { isAliceTextInput } from "@/lib/alice/audio/history";
 
-const catalogs = { "lipo-laser": "Lipo Laser", gluteos: "Glúteos" } as const;
+const catalogs = { "lipo-laser": "Lipo Laser", gluteos: "Glúteos", "preenchimento-osasco": OSASCO_FACIAL_OFFER } as const;
 type Catalog = keyof typeof catalogs;
 type Photo = { pathname: string; sizeBytes: number };
 
@@ -45,7 +46,60 @@ function asksForPhoto(text: string) {
   return photoWord.test(text) && !unrelatedPhoto.test(text) && (photoRequest.test(text) || /^(?:fotos?|imagens?)\b/u.test(text));
 }
 
-export function requestedAliceCatalog(context: AliceAutonomousContext) {
+const facialCatalog = "preenchimento-osasco";
+export const FACIAL_PHOTO_QUESTION = "Você quer ver o antes e depois dos lábios, do bigode chinês ou das olheiras? 😊";
+
+function facialRegions(text: string) {
+  if (/^(?:tod[ao]s|d?[ao]s tres)[!.? ]*$|\b(?:das?|d[eo]s?|as|os) (?:tres|3)(?: regioes| areas)?\b|\btodas (?:as )?(?:regioes|areas)\b/u.test(text)) return ["01", "02", "03"];
+  const regions: string[] = [];
+  if (/\b(?:bigode|sulcos?(?: nasogenianos?| nasolabiais?)?)\b/u.test(text)) regions.push("01");
+  if (/\b(?:labios?|labial|boca|bocao)\b/u.test(text)) regions.push("02");
+  if (/\b(?:olheiras?|abaixo dos olhos)\b/u.test(text)) regions.push("03");
+  return regions;
+}
+
+export function facialPhotoDecision(context: AliceAutonomousContext) {
+  if (!isOsascoFacialOffer(context.prompt.UNIDADE, context.prompt.CAMPANHA) || context.handoffReason
+    || context.prompt.ANEXOS_NAO_INTERPRETADOS || context.bookingFollowup || !isAliceTextInput(context.source)) return null;
+  const history = (context.catalogHistory || context.messages).filter(m => !m.fromMe
+    || m.respondedByName !== "Automação de recepção" && !["failed", "error", "deleted"].includes(m.status));
+  const end = history.findIndex(m => m.id === context.source.id);
+  if (end < 0) return null;
+  const recent = history.slice(0, end + 1);
+  const lastAnswer = recent.findLastIndex(m => m.fromMe);
+  const pending = recent.slice(lastAnswer + 1);
+  if (pending.some(m => !isAliceTextInput(m))) return null;
+  const text = normalize(pending.map(m => m.body).join(" "));
+  if (photoRejection.test(text) || customerPhoto.test(text) || discussingExistingPhoto.test(text)
+    || unrelatedPhoto.test(text) || endolaser.test(text) || gluteos.test(text)
+    || /\b(?:botox|papada|mamas?|queixo|malar|nariz|mento|rino\w*|corporal|drenagem|anvisa|marca|seringa)\b/u.test(text)) return null;
+  if (/\b(?:nao (?:quero|preciso|gostaria)|(?:vou|quero|posso|gostaria de) (?:te )?(?:mandar|enviar)|da minha|dos meus|do meu)\b/u.test(text)) return null;
+  const followUp = recent[lastAnswer]?.body === FACIAL_PHOTO_QUESTION;
+  const requested = text.split(/[.!?;]+/u).some(clause => asksForPhoto(clause.trim()));
+  if (!requested && !followUp) return null;
+  let regions = facialRegions(text);
+  if (!regions.length && !requested) return null;
+  if (!regions.length && !/\bpreenchimento facial\b/u.test(text)) {
+    for (const message of recent.slice(0, lastAnswer + 1).slice(-8).reverse()) {
+      const previous = normalize(message.body);
+      if (/\bpreenchimento facial\b/u.test(previous) || endolaser.test(previous) || gluteos.test(previous)) break;
+      if (!message.fromMe && (regions = facialRegions(previous)).length) break;
+    }
+  }
+  return { regions, hasOtherQuestions: otherQuestion.test(text) || asksAboutCare.test(text) || /\b(?:desconto|duracao|dura|anestesia)\b/u.test(text) };
+}
+
+export function isFacialCatalog(batch: AliceCatalogPhotos) {
+  return batch.catalog === facialCatalog;
+}
+
+type CatalogRequest = { catalog: Catalog; hasOtherQuestions: boolean; regions?: string[] };
+
+export function requestedAliceCatalog(context: AliceAutonomousContext): CatalogRequest | null {
+  if (isOsascoFacialOffer(context.prompt.UNIDADE, context.prompt.CAMPANHA)) {
+    const decision = facialPhotoDecision(context);
+    return decision?.regions.length ? { catalog: facialCatalog, ...decision } : null;
+  }
   const history = (context.catalogHistory || context.messages).filter(message =>
     !message.fromMe || message.respondedByName !== "Automação de recepção" && !["failed", "error", "deleted"].includes(message.status));
   const sourceIndex = history.findIndex(message => message.id === context.source.id);
@@ -96,23 +150,32 @@ function parsePhotos(value: unknown, catalog: Catalog): Photo[] | null {
 export function readAliceCatalogPhotos(value: unknown): AliceCatalogPhotos | null {
   if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "catalog_photos"
     || !("version" in value) || value.version !== 1 || !("catalog" in value)
-    || (value.catalog !== "lipo-laser" && value.catalog !== "gluteos")
+    || (value.catalog !== "lipo-laser" && value.catalog !== "gluteos" && value.catalog !== facialCatalog)
     || !("photos" in value) || !("hasOtherQuestions" in value) || typeof value.hasOtherQuestions !== "boolean") return null;
   const photos = parsePhotos(value.photos, value.catalog);
   return photos ? { kind: value.kind, version: 1, catalog: value.catalog, photos, hasOtherQuestions: value.hasOtherQuestions } : null;
 }
 
-export async function loadAliceCatalogPhotos(request: { catalog: Catalog; hasOtherQuestions: boolean }) {
+export async function loadAliceCatalogPhotos(request: CatalogRequest) {
   const manifest = await get(photoPrefix(request.catalog) + "catalogo-v1.json", {
     access: "private", abortSignal: AbortSignal.timeout(5_000),
   });
   if (manifest?.statusCode !== 200 || !manifest.stream || manifest.blob.size > 10_000) return null;
   const data: { schemaVersion?: number; procedure?: string; items?: unknown } = await new Response(manifest.stream).json();
   if (data?.schemaVersion !== 1 || data.procedure !== catalogs[request.catalog]) return null;
-  return readAliceCatalogPhotos({ kind: "catalog_photos", version: 1, ...request, photos: data.items });
+  const batch = readAliceCatalogPhotos({ kind: "catalog_photos", version: 1, ...request, photos: data.items });
+  if (!batch || batch.catalog !== facialCatalog) return batch;
+  const prefix = photoPrefix(facialCatalog);
+  if (batch.photos.length !== 3 || batch.photos.some((p, i) => !p.pathname.startsWith(prefix + "0" + (i + 1) + "-"))) return null;
+  const photos = batch.photos.filter(p => request.regions?.includes(p.pathname.slice(prefix.length, prefix.length + 2)));
+  return photos.length && photos.length === request.regions?.length ? { ...batch, photos } : null;
 }
 
-export function aliceCatalogCaption(catalog: Catalog) {
+export function aliceCatalogCaption(catalog: Catalog, pathname?: string) {
+  if (catalog === facialCatalog) {
+    const region = ["no bigode chinês", "nos lábios", "nas olheiras"][Number(pathname?.split("/").at(-1)?.slice(0, 2)) - 1];
+    return `Antes e depois do preenchimento ${region || "facial"}. 😊 O resultado é individual e a quantidade de produto pode variar.`;
+  }
   if (catalog === "gluteos") {
     return "Tenho fotos de antes e depois de Glúteos Perfeitos! Seguem alguns exemplos. O acervo não identifica quantos ml foram usados em cada foto, então as imagens podem mostrar um volume diferente do que você está procurando.";
   }

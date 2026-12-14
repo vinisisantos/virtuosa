@@ -1,4 +1,5 @@
 import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { isOsascoFacialOffer } from "../../facial-osasco.ts";
 import { sbcLaserInstallmentTerms } from "@/lib/ai-assistant/alice-knowledge-selection";
 import { isEvaluationLocationRequest } from "@/lib/ai-assistant/evaluation-reply-segments";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
@@ -46,6 +47,7 @@ export function administrativeReply(context: AliceAutonomousContext) {
   const replies = [];
   if (topics.has("free")) replies.push("A avaliação é gratuita e sem compromisso. 😊");
   if (topics.has("payment")) {
+    if (isOsascoFacialOffer(unit, context.prompt.CAMPANHA)) return null;
     const terms = !context.handoffReason && sbcLaserInstallmentTerms(context.prompt);
     const card = terms
       ? `Para o Lipo Laser de tabela, é possível parcelar em ${terms} de crédito.`

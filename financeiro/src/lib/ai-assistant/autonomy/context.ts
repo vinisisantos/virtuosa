@@ -1,3 +1,4 @@
+import { OSASCO_FACIAL_OFFER, osascoFacialLead } from "../../facial-osasco.ts";
 import { containsAliceIntroduction } from "@/lib/ai-assistant/conversation-presentation";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
@@ -56,27 +57,33 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
     && turn.messagesJson.kind === "booking_followup";
   const continuation = turn.nextMessageIndex > 0 && turn.messagesJson !== null && !bookingFollowup;
   const phoneKey = phoneLookupKey(conversation.contact.phone);
-  const clients = phoneKey && !continuation ? await database.client.findMany({
+  const resumingPhotos = unit === "Osasco" && turn.messagesJson && typeof turn.messagesJson === "object"
+    && !Array.isArray(turn.messagesJson) && turn.messagesJson.catalog === "preenchimento-osasco";
+  const clients = phoneKey && (!continuation || resumingPhotos) ? await database.client.findMany({
     where: { unit, isActive: true, phone: { contains: phoneKey.slice(-8) } },
-    select: { name: true, phone: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
+    select: { name: true, phone: true, tags: true, campaignName: true, campaignId: true, campaignAttribution: true, arrivedAt: true }, take: 12,
   }) : [];
   const matches = clients.filter((client) => phoneLookupKey(client.phone) === phoneKey);
   const lead = matches.length === 1 ? matches[0] : undefined;
   const christmasLead = sbcChristmasLeadOffer(unit, lead?.campaignName, lead?.campaignId);
   const originCampaignName = christmasLead?.name
     || pinkFridaySbcOffer(unit, lead?.campaignName, lead?.campaignId)?.name || lead?.campaignName || "Não identificada";
-  const opening = latestAliceCampaignOpening(rows, now, source.timestamp, unit);
+  const facial = osascoFacialLead(unit, lead);
+  // Uma abertura antiga (ex. Endolaser de novembro) não substitui a atribuição atual por ID.
+  const facialSince = facial ? new Date(+source.timestamp - 24 * 60 * 60_000) : undefined;
+  const opening = latestAliceCampaignOpening(rows, now, source.timestamp, unit, facialSince);
   const sameDayOpening = Boolean(opening && saoPauloDateKey(opening.timestamp) === saoPauloDateKey(now));
   const christmasOpening = sbcChristmasOffer(unit, opening?.name);
   const unclassified = originCampaignName === "Não identificada" || isGenericCampaignName(originCampaignName);
   const subject = rows.findLast(m => !m.fromMe && m.type === "text" && !m.quotedMessageId
-    && (!opening || m.timestamp > opening.timestamp) && m.timestamp <= source.timestamp && explicitAliceTopic(m.body));
+    && (!facialSince || m.timestamp >= facialSince) && (!opening || m.timestamp > opening.timestamp)
+    && m.timestamp <= source.timestamp && explicitAliceTopic(m.body));
   const topic = subject && (unsupportedAliceProcedure(originCampaignName)
     || rows.some(m => !m.fromMe && m.timestamp < subject.timestamp && unsupportedAliceProcedure(m.body)))
     ? explicitAliceTopic(subject.body) : null;
-  const topicStart = topic ? subject?.timestamp : opening?.timestamp;
-  const campaignName = topic || christmasLead?.name || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified))
-    ? opening.name : originCampaignName);
+  const topicStart = topic ? subject?.timestamp : opening?.timestamp || facialSince;
+  const campaignName = topic || (facial ? opening?.name || OSASCO_FACIAL_OFFER : null) || christmasLead?.name
+    || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified)) ? opening.name : originCampaignName);
   const arrivedByAdToday = !topic && (sameDayOpening
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now));
   const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;

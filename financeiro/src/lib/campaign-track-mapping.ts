@@ -2,7 +2,8 @@ import { lipoLaserCampaignFromAdId, lipoLaserCampaignFromPrefilledMessage, lipoL
 import { sbcChristmasOffer, sbcChristmasOfferFromOpening } from "./natal-sbc.ts";
 import { pinkFridaySbcOffer, pinkFridaySbcOfferFromPrefilledMessage } from "./pink-friday-sbc.ts";
 
-export const FACIAL_FILLER_CAMPAIGN_NAME = "Preenchimento Facial";
+import { FACIAL_FILLER_CAMPAIGN_NAME, OSASCO_FACIAL_ID, osascoFacialOpening } from "./facial-osasco.ts";
+export { FACIAL_FILLER_CAMPAIGN_NAME };
 export const ADEUS_ROSTO_CANSADO_CAMPAIGN_NAME = "Adeus Rosto Cansado";
 export const ADEUS_ROSTO_CANSADO_PARENT_CAMPAIGN_ID = "120249763378230006";
 export const COMBO_HARMONIZACAO_CAMPAIGN_NAME = "Combo Harmonização";
@@ -53,6 +54,9 @@ export function campaignFromPrefilledMetaLeadMessage(
   const normalizedMessage = normalizePrefilledMetaLeadMessage(message);
 
   if (!normalizedUnit || !ACTIVE_CAMPAIGN_UNITS.has(normalizedUnit)) return null;
+  if (normalizedUnit === "osasco" && osascoFacialOpening("Osasco", message)) {
+    return { campaignName: FACIAL_FILLER_CAMPAIGN_NAME, campaignTrackId: null };
+  }
   const christmas = sbcChristmasOfferFromOpening(message, unit);
   if (christmas) return { campaignName: christmas.name, campaignTrackId: null };
   const pinkFriday = pinkFridaySbcOfferFromPrefilledMessage(message, unit);
@@ -245,6 +249,7 @@ const CAMPAIGN_AD_ID_RULES: CampaignAdIdRule[] = [
   { adId: "120250180063610006", campaignName: "Glúteo Perfeito", unit: "SBC" },
   { adId: "120250180269700006", campaignName: HARMONIZACAO_DE_MAMAS_CAMPAIGN_NAME, unit: "SBC" },
   { adId: HARMONIZACAO_DE_MAMAS_OSASCO_PARENT_CAMPAIGN_ID, campaignName: HARMONIZACAO_DE_MAMAS_CAMPAIGN_NAME, unit: "Osasco" },
+  { adId: OSASCO_FACIAL_ID, campaignName: FACIAL_FILLER_CAMPAIGN_NAME, unit: "Osasco" },
   { adId: "120249502709450006", campaignName: FACIAL_FILLER_CAMPAIGN_NAME, unit: "Osasco" },
   { adId: "120249502628370006", campaignName: "Glúteo Perfeito", unit: "Osasco" },
   { adId: "120249502294110006", campaignName: "Harmonização de Glúteos", unit: "Osasco" },

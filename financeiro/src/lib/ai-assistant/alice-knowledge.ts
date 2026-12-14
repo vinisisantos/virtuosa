@@ -1,4 +1,5 @@
 import "server-only";
+import { isOsascoFacialOffer, FACIAL_FILLER_CAMPAIGN_NAME } from "../facial-osasco.ts";
 import { aliceChristmasKnowledge } from "@/lib/natal-sbc";
 import { unstable_cache } from "next/cache.js";
 import { prisma } from "@/lib/db";
@@ -38,13 +39,14 @@ export function buildAliceKnowledgeContext(params: {
     messageText: params.messageText,
   });
   if (!selected) return null;
+  const facial = isOsascoFacialOffer(params.unit, params.campaignName);
   const promotion = aliceCampaignOffer(params.unit, params.campaignName);
   const christmas = aliceChristmasKnowledge(params.unit, params.campaignName);
 
   return {
     revision: ALICE_KNOWLEDGE.revision,
     unit: params.unit,
-    excludedTopics: ALICE_KNOWLEDGE.excludedTopics,
+    excludedTopics: facial ? ALICE_KNOWLEDGE.excludedTopics.filter((topic: string) => topic !== FACIAL_FILLER_CAMPAIGN_NAME) : ALICE_KNOWLEDGE.excludedTopics,
     documents: selected,
     ...(christmas ? { ofertaExclusiva: { campanha: christmas.name, unidade: params.unit, regra: christmas.validityRule } } : {}),
     ...(promotion ? { ofertaExclusiva: { campanha: promotion.name, unidade: params.unit,
@@ -62,7 +64,7 @@ const loadSbcCatalogPrices = unstable_cache(
 
 export async function buildAliceConversationKnowledge(params: Parameters<typeof buildAliceKnowledgeContext>[0], recentText: string) {
   const base = buildAliceKnowledgeContext(params);
-  if (!base || params.unit !== "Osasco" || aliceChristmasKnowledge(params.unit, params.campaignName) || !asksAboutPrice(params.messageText)) return base;
+  if (!base || params.unit !== "Osasco" || isOsascoFacialOffer(params.unit, params.campaignName) || aliceChristmasKnowledge(params.unit, params.campaignName) || !asksAboutPrice(params.messageText)) return base;
   try {
     const catalogoAvulso = osascoCatalogMatches(await loadSbcCatalogPrices(), params.messageText, recentText, params.campaignName);
     return catalogoAvulso.length ? { ...base, catalogoAvulso } : base;
