@@ -25,7 +25,7 @@ test("interpreta respostas claras e conserva a reserva diante de dúvidas", () =
   for (const input of ["quero desmarcar","pode cancelar, por favor"]) assert.equal(attendanceIntent(input,true,false),"cancel");
   for (const input of ["Qual é a taxa para cancelar?", "não quero cancelar", "se eu precisar cancelar, como faço?", "Qual é o valor?"]) assert.equal(attendanceIntent(input,true,false),"question");
   assert.equal(attendanceIntent("sim",false,false),"question");
-  assert.equal(attendanceIntent("não consigo ir",true,false),"clarify");
+  assert.equal(attendanceIntent("não consigo ir",true,false),"unavailable");
   assert.equal(attendanceIntent("quero reagendar",true,false),"reschedule");
 });
 test("reserva a data específica e só vincula uma hora isolada às opções do mesmo diálogo", () => {
@@ -223,6 +223,35 @@ test("repetir a mesma oferta encaminha para a equipe", async () => {
   assert.equal(repeated.reason, "repeated_reschedule_clarification");
   // A agenda não se move num encaminhamento.
   assert.equal(+state.appointment.startTime, +start);
+});
+
+test("oferece outra data após lembrete manual, aviso de agendamento ou lembrete do dia, sem mexer na reserva", async () => {
+  for (const kind of ["manual", "booking", "day"]) {
+    fixture();
+    const reminder = { ...outgoing };
+    if (kind === "manual") {
+      state.data.action = "evaluation_confirmation_no_response";
+      state.data.messageId = reminder.messageId;
+      reminder.respondedByName = "Equipe";
+      reminder.body = "Podemos contar com sua presença? Se precisar, ajudamos a reagendar.";
+    } else if (kind === "booking") {
+      state.data.bookingMessageId = reminder.messageId;
+      reminder.respondedByName = "Automação de agendamento";
+      reminder.body = "Sua avaliação ficou agendada para amanhã.";
+    } else {
+      state.data.action = "evaluation_day_reminder";
+      state.reminderSentAt = reminder.timestamp;
+      const today = new Date(+now + 3_600_000);
+      state.data.startTime = today.toISOString();
+      Object.assign(state.appointment, { startTime: today, endTime: new Date(+today + 1_800_000) });
+    }
+    delete state.data.confirmationMessageId;
+    const answer = await reply("Não vou poder comparecer", [reminder], now, [], false);
+    assert.match(answer?.body ?? "", /reagend/iu, kind);
+    assert.doesNotMatch(answer.body, /cancel|desmarc/iu);
+    assert.deepEqual(state.notices, []);
+    assert.deepEqual(state.audits, []);
+  }
 });
 
 test("responder à cobrança manual de confirmação abre a remarcação", async () => {

@@ -74,6 +74,17 @@ test("AL-23: filtra dados do cadastro, áudio, memória e mensagens em ambas as 
   }
 });
 
+test("Alice prioriza reagendar uma avaliação existente sem induzir o cancelamento nas duas unidades", () => {
+  for (const unitScope of [scope, { ...scope, unidade: "Osasco", instanceId: LEADS_OSASCO_INSTANCE_ID }]) {
+    const prompt = buildAliceContext(contextInput({ scope: unitScope, memory: memory({ unidade: unitScope.unidade }),
+      appointment: { conversationId: unitScope.conversationId, unidade: unitScope.unidade, state: "AGENDADO", date: new Date("2026-11-10T18:00Z") },
+      history: [message("client", "Não vou conseguir ir.")] }));
+    const { system } = buildAliceStructuredRequest({ scope: unitScope, prompt });
+    assert.match(system, /reagend.*sem oferecer cancelamento/iu);
+    assert.match(system, /respeite.*recusa/iu);
+  }
+});
+
 test("medo geral recebe instruções de acolhimento sem remover as travas clínicas", () => {
   const fearContext = { scope, prompt: buildAliceContext(contextInput({ history: [message("client", "Tenho medo de agulha.")] })) };
   const request = buildAliceStructuredRequest(fearContext);

@@ -105,13 +105,70 @@ for (const unit of ["SBC", "Osasco"]) {
     assert.deepEqual(state.notices, ["rescheduled"]);
   });
 
-  test(unit + " sim depois de cancelar ou remarcar não confirma presença", async () => {
+  test(unit + " acolhe o imprevisto e pede uma nova data sem sugerir cancelamento", async () => {
     const { state, reply } = conversation(unit);
-    assert.match((await reply("Não vou conseguir ir")).body, /desmarcar/);
+    const invitation = await reply("NÃO VOU CONSEGUIR IR");
+    assert.match(invitation.body, /imprevistos.*(dia|data).*reagend/iu);
+    assert.doesNotMatch(invitation.body, /desmarc|cancel/iu);
     const clarification = await reply("sim");
-    assert.match(clarification.body, /cancelar ou remarcar/);
+    assert.match(clarification.body, /dia|data/iu);
+    assert.doesNotMatch(clarification.body, /desmarc|cancel|confirmad/iu);
     assert.equal(state.appointment.status, "pendente");
+    assert.equal(+state.appointment.startTime, +start);
     assert.deepEqual(state.notices, []);
+    assert.deepEqual(state.audits, []);
+    const moved = await reply("Quinta às 11h");
+    assert.match(moved.body, /remarcada.*17\/12.*11:00/u);
+    assert.deepEqual(state.notices, ["rescheduled"]);
+  });
+
+  test(unit + " aproveita a alternativa na própria mensagem sem oferecer o dia recusado", async () => {
+    const { state, reply } = conversation(unit);
+    const answer = await reply("Não vou conseguir ir amanhã. Pode ser quinta às 11h?");
+    assert.match(answer.body, /17\/12.*11:00/u);
+    assert.doesNotMatch(answer.body, /14\/12|cancel|desmarc|remarcada/iu);
+    assert.equal(+state.appointment.startTime, +start);
+    assert.deepEqual(state.notices, []);
+    const result = await reply("Sim");
+    assert.match(result.body, /remarcada.*17\/12.*11:00/u);
+    assert.deepEqual(state.notices, ["rescheduled"]);
+  });
+
+  test(unit + " nova opção após lembrete manual continua válida depois de uma dúvida sobre endereço", async () => {
+    const c = conversation(unit);
+    Object.assign(c.history[0], { respondedByName: "Equipe", body: "Podemos contar com sua presença?" });
+    c.state.triggerData.action = "evaluation_confirmation_no_response";
+    c.state.triggerData.messageId = "reminder";
+    delete c.state.triggerData.confirmationMessageId;
+    const offer = await c.reply("Amanhã não consigo. Pode ser quinta às 11h?");
+    assert.match(offer?.body ?? "", /17\/12.*11:00/u);
+    await c.aside("Qual o endereço?", addresses[unit]);
+    await c.reply("Sim");
+    assert.deepEqual(c.state.notices, [], "o sim pode ser sobre o endereço");
+    const done = await c.reply("Quinta às 11h");
+    assert.match(done?.body ?? "", /remarcada.*17\/12.*11:00/u);
+    assert.deepEqual(c.state.notices, ["rescheduled"]);
+  });
+
+  test(unit + " pedido de cancelamento explícito prevalece e não há insistência após recusa", async () => {
+    for (const message of ["Não vou conseguir ir, pode cancelar", "Não posso comparecer, cancele minha avaliação por favor"]) {
+      const { state, reply } = conversation(unit);
+      const response = await reply(message);
+      assert.equal(state.appointment.status, "desmarcou", message);
+      assert.deepEqual(state.notices, ["cancelled"]);
+      assert.doesNotMatch(response.body, /\?/u);
+    }
+    const { state, reply } = conversation(unit);
+    assert.match((await reply("Não vai dar pra eu ir amanhã"))?.body ?? "", /reagend/iu);
+    await reply("Pode cancelar");
+    assert.deepEqual(state.notices, ["cancelled"]);
+    for (const text of ["Não vou conseguir ir e não quero reagendar", "Não vou conseguir ir, eu aviso depois",
+      "Não consigo pagar no cartão", "Tive um imprevisto, mas vou comparecer", "Se eu não conseguir ir amanhã?"]) {
+      const c = conversation(unit);
+      const answer = await c.reply(text);
+      assert.doesNotMatch(answer?.body ?? "", /reagend|remarc|desmarc|cancel/iu, text);
+      assert.deepEqual(c.state.notices, [], text);
+    }
   });
 
   test(unit + " a vaga liberada só volta à agenda com uma nova escolha", async () => {

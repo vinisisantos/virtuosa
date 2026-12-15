@@ -2,7 +2,7 @@ import { saoPauloDateKey } from "#lib/date-filter";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "#lib/ai-assistant/sbc-scheduling-policy";
 import { sbcJanuaryOptions } from "#lib/ai-assistant/sbc-evaluation-preferences";
 import { clockPattern, parseClockTokens } from "#lib/ai-assistant/clock-parser";
-import { isEvaluationSelectionPhrase } from "#lib/ai-assistant/evaluation-choice-parser";
+import { isEvaluationSelectionPhrase, mentionsEvaluationDate } from "#lib/ai-assistant/evaluation-choice-parser";
 import { normalizeEvaluationDate } from "#lib/ai-assistant/evaluation-reply-segments";
 
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
@@ -11,12 +11,13 @@ const dayMs = 86_400_000;
 const reschedule = /\b(?:remarc\w*|reagend\w*|(?:trocar|mudar|alterar) (?:a |o |de )?(?:dia|data|horario|avaliacao))\b/u;
 const cancel = /\b(?:cancel\w*|desmarc\w*)\b/u;
 const confirm = /^(?:(?:sim[,!. ]+)?(?:confirmo(?: sim)?(?: (?:minha |a )?(?:presenca|avaliacao|consulta))?|(?:eu )?(?:vou (?:sim|comparecer|estar ai)|estarei (?:ai|presente))|pode confirmar(?: (?:a |minha )?presenca)?(?: sim)?|confirmad[oa]|presenca confirmada)|sim(?:[, ]+(?:com certeza|(?:eu )?vou(?: sim)?|estarei (?:ai|presente)))?|pode ser|combinado|ok)(?:[,! .]*(?:obrigad[oa]|ate (?:la|amanha)))?[.! ]*$/u;
-const cannotAttend = /\b(?:nao (?:vou (?:poder|conseguir)|posso|consigo|poderei|irei|vou)|imprevisto)\b/u;
+const cannotAttend = /\b(?:(?:nao|n) (?:vou (?:poder|conseguir)|posso|consigo|conseguirei|poderei|irei|vou|vai dar|dara|da pra ir)|imprevisto)\b/u;
+const noNewDate = /\b(?:nao (?:quero|tenho interesse|preciso|vou mais)|sem interesse|desisti|(?:te |eu )?(?:aviso|chamo|procuro) depois|depois (?:eu )?(?:te )?(?:aviso|chamo|procuro)|mas (?:eu )?vou (?:sim|ir|comparecer)|pagar|pagamento|cartao|pix|boleto)\b/u;
 const conditional = /\b(?:se (?:eu|for|precisar|conseguir)|talvez|nao sei|ainda nao sei|nao (?:quero|precisa|e para) (?:cancelar|desmarcar|remarcar|reagendar)|como (?:faco|funciona)|qual (?:e )?a (?:taxa|multa|politica))\b/u;
 const changeCondition = /\b(?:se|caso|depende|taxas?|multa|custo|custa|cobram|cobranca|valor|pagar|politica|prazo|manter|mantenha|deixa como|sem precisar|desisti|melhor nao|nao quero mais)\b/u;
 const requestChange = /^(?:(?:sim|por favor) )?(?:(?:eu )?(?:quero|queria|preciso|precisamos|gostaria de|tenho que|vou(?: precisar| ter que)?|prefiro|vamos|podemos|pode(?:m)?(?: me)?) )?(?:remarcar|remarca|remarque|reagendar|reagenda|reagende|trocar|mudar|alterar)\b/u;
 const timeReference = /\d|\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)\b/u;
-export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "availability" | "clarify" | "question";
+export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "availability" | "unavailable" | "clarify" | "question";
 
 export function attendanceIntent(input: string, direct: boolean, awaitingSlot: boolean): AttendanceIntent {
   const text = normalize(input).replace(/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[!,.\s]+)+/u, "")
@@ -40,11 +41,24 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
     if (/^(?:(?:sim[, ]+)?(?:pode|quero|preciso|gostaria de|vou) )?(?:cancelar|desmarcar|cancela|desmarca|cancele|desmarque)(?: (?:a |minha |meu |o )?(?:avaliacao|consulta|agendamento|horario))?(?:[, .]*(?:por favor|obrigad[oa]|sim))?[.! ]*$/u.test(request)) return "cancel";
     return "clarify";
   }
+  if (cannotAttend.test(text)) {
+    if (noNewDate.test(text) || changeCondition.test(text)) return "question";
+    if (direct || awaitingSlot) return "unavailable";
+  }
   if (awaitingSlot && !/\b(?:preco|valor|custa|procedimento|endereco|pagar|pagamento)\b/u.test(text)
     && (timeReference.test(text) || /\b(?:primeiro|segundo|terceiro|pode ser|sim)\b/u.test(text))) return "reschedule";
   if (!awaitingSlot && confirm.test(text) && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
-  if (direct && (cannotAttend.test(text) || /^nao[.! ]*$/u.test(text))) return "clarify";
+  if (direct && /^nao[.! ]*$/u.test(text)) return "unavailable";
   return "question";
+}
+
+/** Em "amanhã não consigo, pode ser quinta?", só quinta é candidata. */
+export function alternativeAfterAbsence(input: string) {
+  const text = normalize(input);
+  const proposal = text.match(/\b(?:pode ser|poderia ser|prefiro|tem horario|teria horario) (.+)$/u);
+  if (!proposal || !cannotAttend.test(text.slice(0, proposal.index)) || /\b(?:nao|n) $/u.test(text.slice(0, proposal.index))) return null;
+  const date = proposal[1];
+  return mentionsEvaluationDate(date) && isEvaluationSelectionPhrase(date) ? date : null;
 }
 
 /** Dia e horário que a cliente já informou antes nesta mesma negociação. */
