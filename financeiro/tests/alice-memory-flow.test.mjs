@@ -435,7 +435,11 @@ test("SBC oferece janeiro após duas mensagens sem antecipar a reserva", async (
     f.deps.loadContext = loadAliceAutonomousContext;
     f.deps.schedule = async () => assert.fail("A cliente só escolheu a semana");
     f.deps.generate = async () => assert.fail("A grade fornece as opções");
-    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Na segunda semana de janeiro pois vou viajar',
+    f.claim.turn.attempts = 2;
+    f.claim.turn.generationStartedAt = new Date("2026-12-15T17:58:40Z");
+    f.claim.turn.usageRecorded = true;
+    await f.pg.exec(`UPDATE "AliceAutonomousTurn" SET attempts=2,"generationStartedAt"='2026-12-15 17:58:40',"usageRecorded"=true WHERE id='turn-a';
+      UPDATE "WhatsAppMessage" SET body='Na segunda semana de janeiro pois vou viajar',
         timestamp='2026-12-15 17:58:32', "createdAt"='2026-12-15 17:58:32' WHERE id='source-a';
       UPDATE "WhatsAppConversation" SET "lastInboundAt"=(SELECT timestamp FROM "WhatsAppMessage" WHERE id='source-a');
       INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedByName") VALUES

@@ -1,4 +1,6 @@
+import { saoPauloDateKey } from "#lib/date-filter";
 import { sbcEvaluationTimeWindow } from "#lib/ai-assistant/sbc-evaluation-preferences";
+import { sbcRequestedEvaluationOffer } from "#lib/ai-assistant/sbc-requested-evaluation-offer";
 import { administrativeTopics } from "@/lib/ai-assistant/autonomy/administrative-reply";
 import { osascoFacialOpening } from "../../facial-osasco.ts";
 import { explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
@@ -228,14 +230,30 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       && source.type === "text" && Boolean(source.body.trim()));
     if (canResumeHumanPause && params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
       && turn.status === "skipped" && turn.error === "human_takeover") {
-      // Um clique explícito recupera só uma entrada que a pausa impediu de processar.
+      // Uma pausa durante a primeira geração também pode anteceder o envio.
+      // Recalcular a oferta a partir do diálogo, sem reutilizar a resposta interrompida.
+      let interruptedOffer = false;
+      if (unit === "SBC" && turn.attempts === 1 && turn.generationStartedAt
+        && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && /\bjaneiro\b/iu.test(source.body)
+        && saoPauloDateKey(source.timestamp) === saoPauloDateKey(now)) {
+        const recent = await tx.whatsAppMessage.findMany({
+          where: { conversationId: params.conversationId, status: { not: "deleted" } },
+          select: { id: true, type: true, body: true, timestamp: true, fromMe: true, status: true,
+            respondedBy: true, respondedByName: true, messageId: true, quotedMessageId: true },
+          orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 4,
+        });
+        interruptedOffer = recent[0]?.id === source.id && Boolean(sbcRequestedEvaluationOffer(recent.reverse(), now)?.slots.length);
+      }
       const resumed = await tx.$executeRaw`
         UPDATE "AliceAutonomousTurn" t SET status='queued',error=NULL,"completedAt"=NULL,
           "availableAt"=${aliceAutonomyAvailableAt(source.createdAt, now)},"updatedAt"=${now}
           ${unit === "SBC" ? Prisma.sql`, "replyDueAt"=NULL` : Prisma.empty}
         WHERE t.id=${turn.id} AND t."instanceId"=${params.instanceId}
           AND t.status='skipped' AND t.error='human_takeover' AND t.origin='inbound'
-          AND t.attempts=0 AND t."generationStartedAt" IS NULL AND t."claimToken" IS NULL
+          AND ((t.attempts=0 AND t."generationStartedAt" IS NULL)
+            OR (${interruptedOffer} AND t.unit='SBC' AND t.attempts=1 AND t."usageRecorded"
+              AND t."generationStartedAt" IS NOT NULL AND t."completedAt" >= t."generationStartedAt"))
+          AND t."claimToken" IS NULL
           AND t."firstSentAt" IS NULL AND t."nextMessageIndex"=0 AND t."providerMessageIds"='[]'::jsonb
           AND t."appointmentId" IS NULL AND (t."messagesJson" IS NULL OR t."messagesJson"='null'::jsonb)
           ${unit === "SBC" ? Prisma.sql`AND t."sourceMessageId"=(SELECT id FROM "WhatsAppMessage"

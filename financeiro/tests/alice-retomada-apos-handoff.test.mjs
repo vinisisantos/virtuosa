@@ -16,7 +16,8 @@ registerHooks({ resolve(specifier, context, next) {
   return next(['next/server', 'next/headers'].includes(specifier) ? `${specifier}.js` : specifier, context);
 } });
 const { activateAliceConversation } = await import('../src/lib/ai-assistant/autonomy/activate.ts');
-const now = new Date('2026-12-09T01:10:00Z');
+const defaultClock = new Date('2026-12-09T01:10:00Z');
+const now = defaultClock;
 
 /**
  * Conversa da Maiara: a Alice pausou por conta própria ("alice-handoff"), a
@@ -24,7 +25,7 @@ const now = new Date('2026-12-09T01:10:00Z');
  * entrada vira uma linha `skipped` com erro `human_takeover` — o mesmo rótulo
  * do rastreio de mensagem sem resposta — e o clique da equipe não a retomava.
  */
-async function fixture(pausedBy = 'alice-handoff') {
+async function fixture(pausedBy = 'alice-handoff', now = defaultClock) {
   const f = await database({ memory: true });
   await activateFixture(f.pg, ALICE_AUTONOMY_INSTANCE_ID, now);
   await insertTurn(f.pg, { instanceId: ALICE_AUTONOMY_INSTANCE_ID, status: 'skipped' });
@@ -46,6 +47,32 @@ async function fixture(pausedBy = 'alice-handoff') {
   f.turn = async () => (await f.pg.query(`SELECT * FROM "AliceAutonomousTurn" WHERE id='turn-a'`)).rows[0];
   return f;
 }
+
+test('SBC permite o clique para retomar janeiro após pausa durante a geração, sem reaproveitar rascunho', async () => {
+  const clock = new Date('2026-12-15T18:20:00Z');
+  const f = await fixture('operator', clock);
+  try {
+    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Na segunda semana de janeiro pois vou viajar' WHERE id='source-a';
+      INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedByName") VALUES
+      ('alice','conversation-a','alice',TRUE,'Tem algum dia em janeiro para sua avaliação?', 'read','2026-12-15 18:17:00','Alice'),
+      ('ok','conversation-a','ok',FALSE,'Tá ótimo','read','2026-12-15 18:18:30',NULL);
+      UPDATE "AliceAutonomousTurn" SET attempts=1, "generationStartedAt"='2026-12-15 18:19:02',
+        "completedAt"='2026-12-15 18:19:12',"usageRecorded"=true,"messagesJson"='null' WHERE id='turn-a'`);
+    for (const guard of ['"firstSentAt"=NOW()', '"providerMessageIds"=\'[1]\'', '"appointmentId"=\'booked\'',
+      '"usageRecorded"=false', 'attempts=2', '"messagesJson"=\'["rascunho"]\'']) {
+      await f.pg.exec('UPDATE "AliceAutonomousTurn" SET ' + guard + " WHERE id='turn-a'");
+      await assert.rejects(f.activate(), error => error.status === 409);
+      await f.pg.exec(`UPDATE "AliceAutonomousTurn" SET "firstSentAt"=NULL, "providerMessageIds"='[]',
+        "appointmentId"=NULL, "usageRecorded"=true, attempts=1, "messagesJson"='null' WHERE id='turn-a'`);
+    }
+    await f.activate();
+    const turn = await f.turn();
+    assert.equal(turn.status,'queued');
+    assert.equal(turn.attempts,1);
+    assert.equal(turn.messagesJson,null);
+    assert.equal(turn.replyDueAt,null);
+  } finally { await f.pg.close(); }
+});
 
 test('a equipe retoma a mensagem pendente depois de a própria Alice ter pausado', async () => {
   const f = await fixture();
