@@ -1,5 +1,6 @@
 import { saoPauloDateKey } from "#lib/date-filter";
-import { sbcEvaluationOptionsOn } from "#lib/ai-assistant/sbc-scheduling-policy";
+import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "#lib/ai-assistant/sbc-scheduling-policy";
+import { sbcJanuaryOptions } from "#lib/ai-assistant/sbc-evaluation-preferences";
 import { clockPattern, parseClockTokens } from "#lib/ai-assistant/clock-parser";
 import { isEvaluationSelectionPhrase } from "#lib/ai-assistant/evaluation-choice-parser";
 import { normalizeEvaluationDate } from "#lib/ai-assistant/evaluation-reply-segments";
@@ -82,6 +83,11 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   const clocks = parseClockTokens(text);
   // Horário impossível não vira escolha; a Alice volta a perguntar.
   const invalidChoice: Options = { slots: [], chosen: false, specified: true, dayKey: null, time: null };
+  if (!availableSlots && /\bjaneiro\b/u.test(text)) {
+    const january = sbcJanuaryOptions(text, now);
+    if (january) return { ...invalidChoice, slots: january };
+    if (/\bsemana de janeiro\b/u.test(text)) return invalidChoice;
+  }
   if (!clocks) return invalidChoice;
   const bare = text.match(/\bas (\d{1,2})\b(?![:h/])/u);
   const textTime = clocks[0]?.time ?? (bare ? bare[1].padStart(2,"0") + ":00" : null);
@@ -138,7 +144,8 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   let slots = hasDay ? [...keys].flatMap(slotsOn)
     : !availableSlots && uniquePreviousDay ? slotsOn(uniquePreviousDay) : [...previous];
   if (!slots.length && !hasDay && !previous.length) {
-    for (let i=0; i<7; i++) slots.push(...slotsOn(saoPauloDateKey(new Date(+anchor+i*dayMs))));
+    if (!availableSlots) slots = buildSbcEvaluationOptions(now);
+    else for (let i=0; i<7; i++) slots.push(...slotsOn(saoPauloDateKey(new Date(+anchor+i*dayMs))));
   }
   const inPeriod = (slot: string) => {
     const hour = Number(slot.slice(11,13));

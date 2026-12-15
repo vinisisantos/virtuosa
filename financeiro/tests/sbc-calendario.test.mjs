@@ -4,8 +4,51 @@ import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "../src/lib/ai
 import { SBC_SCHEDULING_HORIZON_DAYS, sbcAttendanceHoursOn, sbcRecessInstruction,
   sbcRecessOn } from "../src/lib/ai-assistant/sbc-attendance-hours.ts";
 import { rescheduleOptions } from "../src/lib/ai-assistant/sbc-attendance-reply.ts";
+import { sbcRequestedEvaluationOffer } from "../src/lib/ai-assistant/sbc-requested-evaluation-offer.ts";
+import { selectSbcSchedulingExchange } from "../src/lib/ai-assistant/sbc-scheduling-exchange.ts";
+import { aliceAutonomySchedulingFailure } from "../src/lib/ai-assistant/autonomy/content-policy.ts";
 
 const now = new Date("2026-12-08T17:00:00-03:00");
+
+const today = new Date("2026-12-15T15:00:00-03:00");
+const message = (id, body, fromMe = false) => ({ id, body, fromMe, type: "text", status: fromMe ? "delivered" : "read",
+  respondedByName: fromMe ? "Alice" : null, timestamp: new Date(+today - (6 - id) * 10000) });
+const lead = [message(1, "A avaliação precisa ser presencial. Tem algum dia em janeiro que fica mais tranquilo para você!", true),
+  message(2, "Tá ótimo"), message(3, "Na segunda semana de janeiro pois vou viajar")];
+
+test("SBC já agenda janeiro inteiro e continua a oferecer avaliações durante o recesso", () => {
+  assert.ok(sbcEvaluationOptionsOn("2027-01-30", today).includes("2027-01-30T09:00"));
+  assert.deepEqual(sbcEvaluationOptionsOn("2027-01-31", today), []);
+  assert.deepEqual(sbcEvaluationOptionsOn("2027-02-01", today), []);
+  assert.deepEqual(sbcEvaluationOptionsOn("2027-04-05", today), []);
+  for (const when of ["2026-12-23T20:01", "2026-12-24T12:00", "2026-12-31T23:51","2027-01-03T09:00"]) {
+    const clock = new Date(when + ":00-03:00");
+    const grid = buildSbcEvaluationOptions(clock);
+    assert.equal(grid[0], "2027-01-04T10:00");
+    assert.ok(grid.every(slot => slot >= "2027-01-04" && slot < "2027-01-11"));
+    assert.match(sbcRecessInstruction(clock).join(" "), /agendar.*janeiro/i);
+  }
+  assert.equal(rescheduleOptions("Quero remarcar para 29/01 às 14h", [], today).chosen, true);
+  assert.equal(selectSbcSchedulingExchange([lead[0],message(2,"Pode agendar dia 29 de janeiro às 14h")],today,{allowDirectRequest:true})?.slot,"2027-01-29T14:00");
+});
+
+test("segunda semana de janeiro é uma preferência, sem agendar uma segunda de dezembro", () => {
+  const options = sbcRequestedEvaluationOffer(lead, today);
+  assert.ok(options && options.slots.length >= 2);
+  assert.ok(options.slots.every(s => s >= "2027-01-11" && s < "2027-01-17"));
+  assert.equal(aliceAutonomySchedulingFailure([options.body], today, { UNIDADE: "SBC", HORARIOS_SBC: buildSbcEvaluationOptions(today) }, options.slots), null);
+  const proposal = message(4,options.body,true);
+  const choose = body => selectSbcSchedulingExchange([...lead,proposal,message(5,body)],today,{allowDirectRequest:true})?.slot;
+  assert.equal(choose("a primeira opção"),options.slots[0]);
+  assert.ok(!choose("Tá ótimo"));
+  assert.equal(sbcRequestedEvaluationOffer(lead,today,[]),null);
+  for (const body of ["Não posso na segunda semana de janeiro", "segunda semana de janeiro de 2028", "na segunda semana de janeiro quanto custa?", "vou viajar na segunda semana de janeiro"]) {
+    assert.equal(sbcRequestedEvaluationOffer([lead[0],message(2,body)],today),null,body);
+  }
+  const reschedule = rescheduleOptions("Reagendar na segunda semana de janeiro",[],today);
+  assert.equal(reschedule.chosen,false);
+  assert.deepEqual(reschedule.slots,options.slots);
+});
 
 test("o recesso de fim de ano fecha a grade", () => {
   // Último atendimento 23/12, reabertura 04/01. Sem calendário a grade semanal

@@ -8,7 +8,7 @@ import { evaluationDayRequestText, evaluationReplyBlocksBooking, evaluationTempo
 import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/policy';
 import { evaluationReplyAffirms } from '#lib/ai-assistant/evaluation-confirmation';
 import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
-import { isFirstEvaluationHourInquiry, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
+import { isFirstEvaluationHourInquiry, sbcOptionByPosition, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
 import { resolveSchedulingSlot, schedulingDayKey, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
@@ -462,7 +462,9 @@ function selectOfferedExchange<T extends Message>(messages: readonly T[], now: D
   // Foto sem legenda não muda a escolha; a Alice não a interpreta e a dúvida em texto segue para depois da reserva.
   const hasUnsupportedContent = replies.some((message) => !unreadVisualAttachment(message)
     && ((message.type && message.type !== 'text' && !message.audioTranscribed) || !message.body.trim()));
-  const parsed = replies.map((message) => ({ message, segments: splitEvaluationReply(message.body) }));
+  const position = !options.availableSlots && options.allowDirectRequest && continuation.length === 1
+    ? sbcOptionByPosition(recent, offer, reply.body, now) : null;
+  const parsed = replies.map((message) => ({ message, segments: splitEvaluationReply(position || message.body) }));
   const selectionBody = parsed.flatMap(({ segments }) => segments.selections).join(' ');
   if (!selectionBody && !replies.some((message) => /\b(?:sim|pode|ok|certo|combinado|confirmo|fechado|prefiro|quero|primeiro horario|segunda|terca|quarta|quinta|sexta|sabado)\b|\b\d/u.test(normalize(message.body)))) return null;
   const conflictingQuote = parsed.some(({ message, segments }) => segments.selections.length

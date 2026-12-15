@@ -37,7 +37,9 @@ function fixture(options = {}) {
   const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, ...message, id: `continuation-${index}`,
     timestamp: new Date(now - 25_000 + index), ...(message.fromMe ? { respondedByName: 'Alice' } : {}) }));
   const sourceMessage = { ...reply, id: "source", body: options.sourceBody || "Olá, vim pelo Botox Terço Superior", timestamp: new Date(now - (options.adAgeMs ?? 40_000)) };
-  const prior = [sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
+  const prior = [...(options.noShowInvitation ? [{ ...offer, id: "missed", respondedByName: "Automação de agenda",
+    timestamp: new Date(now - 60_000), body: "Você não conseguiu comparecer. Vamos reagendar?" }] : []),
+    sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
   const state = { ledger: null, appointment: null, sent: 0, updates: 0, locks: [], after: [], groupNotices: [], appointmentInput: null, confirmationInput: null,
     turnPatch: null, confirmationSawIntent: false };
   const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit, stage: options.stage || "novo_lead", commercialStatus: null,
@@ -46,6 +48,12 @@ function fixture(options = {}) {
   const tx = {
     $queryRaw: async (strings) => {
       const query = strings.join("?"); state.locks.push(query);
+      if (query.includes('"AliceAutoSchedule"') && query.includes('"Agendamento"')) {
+        assert.match(query, /nao_compareceu/);
+        assert.match(query, /FOR UPDATE OF a/);
+        assert.match(query, /NOT EXISTS/);
+        return options.validMissedBooking ? [{ id: "previous", evaluationProcedure: options.missedProcedure, updatedAt: new Date(now - 61_000) }] : [];
+      }
       if (query.includes('"WhatsAppConversation"')) return [{ instanceId: options.autonomy ? instanceId : "sbc-instance", contactId: "contact", aiMode: options.humanTakeover ? "manual" : options.autonomy ? "agent" : "suggestions", blockedAt: null, archivedAt: null, status: "open" }];
       if (query.includes('"AliceAutonomousTurn"')) {
         assert.match(query, /"claimedAt">=NOW\(\)/);
@@ -440,6 +448,34 @@ test("falha no envio mantém avaliação e não repete a confirmação", async (
   assert.equal(first.confirmation, "uncertain");
   assert.equal((await f.run()).status, "review");
   assert.equal(f.state.sent, 1);
+});
+
+test("SBC permite nova avaliação após falta comprovada da mesma conversa e impede duplicação", async () => {
+  const sample = { autonomy: true, stage: "agendado", existingAppointment: { id: "previous" }, validMissedBooking: true };
+  const f = fixture(sample);
+  const booked = await f.run();
+  assert.equal(booked.status, "booked", booked.reason);
+  assert.equal(f.state.appointmentInput.previousNoShowId, "previous");
+  assert.equal((await f.run()).status, "review");
+  assert.equal(f.state.sent, 1);
+  for (const change of [{validMissedBooking:false},{autonomy:false},{stage:"fechado"},{humanTakeover:true}]) {
+    const blocked = fixture({...sample, ...change});
+    assert.equal((await blocked.run()).status,"review");
+    assert.equal(blocked.state.sent,0);
+  }
+});
+
+test("SBC recupera procedimento após falta somente com convite e registros concordantes", async () => {
+  const sample = { autonomy: true, stage: "agendado", validMissedBooking: true, noProcedure: true, noShowInvitation: true,
+    campaignName: "ENDOLASER PINK FRIDAY", missedProcedure: "ENDOLASER PINK FRIDAY", sourceBody: "na segunda semana de janeiro" };
+  const f = fixture(sample);
+  assert.equal((await f.run()).status, "booked");
+  assert.equal(f.state.appointmentInput.evaluationProcedure, sample.missedProcedure);
+  for (const change of [{noShowInvitation:false},{missedProcedure:"Botox"},{sourceBody:"Mudei de ideia"}]) {
+    const blocked = fixture({...sample, ...change});
+    assert.equal((await blocked.run()).procedureQuestion, SBC_PROCEDURE_QUESTION);
+    assert.equal(blocked.state.sent,0);
+  }
 });
 
 test("não agenda com conversa alterada, avaliação existente ou procedimento ausente", async () => {

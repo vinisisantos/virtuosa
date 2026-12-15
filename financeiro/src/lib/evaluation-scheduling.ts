@@ -181,6 +181,7 @@ export async function upsertPipelineEvaluationAppointment(params: {
   evaluationProcedure?: unknown;
   sourceInstanceId?: string | null;
   rejectExistingAppointment?: boolean;
+  previousNoShowId?: string;
 }, database: EvaluationAppointmentTransaction) {
   const startTime = new Date(params.startTime);
   if (Number.isNaN(startTime.getTime())) {
@@ -214,6 +215,9 @@ export async function upsertPipelineEvaluationAppointment(params: {
       unit: params.deal.unit,
       procedimento: { contains: "avalia", mode: "insensitive" },
       notes: { contains: marker },
+      ...(params.deal.unit === "SBC" && params.rejectExistingAppointment && params.previousNoShowId
+        ? { NOT: { id: params.previousNoShowId, status: "nao_compareceu", endTime: { lt: startTime } } }
+        : {}),
     },
     orderBy: { updatedAt: "desc" },
   });

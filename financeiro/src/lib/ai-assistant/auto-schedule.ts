@@ -190,7 +190,8 @@ export async function tryAliceAutoSchedule(params: {
   // acesso HTTP a funis de outro dono ou unidade.
   if (deals.length !== 1 || (!autonomy && (!scope || !(await canAccessPipelineDeal(deals[0], scope))))) return review("Não foi possível identificar uma única oportunidade acessível no funil.");
   const deal = deals[0];
-  if (["agendado", "fechado"].includes(deal.stage) || isDiscardPipelineStage(deal.stage)) return review("A oportunidade já está agendada ou encerrada. Confira o funil antes de prosseguir.");
+  const verifyNoShow = sbc && autonomy && deal.stage === "agendado";
+  if ((deal.stage === "agendado" && !verifyNoShow) || deal.stage === "fechado" || isDiscardPipelineStage(deal.stage)) return review("A oportunidade já está agendada ou encerrada. Confira o funil antes de prosseguir.");
   if (pausesCommercialCallbacks(deal.commercialStatus)) return review("O atendimento está pausado no funil.");
   const defaultOwner = osasco ? await prisma.whatsAppInstance.findUnique({
     where: { id: params.instanceId }, select: { defaultAssigneeId: true },
@@ -229,9 +230,8 @@ export async function tryAliceAutoSchedule(params: {
   const campaignProcedure = procedureNames.length || answeredProcedure ? null
     : procedureFromConfirmedCampaign(client.campaignName, params.messages, offer.id, Boolean(autonomy), unit);
   const procedure = answeredProcedure || formatProcedureNames(procedureNames) || campaignProcedure?.procedure;
-  if (!procedure) {
-    return { status: "review", reason: "Informe o procedimento de interesse antes de agendar.", procedureQuestion: SBC_PROCEDURE_QUESTION };
-  }
+  const askProcedure = { status: "review" as const, reason: "Informe o procedimento de interesse antes de agendar.", procedureQuestion: SBC_PROCEDURE_QUESTION };
+  if (!procedure && !verifyNoShow) return askProcedure;
   const stages = { select: { id: true, name: true }, orderBy: { position: "asc" as const } };
   const stageSelection = { id: true, stages };
   // A instalação usa o Funil de Vendas de Barueri como funil compartilhado.
@@ -332,11 +332,49 @@ export async function tryAliceAutoSchedule(params: {
       });
       if (!source) return null;
     }
-    const existing = await tx.agendamento.findFirst({
-      where: { unit, procedimento: { contains: "avalia", mode: "insensitive" }, notes: { contains: pipelineEvaluationMarker(deal.id) } },
-      select: { id: true },
-    });
-    if (existing) return null;
+    const marker = pipelineEvaluationMarker(deal.id);
+    let previousNoShowId: string | undefined;
+    let evaluationProcedure = procedure;
+    if (verifyNoShow) {
+      // O funil pode continuar em Agendado depois de uma falta. Só a mesma
+      // conversa pode originar uma nova visita, sem editar a que já ocorreu.
+      const missed = await tx.$queryRaw<{ id: string; evaluationProcedure: string | null; updatedAt: Date }[]>`
+        SELECT a.id, a."evaluationProcedure", a."updatedAt" FROM "Agendamento" a
+        JOIN "AliceAutoSchedule" l ON l."appointmentId" = a.id AND l."conversationId" = ${params.conversationId}
+        WHERE a.unit = 'SBC' AND a.procedimento ILIKE '%avalia%' AND strpos(a.notes, ${marker}) > 0
+          AND a.status = 'nao_compareceu' AND a."endTime" < ${offer.timestamp} AND a."updatedAt" <= ${offer.timestamp}
+          AND regexp_replace(a."clientPhone", '[^0-9]', '', 'g') IN (${phoneKey}, ${'55' + phoneKey})
+          AND NOT EXISTS (
+            SELECT 1 FROM "Agendamento" b
+            WHERE b.unit = a.unit AND b.id <> a.id AND b.procedimento ILIKE '%avalia%'
+              AND (strpos(b.notes, ${marker}) > 0
+                OR (b.status IN ('pendente', 'nao_confirmou', 'confirmado') AND b."endTime" > ${new Date()}
+                  AND regexp_replace(b."clientPhone", '[^0-9]', '', 'g') IN (${phoneKey}, ${'55' + phoneKey})))
+          )
+        LIMIT 2 FOR UPDATE OF a`;
+      if (missed.length !== 1) return null;
+      previousNoShowId = missed[0].id;
+      if (!evaluationProcedure) {
+        const invitation = currentMessages.findLast(m => m.fromMe && m.respondedByName === "Automação de agenda"
+          && ["sent", "delivered", "read", "played"].includes(m.status)
+          && m.timestamp >= missed[0].updatedAt && m.timestamp < offer.timestamp
+          && +offer.timestamp - +m.timestamp < 86_400_000
+          && /não conseguiu comparecer/iu.test(m.body) && /reagendar/iu.test(m.body));
+        const original = missed[0].evaluationProcedure?.trim();
+        const campaign = evaluationProcedureDraft({ campaignName: currentClient.campaignName });
+        if (!invitation || !original || original !== campaign || currentMessages.some(m => !m.fromMe
+          && m.timestamp > invitation.timestamp && /(?:outr[oa] (?:procedimento|tratamento|avaliação)|mudei de ideia|em vez de|não quero|trocar de)/iu.test(m.body))) {
+          return { askProcedure: true as const };
+        }
+        evaluationProcedure = original;
+      }
+    } else {
+      const existing = await tx.agendamento.findFirst({
+        where: { unit, procedimento: { contains: "avalia", mode: "insensitive" }, notes: { contains: marker } },
+        select: { id: true },
+      });
+      if (existing) return null;
+    }
     if (osasco) {
       const day = slot.slice(0, 10);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"alice-evaluation:Osasco:" + day}))`;
@@ -350,10 +388,10 @@ export async function tryAliceAutoSchedule(params: {
     const appointment = await upsertPipelineEvaluationAppointment({
       deal: { id: deal.id, clientName, unit, notes: deal.notes },
       clientPhone: params.phone, startTime: new Date(`${slot}:00-03:00`),
-      assigneeUserId: assignee.id, ...(osasco ? { durationMinutes: OSASCO_EVALUATION_MINUTES } : {}), evaluationProcedure: procedure, sourceInstanceId: params.instanceId,
-      rejectExistingAppointment: true,
+      assigneeUserId: assignee.id, ...(osasco ? { durationMinutes: OSASCO_EVALUATION_MINUTES } : {}), evaluationProcedure, sourceInstanceId: params.instanceId,
+      rejectExistingAppointment: true, previousNoShowId,
     }, tx);
-    await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit, userName: guard?.userName || "Alice" });
+    if (!verifyNoShow) await recordPipelineScheduledStageEvent(tx, { dealId: deal.id, clientName, unit, userName: guard?.userName || "Alice" });
     await tx.client.updateMany({ where: { id: client.id, unit }, data: { stage: "em_andamento", ...(!savedName && { name: clientName }) } });
     const contactNameToSave = suppliedName || (sbc && autonomy
       && shouldUpdateContactName(contacts[0].name, savedName, contacts[0].phone) ? savedName : null);
@@ -379,6 +417,7 @@ export async function tryAliceAutoSchedule(params: {
     throw error;
   });
   if (!booked) return review("A conversa ou a agenda mudou, ou já existe uma avaliação. Confira antes de agendar.");
+  if ("askProcedure" in booked) return askProcedure;
 
   if (booked.appointment.evaluationGroupNoticeId) {
     const noticeId = booked.appointment.evaluationGroupNoticeId;

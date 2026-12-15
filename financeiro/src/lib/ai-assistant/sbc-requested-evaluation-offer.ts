@@ -1,5 +1,6 @@
 import { sbcReportedOfferDay } from '#lib/ai-assistant/autonomy/reported-appointment';
-import { SBC_NO_TIME_IN_WINDOW, sbcEvaluationPreferenceOffer, sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
+import { SBC_NO_TIME_IN_WINDOW, formatEvaluationOptions, sbcJanuaryOptions, sbcEvaluationPreferenceOffer, sbcEvaluationTimeWindow } from '#lib/ai-assistant/sbc-evaluation-preferences';
+import { sbcSchedulingHorizonDays } from '#lib/ai-assistant/sbc-attendance-hours';
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
@@ -26,9 +27,13 @@ function recent(message: Message, now: Date) {
   return time === undefined || time <= now.getTime() && now.getTime() - time < DAY_MS;
 }
 
-function schedulingQuestion(message: Message | undefined, now: Date) {
+function recentAlice(message: Message | undefined, now: Date) {
   return message?.fromMe === true && !message.respondedBy && /^alice(?: \(automação\))?$/iu.test(message.respondedByName || '')
-    && ['sent', 'delivered', 'read', 'played'].includes(message.status) && recent(message, now)
+    && ['sent', 'delivered', 'read', 'played'].includes(message.status) && recent(message, now);
+}
+
+function schedulingQuestion(message: Message, now: Date) {
+  return recentAlice(message, now)
     && (asksForDay.test(normalize(message.body)) || asksForPeriodOnDay.test(normalize(message.body)) || offeredRequestedDay.test(message.body));
 }
 
@@ -42,7 +47,8 @@ function requestedDate(message: Message, now: Date) {
   const anchor = new Date(`${saoPauloDateKey(message.timestamp || now)}T12:00:00-03:00`);
   // A janela comum de sugestões continua com sete dias. Um dia pedido pela
   // cliente pode ser resolvido até a próxima ocorrência desse dia do mês.
-  for (const date = anchor, end = +anchor + 31 * DAY_MS; +date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
+  const days = month ? Math.max(31, sbcSchedulingHorizonDays(saoPauloDateKey(anchor))) : 31;
+  for (const date = anchor, end = +anchor + days * DAY_MS; +date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
     if (date.getUTCDate() !== Number(dayOfMonth || day)
       || month && date.getUTCMonth() + 1 !== Number(month) || year && date.getUTCFullYear() !== Number(year)) continue;
     if (weekday && weekdays[date.getUTCDay()] !== weekday) return null;
@@ -52,6 +58,15 @@ function requestedDate(message: Message, now: Date) {
 }
 
 export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {
+  const teamIndex = messages.findLastIndex(message => message.fromMe);
+  const team = messages[teamIndex];
+  const pending = messages.slice(teamIndex + 1);
+  if (!availableSlots && pending.length > 0 && pending.length <= 3 && recentAlice(team, now)
+    && /\b(?:avaliacao|agendar|reagendar|horarios?|dia em janeiro)\b/u.test(normalize(team.body))
+    && pending.every(m => (!m.type || m.type === 'text') && recent(m, now) && (!m.quotedMessageId || m.quotedMessageId === team.messageId))) {
+    const slots = sbcJanuaryOptions(pending.map(m => m.body).join(' '), now);
+    if (slots?.length) return { ...formatEvaluationOptions(slots), day: null };
+  }
   const window = sbcEvaluationTimeWindow(messages, now, availableSlots);
   if (window) {
     if (!window.slot) return { day: window.day, slots: [], body: SBC_NO_TIME_IN_WINDOW };
@@ -64,12 +79,9 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
   if (preference) return { ...preference, day: null };
   const latest = messages.at(-1);
   if (!latest || latest.fromMe || latest.type && latest.type !== 'text' || !recent(latest, now)) return null;
-  const teamIndex = messages.findLastIndex((message) => message.fromMe);
-  const team = messages[teamIndex];
   if (!schedulingQuestion(team, now) || latest.quotedMessageId && latest.quotedMessageId !== team.messageId) return null;
 
   const first = isFirstEvaluationHourInquiry(latest.body);
-  const pending = messages.slice(teamIndex + 1);
   let dateSource: Message = latest;
   if (first) {
     if (pending.length === 2) dateSource = pending[0];
@@ -95,7 +107,7 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
 }
 
 export function slotsOnExplicitEvaluationDate(selection: string, source: Message, now: Date) {
-  const dates = [...selection.matchAll(/\b(?:\d{1,2}\/\d{1,2}(?:\/\d{4})?|dia \d{1,2})\b/giu)];
+  const dates = [...selection.matchAll(/\b(?:(?:dia )?\d{1,2}\/\d{1,2}(?:\/\d{4})?|dia \d{1,2})\b/giu)];
   if (dates.length !== 1) return [];
   const date = requestedDate({ ...source, body: dates[0][0] }, now);
   return date ? sbcEvaluationOptionsOn(date.key, now) : [];
@@ -114,4 +126,15 @@ export function slotsOnRequestedEvaluationDay(messages: readonly Message[], offe
   if (context?.body !== offer.body) return [];
   return context.day ? sbcEvaluationOptionsOn(context.day, now)
     : context.slots.filter(slot => sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(slot));
+}
+
+/** O ordinal só vale para a lista completa, na ordem exata enviada pela Alice. */
+export function sbcOptionByPosition(messages: readonly Message[], offer: Message, answer: string, now: Date) {
+  if (!offer.body.startsWith('Para sua avaliação, posso oferecer:\n')) return null;
+  const match = normalize(answer).match(/^(?:pode ser )?(?:a )?(primeira|segunda|terceira) opcao[.!]*$/u);
+  if (!match) return null;
+  const slots = slotsOnRequestedEvaluationDay(messages, offer, now);
+  if (!slots.length || formatEvaluationOptions(slots).body !== offer.body) return null;
+  const selected = slots[['primeira', 'segunda', 'terceira'].indexOf(match[1])];
+  return selected ? selected.slice(0, 10).split('-').reverse().join('/') + ' às ' + selected.slice(11) : null;
 }

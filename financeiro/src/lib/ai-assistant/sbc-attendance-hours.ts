@@ -10,6 +10,13 @@ export const SBC_SHORT_DAYS: Record<string, number> = { "2026-12-05": 12 * 60 + 
 
 /** Data explícita além deste horizonte não vira oferta nem remarcação. */
 export const SBC_SCHEDULING_HORIZON_DAYS = 30;
+export const SBC_JANUARY_OPEN = { since: "2026-12-15", first: SBC_RECESS[0].reopen, until: "2027-01-31" };
+
+export function sbcSchedulingHorizonDays(today: string) {
+  const { since, until } = SBC_JANUARY_OPEN;
+  if (today < since || today > until) return SBC_SCHEDULING_HORIZON_DAYS;
+  return Math.max(SBC_SCHEDULING_HORIZON_DAYS, (Date.parse(until) - Date.parse(today)) / 86_400_000);
+}
 
 export const SBC_ATTENDANCE_HOURS = {
   weekday: { firstMinute: 10 * 60, lastMinute: 20 * 60 },
@@ -41,9 +48,11 @@ export function sbcRecessInstruction(now: Date): string[] {
   const recess = SBC_RECESS.find(({ to }) => to >= today);
   if (!recess) return [];
   return [`RECESSO_SBC. De ${dayMonth(recess.from)} a ${dayMonth(recess.to)} a unidade de São Bernardo não realiza`
-    + ` avaliações e retomamos em ${dayMonth(recess.reopen)}. Não ofereça, confirme nem remarque avaliação nesse`
-    + ` período, mesmo que a cliente peça uma data específica. Se ela pedir, explique o recesso e ofereça somente`
-    + ` dias presentes em HORARIOS_SBC.`];
+    + ` avaliações e retomamos em ${dayMonth(recess.reopen)}. O recesso bloqueia somente as datas das visitas.`
+    + ` Mesmo com a clínica fechada, você pode agendar e reagendar agora para os dias de atendimento, inclusive em janeiro de 2027.`
+    + ` Não peça que a cliente espere a reabertura ou volte a chamar. Ofereça somente opções de HORARIOS_SBC`
+    + ` compatíveis com o pedido. Uma semana é preferência, pergunte pela data e hora se faltarem opções.`
+    + ` Só confirme depois da escolha e do registro pelo CRM.`];
 }
 
 const clock = (minute: number) => `${Math.floor(minute / 60)}h${minute % 60 ? String(minute % 60).padStart(2, "0") : ""}`;

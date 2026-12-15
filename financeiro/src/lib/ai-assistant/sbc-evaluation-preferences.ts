@@ -2,6 +2,7 @@ import { evaluationDayRequestText } from '#lib/ai-assistant/evaluation-reply-seg
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
+import { SBC_JANUARY_OPEN, sbcSchedulingHorizonDays } from '#lib/ai-assistant/sbc-attendance-hours';
 
 type Message = { body: string; fromMe: boolean; type?: string; status: string; timestamp?: Date;
   messageId?: string; respondedByName?: string | null; respondedBy?: string | null; quotedMessageId?: string | null };
@@ -31,11 +32,12 @@ function parsePreference(body: string) {
   return { dates, qualifier: time?.[1] || '', minutes, period: period ? evaluationRequestedPeriod(period) : null };
 }
 
-function resolveDay(value: string, anchor: Date, week: Date | null) {
+function resolveDay(value: string, anchor: Date, week: Date | null, availableSlots?: readonly string[]) {
   const weekday = days.indexOf(value.replace(/[ -]feira$/u, ''));
   const [dayOfMonth, month, year] = value.split('/').map(Number);
   const first = week || anchor;
-  for (let i = 0; i < (week ? 7 : 32); i++) {
+  const horizon = availableSlots ? 32 : Math.max(32, sbcSchedulingHorizonDays(saoPauloDateKey(anchor)) + 1);
+  for (let i = 0; i < (week ? 7 : horizon); i++) {
     const date = new Date(+first + i * dayMs);
     if (weekday >= 0 ? date.getUTCDay() === weekday
       : date.getUTCDate() === dayOfMonth && date.getUTCMonth() + 1 === month && (!year || date.getUTCFullYear() === year)) return date;
@@ -117,12 +119,12 @@ export function sbcEvaluationTimeWindow<T extends Message>(messages: readonly T[
   const week = weekSource?.timestamp ? nextMonday(weekSource.timestamp) : null;
   if (prior && weekSource === prior && !context.includes(prior)) context.unshift(prior);
   if (week && /^(hoje|amanha)$/u.test(dayLabel)) return null;
-  let date = dayLabel === 'hoje' ? anchor : dayLabel === 'amanha' ? new Date(+anchor + dayMs) : resolveDay(dayLabel, anchor, week);
+  let date = dayLabel === 'hoje' ? anchor : dayLabel === 'amanha' ? new Date(+anchor + dayMs) : resolveDay(dayLabel, anchor, week, availableSlots);
   const weekday = days.indexOf(dayLabel.replace(/[ -]feira$/u, ''));
   if (weekday >= 0 && !week) {
     // Se a oferta identificou a segunda de outra semana, o dia por extenso retoma aquela data.
     const offeredDates = [...new Set(prompt.body.match(/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/gu))];
-    const candidates = offeredDates.map(value => resolveDay(value, anchor, null)).filter(candidate => candidate?.getUTCDay() === weekday);
+    const candidates = offeredDates.map(value => resolveDay(value, anchor, null, availableSlots)).filter(candidate => candidate?.getUTCDay() === weekday);
     if (candidates.length > 1) return null;
     if (candidates.length === 1) date = candidates[0];
   }
@@ -184,8 +186,8 @@ export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: 
   }
   if (!hasMultipleDays || !dayRequest || (exact === null && upper === 1440 && lower === 0 && !period)) return null;
   const [, between, from, join, to] = dayRequest.dates;
-  const first = resolveDay(from, dayRequest.anchor, week);
-  const last = to && resolveDay(to, dayRequest.anchor, week);
+  const first = resolveDay(from, dayRequest.anchor, week, availableSlots);
+  const last = to && resolveDay(to, dayRequest.anchor, week, availableSlots);
   if (!first || (to && !last)) return null;
   let dates = [first];
   if (last) {
@@ -211,6 +213,37 @@ export function sbcEvaluationPreferenceOffer(messages: readonly Message[], now: 
     if (slots.length === 3) break;
   }
   if (!slots.length) return { slots, body: 'Nesses dias não encontrei uma opção no horário que você pediu. Prefere manter o horário e procurar outro dia ou verificar outro horário nesses dias?' };
+  return formatEvaluationOptions(slots);
+}
+
+// Semanas completas de atendimento a partir da reabertura. Uma semana é
+// uma preferência, nunca uma escolha de dia ou autorização para reservar.
+export function sbcJanuaryOptions(input: string, now: Date) {
+  const today = saoPauloDateKey(now);
+  const { since, first, until } = SBC_JANUARY_OPEN;
+  if (today < since || today > until) return null;
+  const text = normalize(input).replace(/[,.!?]/gu, ' ').replace(/\s+/gu, ' ').trim()
+    .replace(/^(?:ta otimo|ok|sim|perfeito|otimo) /u, '')
+    .replace(/^(?:(?:eu )?(?:quero|gostaria de|posso|pode|podemos) )?(?:agendar|reagendar|marcar|remarcar)(?: (?:a |minha )?avaliacao)? /u, '')
+    .replace(/^(?:pode ser|prefiro|tem horario|tem vaga|tem disponibilidade) /u, '');
+  const match = text.match(/^(?:(?:pra|para|em|na|no) )?(?:a )?(?:(primeira|segunda|terceira|quarta|ultima|[1-4][aª]?) semana de )?janeiro(?: (?:de )?2027)?(?: (?:de|pela|a) (manha|tarde|noite))?(?: (?:pois|porque) vou viajar)?$/u);
+  if (!match) return null;
+  const [, ordinal, period] = match;
+  const week = !ordinal ? 0 : /^\d/u.test(ordinal) ? Number(ordinal[0]) - 1
+    : ordinal === 'ultima' ? 3 : ['primeira', 'segunda', 'terceira', 'quarta'].indexOf(ordinal);
+  const slots: string[] = [];
+  for (let i = 7 * week; i < (ordinal ? 7 * (week + 1) : 28) && slots.length < 3; i++) {
+    const key = new Date(Date.parse(first) + i * dayMs).toISOString().slice(0, 10);
+    if (key < today) continue;
+    const options = sbcEvaluationOptionsOn(key, now).filter(slot => !period || evaluationSlotPeriod(slot.slice(11)) === evaluationRequestedPeriod(period));
+    if (!options.length) continue;
+    const time = ['10:00', '14:00', '18:00'][slots.length];
+    slots.push(options.find(slot => slot.endsWith(time)) ?? options[0]);
+  }
+  return slots;
+}
+
+export function formatEvaluationOptions(slots: string[]) {
   const lines = slots.map(slot => {
     const [key, time] = slot.split('T');
     const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(key + 'T12:00:00Z'));

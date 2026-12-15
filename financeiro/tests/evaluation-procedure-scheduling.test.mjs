@@ -39,6 +39,21 @@ function request(overrides = {}) {
 }
 beforeEach(() => { existing = null; created = []; updated = []; settingsReads = 0; locked = false; });
 
+test('SBC preserva a visita após uma falta e recusa outra reserva existente', async () => {
+  const db = database();
+  const input = request({ previousNoShowId: 'missed', evaluationProcedure: 'Botox', rejectExistingAppointment: true });
+  db.agendamento.findFirst = async ({ where }) => {
+    assert.ok(locked);
+    assert.deepEqual(where.NOT, { id: 'missed', status: 'nao_compareceu', endTime: { lt: input.startTime } });
+    return existing;
+  };
+  await upsertPipelineEvaluationAppointment(input, db);
+  existing = {id: 'active', status: 'pendente'};
+  await assert.rejects(upsertPipelineEvaluationAppointment(input, db), /Já existe/);
+  assert.equal(created.length, 1);
+  assert.equal(updated.length, 0);
+});
+
 test('nova avaliação elegível exige procedimento explícito antes de criar agenda', async () => {
   await assert.rejects(upsertPipelineEvaluationAppointment(request(), database()), /procedimento de interesse/);
   assert.equal(created.length, 0);

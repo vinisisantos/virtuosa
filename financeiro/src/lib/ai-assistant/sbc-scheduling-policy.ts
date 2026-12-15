@@ -1,7 +1,7 @@
 import { saoPauloDateKey } from "#lib/date-filter";
 import { normalizeWhatsAppMessageStatus } from "#lib/whatsapp/message-status";
 import { chooseOfferedEvaluationSlot } from "#lib/ai-assistant/evaluation-choice-parser";
-import { SBC_SCHEDULING_HORIZON_DAYS, sbcAttendanceHoursOn } from "#lib/ai-assistant/sbc-attendance-hours";
+import { sbcSchedulingHorizonDays, sbcAttendanceHoursOn, sbcRecessOn } from "#lib/ai-assistant/sbc-attendance-hours";
 
 type Message = { body: string; fromMe: boolean; status: string };
 
@@ -22,7 +22,8 @@ export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
   const hours = sbcAttendanceHoursOn(key, date.getUTCDay());
   if (!hours) return [];
   // Data muito à frente não é agenda: a grade aceitava 01/06/2027.
-  if (key > addDays(saoPauloDateKey(now), SBC_SCHEDULING_HORIZON_DAYS)) return [];
+  const today = saoPauloDateKey(now);
+  if (key > addDays(today, sbcSchedulingHorizonDays(today))) return [];
   const slots: string[] = [];
   for (let minute = hours.firstMinute; minute <= hours.lastMinute; minute += 30) {
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -32,8 +33,10 @@ export function sbcEvaluationOptionsOn(key: string, now: Date): string[] {
 }
 
 export function buildSbcEvaluationOptions(now: Date, days = 7): string[] {
-  const first = saoPauloDateKey(now);
-  const count = Math.min(SBC_SCHEDULING_HORIZON_DAYS + 1, Math.max(1, Math.floor(days)));
+  const today = saoPauloDateKey(now);
+  const recess = sbcRecessOn(today) ?? sbcRecessOn(addDays(today, 1));
+  const first = recess && !sbcEvaluationOptionsOn(today, now).length ? recess.reopen : today;
+  const count = Math.min(sbcSchedulingHorizonDays(today) + 1, Math.max(1, Math.floor(days)));
   const slots: string[] = [];
   for (let day = 0; day < count; day += 1) {
     slots.push(...sbcEvaluationOptionsOn(addDays(first, day), now));

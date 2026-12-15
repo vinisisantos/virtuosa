@@ -427,6 +427,28 @@ test("se a geração afirmar reserva sem prova, SBC descarta o texto e pergunta 
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
 });
 
+test("SBC oferece janeiro após duas mensagens sem antecipar a reserva", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    f.state.clock = new Date("2026-12-15T18:10:00Z");
+    f.deps.loadContext = loadAliceAutonomousContext;
+    f.deps.schedule = async () => assert.fail("A cliente só escolheu a semana");
+    f.deps.generate = async () => assert.fail("A grade fornece as opções");
+    await f.pg.exec(`UPDATE "WhatsAppMessage" SET body='Na segunda semana de janeiro pois vou viajar',
+        timestamp='2026-12-15 17:58:32', "createdAt"='2026-12-15 17:58:32' WHERE id='source-a';
+      UPDATE "WhatsAppConversation" SET "lastInboundAt"=(SELECT timestamp FROM "WhatsAppMessage" WHERE id='source-a');
+      INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedByName") VALUES
+      ('prompt','conversation-a','prompt',TRUE,'A avaliação precisa ser presencial. Se quiser, já adianta se tem algum dia em janeiro que fica mais tranquilo para você!', 'read','2026-12-15 17:57:00','Alice'),
+      ('ok','conversation-a','ok',FALSE,'Tá ótimo','read','2026-12-15 17:58:20',NULL);`);
+    const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+    assert.equal(result, "sent", (await f.readTurn()).error);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /11\/01\/2027.*12\/01\/2027/s);
+    assert.doesNotMatch(f.state.sends[0], /reservad|agendad|confirmad|\/12\/2026/i);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
+
 const priorConcern = "Quero tratar o abdômen, devido à gravidez não voltou e também me incomodam os glúteos.";
 const evaluationQuestion = "Posso ir sexta pela manhã pra fazer a avaliação gratuita????";
 const evaluationClock = new Date("2026-12-14T17:14:30.000Z");
