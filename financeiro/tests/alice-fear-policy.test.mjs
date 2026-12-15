@@ -51,3 +51,20 @@ test("medo geral não neutraliza um relato pessoal de dor depois de um procedime
   }
   assert.equal(aliceFearPolicy(prompt("Tenho medo de sentir dor na aplicação")).generalInformationOnly, true);
 });
+
+test("SBC distingue uma resposta à pergunta sobre volume de receio e relato clínico", () => {
+  const history = [{ role: "atendente", text: "Você busca um ganho de volume médio ou grande, mais marcante?" }];
+  const input = text => ({ ...prompt(text, history), CAMPANHA: "Glúteos Perfeitos" });
+  assert.equal(aliceFearPolicy(input("Não muito exagerado")), null);
+  assert.equal(aliceFearPolicy(input("Não quero nada exagerado")), null);
+  assert.equal(aliceFearPolicy(input("Não muito exagerado. Mais pra dá um pouco de volume e contorno")), null);
+  assert.equal(aliceFearPolicy({ ...input("Não muito exagerado"), UNIDADE: "Osasco" }).kind, "result");
+  assert.equal(aliceFearPolicy(prompt("Não muito exagerado")).kind, "result");
+  for (const message of ["Tenho medo de ficar exagerado", "E se ficar exagerado?", "Não muito exagerado, tenho receio", "Ficou muito exagerado"]) {
+    assert.equal(aliceFearPolicy(input(message)).kind, "result", message);
+  }
+  assert.equal(aliceFearPolicy({ ...input("Não muito exagerado"),
+    MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Uso medicação" }, { text: "Não muito exagerado" }] }).requiresHuman, true);
+  assert.equal(aliceFearPolicy({ ...input("Um pouco de volume"),
+    MENSAGENS_RECENTES_SEM_RESPOSTA: [{ text: "Tenho medo de ficar exagerado" }, { text: "Um pouco de volume" }] }).kind, "result");
+});

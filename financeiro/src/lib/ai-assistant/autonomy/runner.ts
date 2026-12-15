@@ -170,6 +170,7 @@ export async function processAliceAutonomousTurn(
   const generationTotals = { inputTokens: 0, outputTokens: 0, generationMs: 0, costMicroUsd: 0,
     cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   let generationUsageRecorded = !turn.generationStartedAt || turn.usageRecorded;
+  let retriedFearFormat = false;
   const recordGenerationMetrics = async (metrics: Omit<AutonomousGeneration,
     "messages" | "needsHuman" | "proposal" | "generationFailure">) => {
     generationTotals.inputTokens += metrics.inputTokens;
@@ -620,6 +621,31 @@ export async function processAliceAutonomousTurn(
       memoryRuntime.guard.appointment = await currentAliceAppointment(memoryRuntime.scope, context.conversation.contact.phone, database);
       let guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
       await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
+      if (guarded.status === "handoff" && guarded.reason === "fear_format" && turn.unit === "SBC"
+        && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
+        // O complemento pode já estar salvo, mesmo que o webhook ainda não tenha substituído este turno.
+        if (!await deps.validate(turn, token, "processing", database)) throw new AliceAutonomyStopped();
+        const retryBudgetMs = deadline - Date.now() - 20_000;
+        if (retryBudgetMs >= 5_000 && !turn.messagesJson && payload.persistMemory !== false && !memory.escalarHumano
+          && !context.handoffReason && memoryRuntime.guard.fear?.kind !== "thinking"
+          && guardAliceTurn(payload, { ...memoryRuntime, guard: { ...memoryRuntime.guard, fear: null } }, 0).status === "ready") {
+          retriedFearFormat = true;
+          const retry = await deps.generate({ ...context, fearFormatRetry: true }, undefined, AbortSignal.timeout(retryBudgetMs));
+          await recordGenerationMetrics(retry);
+          if (!await deps.validate(turn, token, "processing", database)) throw new AliceAutonomyStopped();
+          if (retry.needsHuman || !retry.messages.length || !retry.proposal) {
+            return human("model_requested", retry.generationFailure || "generation_requires_review");
+          }
+          payload = { version: 1, proposal: retry.proposal };
+          guarded = guardAliceTurn(payload, memoryRuntime, 0);
+          await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
+          if (guarded.status === "ready") {
+            const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
+              data: { messagesJson: guarded.payload } });
+            if (!saved.count) return "skipped";
+          }
+        }
+      }
       if (guarded.status === "handoff" && recoverBooking(guarded.reason)) {
         if (!await saveOperationalReply(messages[0])) return "skipped";
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
@@ -669,7 +695,7 @@ export async function processAliceAutonomousTurn(
         if (!aliceAutonomySchedulingTextValid(messages, now(), context.prompt)) return scheduleFailure("retry_invalid", "continuity_invalid");
       } else {
         const retryBudgetMs = deadline - Date.now() - 20_000;
-        if (turn.nextMessageIndex > 0 || turn.firstSentAt || retryBudgetMs < 5_000) {
+        if (retriedFearFormat || turn.nextMessageIndex > 0 || turn.firstSentAt || retryBudgetMs < 5_000) {
           return scheduleFailure("retry_budget");
         }
         if (!await deps.validate(turn, token, "processing", database)) {

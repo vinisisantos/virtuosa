@@ -2,6 +2,7 @@ import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { readAliceContextDialogue } from "@/lib/alice/context-controls";
 import { stripRepeatedPresentation } from "@/lib/alice/presentation-filter";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { isSbcSubtleVolume } from "@/lib/alice/sbc-volume-preference";
 
 export type AliceFearPolicy = { kind: "general" | "reaction" | "needles" | "result" | "health" | "previous_problem" | "thinking";
   requiresHuman: boolean; generalInformationOnly: boolean };
@@ -30,15 +31,20 @@ export function aliceCanResumeGeneralFear(dialogue: readonly { role: string; tex
 export function aliceFearPolicy(input: unknown): AliceFearPolicy | null {
   if (!input || typeof input !== "object" || !isAliceUnit((input as Record<string, unknown>).UNIDADE)) return null;
   const incoming = readAliceContextDialogue(input).filter((item) => item.role === "cliente").map((item) => normalize(item.text));
-  const text = incoming.at(-1) || "";
-  const pending = (input as Record<string, unknown>).MENSAGENS_RECENTES_SEM_RESPOSTA;
-  const current = Array.isArray(pending) && pending.length ? pending.map((item) => normalize(typeof item?.text === "string" ? item.text : "")).join(" ") : text;
+  const latest = incoming.at(-1) || "";
+  const { UNIDADE, CAMPANHA, MENSAGENS_RECENTES_SEM_RESPOSTA: pending } = input as Record<string, unknown>;
+  const unanswered = Array.isArray(pending) && pending.length
+    ? pending.map((item) => normalize(typeof item?.text === "string" ? item.text : "")) : [latest];
+  const current = unanswered.join(" ");
   if (personalHealth.test(current) || reportedPain.test(current)) return { kind: "health", requiresHuman: true, generalInformationOnly: false };
   if (previousProblem.test(current)) return { kind: "previous_problem", requiresHuman: true, generalInformationOnly: false };
-  if (/\b(?:vou pensar|pensar um pouco|pensar melhor|nao quero decidir agora)\b/u.test(text) && incoming.some((item) => fear.test(item))) {
+  const concern = (message: string) => fear.test(message) && !isSbcSubtleVolume(message, UNIDADE, CAMPANHA);
+  if (/\b(?:vou pensar|pensar um pouco|pensar melhor|nao quero decidir agora)\b/u.test(latest) && incoming.some(concern)) {
     return { kind: "thinking", requiresHuman: false, generalInformationOnly: false };
   }
-  if (!fear.test(text)) return null;
+  // Uma preferência discreta não apaga um receio expresso em outra mensagem pendente.
+  const text = isSbcSubtleVolume(latest, UNIDADE, CAMPANHA) ? unanswered.findLast(concern) : latest;
+  if (!text || !fear.test(text)) return null;
   const kind = /agulha|\bdor\b|\bdoi\b/u.test(text) ? "needles" : /reac\w*|rejeic\w*|contraindic\w*/u.test(text) ? "reaction"
     : /exagerad\w*|estranh\w*|artificial|resultado/u.test(text) ? "result" : "general";
   // Só frases gerais e explícitas podem contornar a triagem lexical antiga; nunca histórico de saúde.

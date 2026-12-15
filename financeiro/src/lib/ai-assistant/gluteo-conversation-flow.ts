@@ -2,6 +2,7 @@ import { explicitAliceTopic } from "@/lib/ai-assistant/promotion-validity";
 import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import { readAliceContextDialogue, readAliceContinuityControls } from "@/lib/alice/context-controls";
+import { isSbcSubtleVolume } from "@/lib/alice/sbc-volume-preference";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const volumeQuestion = "Me conta, você busca um ganho de volume médio ou grande, mais marcante?";
@@ -26,13 +27,15 @@ export function sbcGluteoConversationFlow(input: unknown) {
       || /\b(?:nao (?:quero|busco|preciso de) (?:mais )?(?:ganhar |aumentar |aumento de |ganho de )?volume|sem (?:ganho de )?volume)(?:$|[.,!?]|\s+(?:quero|prefiro|e sim|so|apenas|mas))|\b(?:so|apenas|somente) (?:a )?flacidez\b/u.test(text);
   });
   const relevant = clientMessages.slice(correction + 1);
+  const subtle = (text: string) => isSbcSubtleVolume(text, prompt.UNIDADE, campaign);
   const preference = relevant.findLast((item) => {
+    if (subtle(item.text)) return true;
     const text = normalize(item.text);
     return /\b(?:medio|moderado|grande|maior|marcante|discreto|pequeno|sutil|natural)\b/u.test(text)
       && (/\b(?:volum\w*|bumbum|resultado|ganho)\b/u.test(text) || /^(?:quero |prefiro |busco |um |mais |bem )*(?:medio|moderado|grande|maior|marcante|discreto|pequeno|sutil|natural)[.!\s]*$/u.test(text));
   });
   // Uma negação ou dúvida mais recente não confirma a preferência anterior.
-  const volumeKnown = preference ? !/\b(?:nao|nem|talvez|duvida|ou)\b|\?/u.test(normalize(preference.text))
+  const volumeKnown = preference ? subtle(preference.text) || !/\b(?:nao|nem|talvez|duvida|ou)\b|\?/u.test(normalize(preference.text))
     : correction < 0 && Boolean(readAliceContinuityControls(input)?.resultLevelKnown);
   const hasVolumeGoal = Boolean(preference || relevant.some((item) => /\b(?:volum\w*|aument\w*|projecao)\b/u.test(normalize(item.text))));
   const awaitingVolume = dialogue.at(-1)?.role === "atendente" && team.some((item) =>

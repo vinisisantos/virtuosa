@@ -6,7 +6,7 @@ import { aliceFearInstructions } from "@/lib/alice/fear-policy";
 import { aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 
 export type AliceStructuredContext = {
-  scope: AliceMemoryScope; prompt: unknown; contactNames?: readonly string[]; schedulingRetry?: boolean; bookingFollowup?: boolean;
+  scope: AliceMemoryScope; prompt: unknown; contactNames?: readonly string[]; schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingFollowup?: boolean;
 };
 export type AliceStructuredRequestErrorCode = "invalid_scope" | "invalid_context" | "context_too_large";
 
@@ -53,6 +53,7 @@ function structuredRequest(context: AliceStructuredContext, repair: boolean | "w
   const fearInstructions = aliceFearInstructions(pending.length
     ? { ...prompt, CONVERSA: [{ role: "cliente", text: pending.join(" ") }] } : context.prompt);
   if (fearInstructions) request.system += `\n${fearInstructions}`;
+  if (context.fearFormatRetry) request.system += "\nO acolhimento anterior falhou apenas no formato. Responda em uma caixa com três parágrafos curtos separados por linhas em branco, sem emojis. Mantenha a orientação de acolhimento, sem pressão nem garantias.";
   request.system += aliceLocalSchedulingInstructions(scope.unidade, context.schedulingRetry);
   if (context.bookingFollowup) request.system += `\n${bookingFollowupInstruction}`;
   return request;

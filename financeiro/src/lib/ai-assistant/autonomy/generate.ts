@@ -22,7 +22,8 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
   signal?: AbortSignal): Promise<AutonomousGeneration> {
   if (context.memoryRuntime) {
     const generated = await generateAliceStructuredReply({ scope: context.memoryRuntime.scope, prompt: context.prompt,
-      contactNames: context.contactNames, schedulingRetry: context.schedulingRetry, bookingFollowup: context.bookingFollowup }, { fetcher, signal });
+      contactNames: context.contactNames, schedulingRetry: context.schedulingRetry, fearFormatRetry: context.fearFormatRetry,
+      bookingFollowup: context.bookingFollowup }, { fetcher, signal });
     const { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, generationMs, usageRecorded, knownCostMicroUsd } = generated.metrics;
     const metrics = { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens,
       generationMs: Math.ceil(generationMs), usageRecorded, costMicroUsd: knownCostMicroUsd };

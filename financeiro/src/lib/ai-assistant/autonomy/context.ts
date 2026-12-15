@@ -142,7 +142,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
 
 export type LegacyAliceAutonomousContext = NonNullable<Awaited<ReturnType<typeof loadLegacyAliceContext>>>;
 export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRuntime?: AliceMemoryRuntime;
-  schedulingRetry?: boolean; bookingFollowup?: boolean; catalogHistory?: LegacyAliceAutonomousContext["messages"] };
+  schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingFollowup?: boolean; catalogHistory?: LegacyAliceAutonomousContext["messages"] };
 
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,
   now = new Date()): Promise<AliceAutonomousContext | null> {

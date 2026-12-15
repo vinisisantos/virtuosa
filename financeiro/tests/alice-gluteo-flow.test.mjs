@@ -105,3 +105,33 @@ test("a última correção de objetivo ou dúvida corrente prevalece sobre a cam
     assert.equal(sbcGluteoConversationFlow(changed).needsVolumeDiscovery, true);
   }
 });
+
+const askedVolume = team("Me conta, você busca um ganho de volume médio ou grande, mais marcante?");
+const dialogue = [intro, client("Afundamento lateral e volume que não tenho"), askedVolume];
+test("SBC reconhece volume discreto com ou sem complemento e mantém a explicação", () => {
+  for (const parts of [
+    ["Não muito exagerado"], ["Não quero nada exagerado"], ["Um pouco de volume e contorno"],
+    ["Não muito exagerado", "Mais pra dá um pouco de volume e contorno"],
+    ["Não muito exagerado, mais pra dar um pouco de volume e contorno."],
+    ["Quero um pouco de volume, sem exagero"], ["Só um pouquinho de volume"],
+  ]) {
+    const input = prompt([...dialogue, ...parts.map(client)], { MENSAGENS_RECENTES_SEM_RESPOSTA: parts.map(text => ({ text })) });
+    const flow = sbcGluteoConversationFlow(input);
+    assert.equal(flow.volumeKnown, true, parts.join(" / "));
+    assert.equal(flow.needsVolumeDiscovery, false);
+    assert.equal(apply(input).response, premature.response);
+    const { system } = buildClaudeRequest(input);
+    assert.match(system, /já descreveu o volume/);
+    assert.doesNotMatch(system, /ACOLHIMENTO_SEM_PRESSAO|Primeiro pergunte se busca volume/);
+  }
+});
+
+test("preferência discreta em SBC não presume escolha em dúvida, negativa, outro assunto ou outra unidade", () => {
+  for (const text of ["Não quero volume grande", "Não quero um pouco de volume", "Um pouco de volume?", "Talvez um pouco de volume", "Não quero volume. Só flacidez"]) {
+    assert.equal(sbcGluteoConversationFlow(prompt([...dialogue, client(text)])).volumeKnown, false, text);
+  }
+  const parts = [...dialogue, client("Não muito exagerado"), client("Mais pra dá um pouco de volume e contorno")];
+  assert.equal(sbcGluteoConversationFlow(prompt(parts, { UNIDADE: "Osasco" })).volumeKnown, false);
+  assert.equal(sbcGluteoConversationFlow(prompt([...parts, client("Não quero volume, só flacidez")])).needsVolumeDiscovery, false);
+  assert.equal(sbcGluteoConversationFlow(prompt([...parts, client("Talvez volume grande")])).volumeKnown, false);
+});

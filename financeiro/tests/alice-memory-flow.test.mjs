@@ -510,3 +510,81 @@ test("triagem e pedido juntos em SBC priorizam o dia sem perder a revisão nem p
     } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
   }
 });
+
+test("SBC revalida mensagem e corrige somente formato uma vez antes de enviar", async t => {
+  const flattened = fearReply.replaceAll("\n\n", " ");
+  for (const [scenario, expected, calls, error] of [
+    ["corrigido", "sent", 2, null],
+    ["formato repetido", "needs_human", 2, "fear_format"],
+    ["garantia na correção", "needs_human", 2, "fear_unsafe_claim"],
+    ["pressão inicial", "needs_human", 1, "fear_pressure"],
+    ["complemento na primeira geração", "skipped", 1, null],
+    ["complemento na correção", "skipped", 2, null],
+    ["manual durante a correção", "skipped", 2, "human_takeover"],
+    ["erro de estrutura na correção", "needs_human", 2, "invalid_output"],
+  ]) await t.test(scenario, async () => {
+    enableMemory();
+    const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+    try {
+      await f.pg.query(`UPDATE "WhatsAppMessage" SET body='Tenho medo de ficar exagerado' WHERE id='source-a'`);
+      const generate = (context, _, signal) => generateAliceAutonomousReply(context, async (_url, options) => {
+        const attempt = ++f.state.generations;
+        if (scenario.startsWith("complemento") && attempt === calls) {
+          await f.pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp)
+            VALUES ('next','conversation-a','next',FALSE,'Mais pra dar um pouco de volume e contorno','received',$1)`, [f.state.clock]);
+        }
+        if (attempt > 1) {
+          assert.match(options.body, /CORRECAO_DE_FORMATO/);
+          if (scenario === "manual durante a correção") await pauseAliceForHuman("conversation-a", f.adapter);
+          if (scenario === "erro de estrutura na correção") return providerResponse("invalido");
+        }
+        const text = scenario === "pressão inicial" ? "Vale aproveitar enquanto a condição estiver disponível."
+          : attempt === 1 || scenario === "formato repetido" || scenario === "complemento na correção" ? flattened
+          : scenario === "garantia na correção" ? fearReply + " Não tem risco." : fearReply;
+        return providerResponse(structuredOutput({ resposta: [text] }));
+      }, signal);
+      const status = await processAliceAutonomousTurn(f.claim, {}, { ...f.deps, loadContext: loadAliceAutonomousContext, generate });
+      assert.equal(status, expected);
+      assert.equal(f.state.generations, calls);
+      assert.deepEqual(f.state.sends, expected === "sent" ? [fearReply] : []);
+      const saved = await f.readTurn();
+      assert.equal(saved.inputTokens, 100 * calls);
+      if (error) assert.equal(saved.error, error);
+      if (scenario.startsWith("complemento")) {
+        assert.equal((await f.readChat()).aiMode, "agent");
+        assert.equal(f.state.handoffs.length, 0);
+      }
+      if (scenario.startsWith("manual")) assert.equal((await f.readChat()).aiMode, "manual");
+    } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+  });
+});
+
+test("SBC responde ao objetivo discreto em duas mensagens sem repetir a pergunta de volume", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    await f.pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedByName") VALUES
+      ('ad','conversation-a','ad',FALSE,'Olá! Eu vim pelo GLÚTEOS PERFEITOS, gostaria de saber mais sobre isso.','received',$1::timestamp - interval '10 hours',NULL),
+      ('intro','conversation-a','intro',TRUE,'Olá! Sou a Alice, da Clínica Virtuosa. O que mais te incomoda?','read',$1::timestamp - interval '9 hours','Alice'),
+      ('goal','conversation-a','goal',FALSE,'Afundamento lateral e volume que não tenho','received',$1::timestamp - interval '10 minutes',NULL),
+      ('level','conversation-a','level',TRUE,'Você busca um ganho de volume médio ou grande, mais marcante?','read',$1::timestamp - interval '9 minutes','Alice'),
+      ('part','conversation-a','part',FALSE,'Não muito exagerado','received',$1::timestamp - interval '45 seconds',NULL)`, [f.state.clock]);
+    await f.pg.query(`UPDATE "WhatsAppMessage" SET body='Mais pra dá um pouco de volume e contorno' WHERE id='source-a'`);
+    f.adapter.client.findMany = async () => [{ phone: "5511900001234", campaignName: "Glúteo Perfeito" }];
+    let promptSent = "";
+    const answer = "Entendi, você busca um pouco de volume e contorno, com um efeito discreto. Quer que eu confira os horários para uma avaliação gratuita?";
+    const generate = (context, _, signal) => generateAliceAutonomousReply(context, async (_url, options) => {
+      f.state.generations++;
+      promptSent = options.body;
+      return providerResponse(structuredOutput({ resposta: [answer], memoria: { resumo: "Preferência discreta.", nivelResultado: "NATURAL" } }));
+    }, signal);
+    const result = await processAliceAutonomousTurn(f.claim, {}, { ...f.deps, loadContext: loadAliceAutonomousContext, generate });
+    assert.equal(result, "sent");
+    assert.match(promptSent, /já descreveu o volume desejado/);
+    assert.doesNotMatch(promptSent, /ACOLHIMENTO_SEM_PRESSAO/);
+    assert.deepEqual(f.state.sends, [answer]);
+    assert.equal(f.state.generations, 1);
+    assert.equal((await f.readChat()).aiMode, "agent");
+    assert.equal((await getOrCreateMemory(scopeOf(f), {}, f.adapter)).nivelResultado, "NATURAL");
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});

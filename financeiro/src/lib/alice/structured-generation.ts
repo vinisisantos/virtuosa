@@ -63,7 +63,8 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
   const signal = dependencies.signal ? AbortSignal.any([timeout, dependencies.signal]) : timeout;
   const fetcher = dependencies.fetcher ?? fetch;
 
-  for (const repair of [false, true]) {
+  // Uma correção do acolhimento já é a última tentativa, mesmo se o novo JSON for inválido.
+  for (const repair of context.fearFormatRetry ? [true] : [false, true]) {
     // A correção inclui instruções extras e pode exceder o limite mesmo quando a primeira tentativa cabe.
     let payload: string;
     try {
@@ -126,13 +127,13 @@ export async function generateAliceStructuredReply(context: AliceStructuredConte
         const proposal = aliceStructuredOutputSchema.parse({ ...parsed.data, resposta: splitAliceMessageParts(parsed.data.resposta) });
         return { status: "draft", proposal, metrics: snapshot() };
       } catch {
-        if (metrics.attempts === 2) return handoff("invalid_output");
+        if (repair) return handoff("invalid_output");
         if (GENERATION_BUDGET_MS - elapsed() < MIN_REPAIR_BUDGET_MS) return handoff("deadline");
         continue;
       }
     }
     // Não ecoar saída inválida em instruções. Só formato concluído pode gastar uma correção adicional.
-    if (metrics.attempts === 2) return handoff("invalid_output");
+    if (repair) return handoff("invalid_output");
     if (GENERATION_BUDGET_MS - elapsed() < MIN_REPAIR_BUDGET_MS) return handoff("deadline");
   }
   return handoff("invalid_output");
