@@ -11,13 +11,37 @@ export function evaluationGroupConfirmationSourcePredicate(params: {
   clientPhone: string | null;
   config: EvaluationGroupConfig;
 }) {
-  const { config } = params;
-  const scope = getEvaluationGroupUnitConfigByInstance(config.instanceId);
-  if (!scope) return Prisma.sql`false`;
-  const startTime = params.startTime.toISOString();
   const phoneKey = params.clientPhone && /^[+\d ().-]+$/.test(params.clientPhone)
     && /^(55)?[1-9]\d{9,10}$/.test(params.clientPhone.replace(/\D/g, ""))
     ? phoneLookupKey(params.clientPhone) : null;
+  return approvedSource({ ...params, startTime: params.startTime.toISOString(), phoneKey });
+}
+
+// A mesma regra do aviso individual, aplicada ao lote da agenda (alias a).
+export function evaluationGroupAgendaSourcePredicate(config: EvaluationGroupConfig, rescheduled: Prisma.Sql) {
+  return approvedSource({
+    config,
+    rescheduled,
+    appointmentId: Prisma.sql`a.id`,
+    appointmentCreatedAt: Prisma.sql`a."createdAt"`,
+    startTime: Prisma.sql`to_char(a."startTime", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+    phoneKey: Prisma.sql`CASE WHEN a."clientPhone" ~ '^[0-9+ ().-]+$'
+      AND regexp_replace(a."clientPhone", '[^0-9]', '', 'g') ~ '^(55)?[1-9][0-9]{9,10}$'
+      THEN ${normalizedPhoneKeySql(Prisma.sql`a."clientPhone"`)} END`,
+  });
+}
+
+function approvedSource(params: {
+  config: EvaluationGroupConfig;
+  rescheduled?: Prisma.Sql;
+  appointmentId: string | Prisma.Sql;
+  appointmentCreatedAt: Date | Prisma.Sql;
+  startTime: string | Prisma.Sql;
+  phoneKey: string | null | Prisma.Sql;
+}) {
+  const { config, startTime, phoneKey } = params;
+  const scope = getEvaluationGroupUnitConfigByInstance(config.instanceId);
+  if (!scope) return Prisma.sql`false`;
   const brazilianPhonePattern = "^(55)?[1-9][0-9]{9,10}$";
 
   // O aviso inicial continua sendo a prova do piloto. Sem ele, somente uma
@@ -32,7 +56,7 @@ export function evaluationGroupConfirmationSourcePredicate(params: {
       AND original."instanceId" = ${config.instanceId} AND original."groupJid" = ${config.groupJid}
       AND original."configActivatedAt" = ${new Date(config.activatedAt)}
       AND original."appointmentCreatedAt" = ${params.appointmentCreatedAt}
-  ) ELSE (
+  ) ELSE ${params.rescheduled ?? Prisma.sql`false`} OR (
     SELECT count(*) = 1 AND bool_and(COALESCE(
       source."triggerData"->>'topic' = 'AGENDA'
       AND source."triggerData"->>'action' = ${EVALUATION_CONFIRMATION_REQUEST_AUTOMATION_TRIGGER}

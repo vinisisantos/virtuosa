@@ -1,3 +1,4 @@
+import { groupNoticeAvailableAt } from "@/lib/whatsapp/evaluation-group-digest-window";
 import { randomUUID } from "node:crypto";
 import { enqueueEvaluationGroupReschedule } from "@/lib/whatsapp/evaluation-group-reschedule";
 import { Prisma } from "@prisma/client";
@@ -65,7 +66,7 @@ async function enqueueStatusNotice(database: Database, params: Params, eventType
     create: { id, appointmentId: appointment.id, eventType, eventKey,
       instanceId: config.instanceId, groupJid: config.groupJid, groupName: config.groupName,
       configActivatedAt: new Date(config.activatedAt), clientName, clientPhone, evaluationProcedure,
-      startTime: appointment.startTime, appointmentCreatedAt: appointment.createdAt, availableAt: now, createdAt: now },
+      startTime: appointment.startTime, appointmentCreatedAt: appointment.createdAt, availableAt: groupNoticeAvailableAt(appointment, now), createdAt: now },
     // Uma ocorrência já registrada, inclusive incerta, nunca é reaberta por outra transição.
     update: {}, select: { id: true, state: true },
   });

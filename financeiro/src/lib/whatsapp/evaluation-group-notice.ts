@@ -1,4 +1,7 @@
+import { groupNoticeAvailableAt, digestForNotice } from "@/lib/whatsapp/evaluation-group-digest-window";
 import { randomUUID } from "node:crypto";
+import { processSbcEvaluationDigest } from "@/lib/whatsapp/evaluation-group-digest";
+import { prepareGroupDelivery } from "@/lib/whatsapp/evaluation-group-delivery";
 import { Prisma, type WhatsAppEvaluationGroupNotice } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { evaluationGroupConfirmationSourcePredicate, evaluationGroupRescheduleSourcePredicate } from "@/lib/whatsapp/evaluation-group-confirmation-source";
@@ -6,7 +9,6 @@ import {
   EVALUATION_GROUP_UNIT_CONFIGS,
   getEvaluationGroupUnitConfig,
   getEvaluationGroupUnitConfigByInstance,
-  isEvaluationGroupJid,
   parseEvaluationGroupConfig,
 } from "@/lib/whatsapp/evaluation-group-notice-config";
 
@@ -56,7 +58,7 @@ export async function enqueueEvaluationGroupNotice(
       ...snapshot,
       startTime: appointment.startTime,
       appointmentCreatedAt: appointment.createdAt,
-      availableAt: now,
+      availableAt: groupNoticeAvailableAt(appointment, now),
     },
     // Repetir a transação não reabre nem substitui o primeiro aviso.
     update: {},
@@ -178,6 +180,28 @@ export async function dispatchEvaluationGroupNotice(
       || notice.createdAt < new Date(config.reschedulesActivatedAt))) {
       return finish("cancelled", "Aviso de reagendamento fora do período habilitado.");
     }
+    const digest = digestForNotice(scope.unit, notice, now);
+    if (digest) {
+      if (now < digest.opening) {
+        await database.whatsAppEvaluationGroupNotice.updateMany({
+          where: { id, claimToken, state: "processing" },
+          data: { state: "queued", availableAt: digest.opening, claimToken: null, claimedAt: null, attempts: 0 },
+        });
+        return { status: "queued" };
+      }
+      const result = await processSbcEvaluationDigest({ ...options, database, approvedSetting: setting!.value, notice });
+      if (result.status === "retry") throw new Error("PRE_SEND_UNAVAILABLE");
+      if (result.status === "skipped") return finish("cancelled", "Evento sem alteração aplicável ao resumo diário do grupo.");
+      if (result.status === "uncertain" || (result.status === "unchanged" && !result.providerId)) {
+        return finish("uncertain", "Resumo sem comprovante de envio. Conferir no grupo antes de qualquer reenvio.");
+      }
+      await database.whatsAppEvaluationGroupNotice.updateMany({
+        where: { id, claimToken, state: "processing" },
+        data: { state: "submitted", sendStartedAt: now, submittedAt: currentTime(), providerMessageId: result.providerId,
+          claimToken: null, claimedAt: null, lastError: null },
+      });
+      return { status: "submitted" };
+    }
     const appointment = await database.agendamento.findUnique({
       where: { id: notice.appointmentId },
       select: { id: true, clientName: true, clientPhone: true, procedimento: true, evaluationProcedure: true,
@@ -194,12 +218,8 @@ export async function dispatchEvaluationGroupNotice(
       return finish("cancelled", "Instância fora do escopo aprovado.");
     }
     if (instance.status !== "connected") throw new Error("PRE_SEND_UNAVAILABLE");
-    const url = (process.env.EVOLUTION_API_URL || "").replace(/\/+$/, "");
-    const apiKey = process.env.EVOLUTION_API_KEY || "";
-    if (!url || !apiKey || !isEvaluationGroupJid(notice.groupJid)) throw new Error("PRE_SEND_UNAVAILABLE");
+    const send = prepareGroupDelivery(instance.name, notice.groupJid, options);
     const sendAt = currentTime();
-    const remainingMs = options.deadlineMs === undefined ? 8_000 : options.deadlineMs - Date.now();
-    if (remainingMs < 1_000) throw new Error("PRE_SEND_UNAVAILABLE");
 
     // O fence persiste ANTES do HTTP e revalida os dados crus da agenda e a configuração.
     // Após ele, nem timeout, crash nem resposta sem ID autorizam um segundo envio.
@@ -231,25 +251,16 @@ export async function dispatchEvaluationGroupNotice(
     if (fenced !== 1) return finish("cancelled", "Dados ou configuração alterados durante a preparação do envio.");
     sendingStarted = true;
 
-    const httpTimeoutMs = Math.min(8_000, options.deadlineMs === undefined ? 8_000 : options.deadlineMs - Date.now());
-    if (httpTimeoutMs < 1_000) {
+    const delivery = await send(buildEvaluationGroupNoticeMessage(notice));
+    if (delivery.status === "expired") {
       return finish("cancelled", "Prazo de processamento encerrado antes de chamar o provedor. Nenhum envio iniciado.");
     }
-
-    const response = await (options.fetcher ?? fetch)(`${url}/message/sendText/${encodeURIComponent(instance.name)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: apiKey },
-      body: JSON.stringify({ number: notice.groupJid, text: buildEvaluationGroupNoticeMessage(notice) }),
-      signal: AbortSignal.timeout(httpTimeoutMs),
-    });
-    const payload = await response.json().catch(() => null);
-    const providerId = payload?.key?.id ?? payload?.id;
-    if (!response.ok || typeof providerId !== "string" || !providerId.trim()) {
+    if (delivery.status === "uncertain") {
       return finish("uncertain", "O provedor não confirmou o aceite com identificador. Conferir no WhatsApp; não reenviar automaticamente.");
     }
     await database.whatsAppEvaluationGroupNotice.updateMany({
       where: { id, claimToken, state: "sending" },
-      data: { state: "submitted", providerMessageId: providerId.trim(), submittedAt: currentTime(),
+      data: { state: "submitted", providerMessageId: delivery.providerId, submittedAt: currentTime(),
         claimToken: null, claimedAt: null, lastError: null },
     });
     return { status: "submitted" };

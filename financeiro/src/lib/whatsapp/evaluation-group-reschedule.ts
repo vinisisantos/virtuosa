@@ -1,3 +1,4 @@
+import { groupNoticeAvailableAt } from "@/lib/whatsapp/evaluation-group-digest-window";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { normalizeAppointmentClientName } from "@/lib/appointment-client-name";
@@ -48,7 +49,7 @@ export async function enqueueEvaluationGroupReschedule(database: Database, param
     create: { id, appointmentId: appointment.id, eventType: "rescheduled", eventKey, previousStartTime,
       instanceId: config.instanceId, groupJid: config.groupJid, groupName: config.groupName,
       configActivatedAt: new Date(config.activatedAt), ...snapshot, startTime: appointment.startTime,
-      appointmentCreatedAt: appointment.createdAt, availableAt: now, createdAt: now },
+      appointmentCreatedAt: appointment.createdAt, availableAt: groupNoticeAvailableAt(appointment, now, previousStartTime), createdAt: now },
     update: {}, select: { id: true, state: true },
   });
   return { status: notice.id === id ? "queued" : "already_recorded", noticeId: notice.id, state: notice.state };
