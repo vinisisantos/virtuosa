@@ -5,12 +5,16 @@ import { saoPauloDateKey } from "#lib/date-filter";
  * sem esta tabela a Alice ofertava 21 horários no Natal e 21 no Ano Novo.
  * Datas já passadas podem ser removidas sem mudar comportamento.
  */
-export const SBC_RECESS = [{ from: "2026-12-24", to: "2027-01-03", reopen: "2027-01-04" }] as const;
+const SBC_NEW_YEAR_RECESS = { from: "2026-12-31", to: "2027-01-03", reopen: "2027-01-04" } as const;
+export const SBC_RECESS = [
+  { from: "2026-12-24", to: "2026-12-25", reopen: "2026-12-26" },
+  SBC_NEW_YEAR_RECESS,
+] as const;
 export const SBC_SHORT_DAYS: Record<string, number> = { "2026-12-05": 12 * 60 + 30 };
 
 /** Data explícita além deste horizonte não vira oferta nem remarcação. */
 export const SBC_SCHEDULING_HORIZON_DAYS = 30;
-export const SBC_JANUARY_OPEN = { since: "2026-12-15", first: SBC_RECESS[0].reopen, until: "2027-01-31" };
+export const SBC_JANUARY_OPEN = { since: "2026-12-15", first: SBC_NEW_YEAR_RECESS.reopen, until: "2027-01-31" };
 
 export function sbcSchedulingHorizonDays(today: string) {
   const { since, until } = SBC_JANUARY_OPEN;
@@ -45,10 +49,12 @@ const dayMonth = (key: string) => `${key.slice(8)}/${key.slice(5, 7)}`;
 /** O recesso só entra no prompt enquanto existe; depois dele a frase sai sozinha. */
 export function sbcRecessInstruction(now: Date): string[] {
   const today = saoPauloDateKey(now);
-  const recess = SBC_RECESS.find(({ to }) => to >= today);
-  if (!recess) return [];
-  return [`RECESSO_SBC. De ${dayMonth(recess.from)} a ${dayMonth(recess.to)} a unidade de São Bernardo não realiza`
-    + ` avaliações e retomamos em ${dayMonth(recess.reopen)}. O recesso bloqueia somente as datas das visitas.`
+  const closures = SBC_RECESS.filter(({ to }) => to >= today)
+    .map(({ from, to, reopen }) => `de ${dayMonth(from)} a ${dayMonth(to)} (retomamos em ${dayMonth(reopen)})`);
+  if (!closures.length) return [];
+  return [`RECESSO_SBC. São Bernardo não realiza avaliações ${closures.join(" e ")}.`
+    + ` Nas demais datas, ofereça avaliações na grade normal, inclusive entre os recessos.`
+    + ` Se a data pedida estiver fechada, explique em uma mensagem separada da oferta de alternativas.`
     + ` Mesmo com a clínica fechada, você pode agendar e reagendar agora para os dias de atendimento, inclusive em janeiro de 2027.`
     + ` Não peça que a cliente espere a reabertura ou volte a chamar. Ofereça somente opções de HORARIOS_SBC`
     + ` compatíveis com o pedido. Uma semana é preferência, pergunte pela data e hora se faltarem opções.`

@@ -21,7 +21,12 @@ test("SBC já agenda janeiro inteiro e continua a oferecer avaliações durante 
   assert.deepEqual(sbcEvaluationOptionsOn("2027-01-31", today), []);
   assert.deepEqual(sbcEvaluationOptionsOn("2027-02-01", today), []);
   assert.deepEqual(sbcEvaluationOptionsOn("2027-04-05", today), []);
-  for (const when of ["2026-12-23T20:01", "2026-12-24T12:00", "2026-12-31T23:51","2027-01-03T09:00"]) {
+  for (const when of ["2026-12-23T20:01", "2026-12-24T12:00", "2026-12-25T23:59"]) {
+    const grid = buildSbcEvaluationOptions(new Date(when + ":00-03:00"));
+    assert.equal(grid[0], "2026-12-26T08:00");
+    assert.equal(grid.at(-1), "2026-12-30T20:00");
+  }
+  for (const when of ["2026-12-30T20:01", "2026-12-31T23:51", "2027-01-03T09:00"]) {
     const clock = new Date(when + ":00-03:00");
     const grid = buildSbcEvaluationOptions(clock);
     assert.equal(grid[0], "2027-01-04T10:00");
@@ -50,20 +55,45 @@ test("segunda semana de janeiro é uma preferência, sem agendar uma segunda de 
   assert.deepEqual(reschedule.slots,options.slots);
 });
 
-test("o recesso de fim de ano fecha a grade", () => {
-  // Último atendimento 23/12, reabertura 04/01. Sem calendário a grade semanal
-  // ofertava 21 horários no Natal e 21 no Ano Novo.
-  assert.ok(sbcEvaluationOptionsOn("2026-12-23", now).length > 0);
-  for (const key of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01", "2027-01-02"]) {
+test("SBC atende entre Natal e Ano Novo na grade normal de cada dia", () => {
+  const times = key => sbcEvaluationOptionsOn(key, today).map(slot => slot.slice(11));
+  assert.deepEqual(times("2026-12-26"), times("2026-12-19"));
+  assert.equal(times("2026-12-26").length, 11);
+  for (const key of ["2026-12-28", "2026-12-29", "2026-12-30"]) {
+    assert.deepEqual(times(key), times("2026-12-23"), key);
+    assert.equal(times(key).length, 21);
+  }
+  assert.deepEqual(times("2026-12-27"), []); // Domingo
+  assert.equal(sbcRecessOn("2026-12-27"), null);
+  for (const key of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"]) {
     assert.deepEqual(sbcEvaluationOptionsOn(key, now), [], key);
     assert.ok(sbcRecessOn(key), key);
   }
   assert.ok(sbcEvaluationOptionsOn("2027-01-04", now).length > 0);
   assert.equal(sbcRecessOn("2027-01-04"), null);
 
-  // A oferta de sete dias feita em 22/12 só alcança 22 e 23.
   const slots = buildSbcEvaluationOptions(new Date("2026-12-22T09:00:00-03:00"));
-  assert.deepEqual([...new Set(slots.map(slot => slot.slice(0, 10)))], ["2026-12-22", "2026-12-23"]);
+  assert.deepEqual([...new Set(slots.map(slot => slot.slice(0, 10)))],
+    ["2026-12-22", "2026-12-23", "2026-12-26", "2026-12-28"]);
+
+  // Pedido fora dos sete dias da oferta padrão, seguido da escolha da cliente.
+  const question = message(1, "Qual dia e período ficam melhores para você fazer sua avaliação?", true);
+  for (const day of [26, 28, 29, 30]) {
+    const request = [question, message(2, day + "/12")];
+    const offer = sbcRequestedEvaluationOffer(request, today);
+    const first = day === 26 ? "08:00" : "10:00";
+    assert.equal(offer?.slots[0], "2026-12-" + day + "T" + first);
+    assert.equal(aliceAutonomySchedulingFailure([offer.body], today,
+      { UNIDADE: "SBC", HORARIOS_SBC: buildSbcEvaluationOptions(today) }, offer.slots), null);
+    const choice = selectSbcSchedulingExchange([...request, message(3, offer.body, true), message(4, first)],
+      today, { allowDirectRequest: true });
+    assert.equal(choice?.slot, offer.slots[0]);
+  }
+  for (const day of [24, 25, 27, 31]) {
+    assert.equal(sbcRequestedEvaluationOffer([question, message(2, day + "/12")], today), null);
+    assert.ok(!selectSbcSchedulingExchange([question, message(2, "Pode agendar dia " + day + "/12 às 11h")],
+      today, { allowDirectRequest: true })?.slot);
+  }
 });
 
 test("data além do horizonte não vira agenda", () => {
@@ -85,18 +115,25 @@ test("expediente reduzido encurta o dia sem fechá-lo", () => {
 });
 
 test("a remarcação não aceita dia de recesso nem data remota", () => {
-  for (const texto of ["Pode remarcar para 25/12 as 10h", "pode ser 28/12 as 15h", "quero 01/06/2027 as 11h"]) {
+  for (const texto of ["Pode remarcar para 24/12 as 10h", "Pode remarcar para 25/12 as 10h",
+    "pode ser 31/12 as 15h", "quero 01/06/2027 as 11h"]) {
     const escolha = rescheduleOptions(texto, [], now);
     assert.equal(escolha.chosen, false, texto);
     assert.deepEqual(escolha.slots, [], texto);
   }
   // Um dia aberto antes do recesso continua fechando a escolha.
   assert.equal(rescheduleOptions("Pode remarcar para 23/12 as 10h", [], now).chosen, true);
+  assert.equal(rescheduleOptions("pode ser 28/12 as 15h", [], now).chosen, true);
 });
 
 test("o recesso entra no prompt e sai sozinho depois dele", () => {
   const [aviso] = sbcRecessInstruction(now);
-  assert.match(aviso, /De 24\/12 a 03\/01/);
+  assert.match(aviso, /de 24\/12 a 25\/12/i);
+  assert.match(aviso, /retomamos em 26\/12/);
+  assert.match(aviso, /de 31\/12 a 03\/01/i);
   assert.match(aviso, /retomamos em 04\/01/);
+  const [aposNatal] = sbcRecessInstruction(new Date("2026-12-26T00:00:00-03:00"));
+  assert.doesNotMatch(aposNatal, /24\/12/);
+  assert.match(aposNatal, /de 31\/12 a 03\/01/i);
   assert.deepEqual(sbcRecessInstruction(new Date("2027-01-04T09:00:00-03:00")), []);
 });
