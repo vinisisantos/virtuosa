@@ -71,3 +71,11 @@ test("áudio novo invalida a sequência mesmo que a última mensagem de texto co
   assert.equal((await (await route.GET(req("GET"))).json()).draft, null);
   assert.equal((await route.PATCH(req("PATCH", { conversationId: "conversation", action: "use", draftId: "draft", draftVersion: 2, provider: "claude" }))).status, 409);
 });
+
+test("sugestão antiga com outra unidade no complemento não reaparece nem pode ser inserida", async () => {
+  state.draft.usage.comparison.claude.messages[1] = "Você prefere Osasco?";
+  assert.equal((await (await route.GET(req("GET"))).json()).draft, null);
+  const result = await route.PATCH(req("PATCH", { conversationId: "conversation", action: "use", draftId: "draft", provider: "claude" }));
+  assert.equal(result.status, 409);
+  assert.equal(state.draft.status, "active");
+});

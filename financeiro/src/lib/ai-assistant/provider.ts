@@ -1,5 +1,6 @@
 import { isOsascoFacialOffer } from "../facial-osasco.ts";
 import { isAliceUnit } from "#lib/ai-assistant/scope";
+import { aliceMentionsOtherUnit, aliceUnitReply, promptAsksAboutOtherUnit } from "#lib/ai-assistant/unit-conversation";
 import { createHmac, randomUUID } from "node:crypto";
 import { AI_ASSISTANT_MODEL, AiAssistantError } from "@/lib/ai-assistant/policy";
 import { sbcGluteoConversationFlow, sbcGluteoFlowInstructions } from "@/lib/ai-assistant/gluteo-conversation-flow";
@@ -15,6 +16,7 @@ import { SBC_OUT_OF_HOURS_INSTRUCTIONS, sbcRecessInstruction } from "@/lib/ai-as
 export type AiAssistantUsage = { input: number; output: number };
 
 export type AiAssistantGeneration = {
+  unitRedirect?: true;
   response: string;
   messages: string[];
   confidence: "high" | "medium" | "low";
@@ -62,7 +64,14 @@ export function parseGeneration(value: unknown): AiAssistantGeneration {
 export function normalizeAiAssistantMessageLayout(value: AiAssistantGeneration, allowSeparateMessages: boolean, input?: unknown, preserveComplements = false): AiAssistantGeneration {
   // Acolhimento não pode ser substituído por urgência promocional ou descoberta de volume.
   const result = aliceFearPolicy(input) ? value : applyAiAssistantMessageLayout(applySbcPromotionValidity(value, input), allowSeparateMessages, input, preserveComplements);
-  if (!input || typeof input !== "object" || !isAliceUnit((input as Record<string, unknown>).UNIDADE)) return result;
+  if (!input || typeof input !== "object") return result;
+  const prompt = input as Record<string, unknown>;
+  const unit = prompt.UNIDADE;
+  if (!isAliceUnit(unit)) return result;
+  if (aliceMentionsOtherUnit(unit, result.messages) || promptAsksAboutOtherUnit(prompt)) {
+    const response = aliceUnitReply(unit, prompt);
+    return { ...result, response, messages: [response], unitRedirect: true };
+  }
   const messages = result.messages.map((message) => formatAliceResponse(message));
   return { ...result, response: messages[0], messages };
 }
@@ -179,6 +188,7 @@ export function buildAliceAssistantRequest(input: unknown, contactNames?: readon
         "Use os valores das exceções de SBC e da oferta equivalente em knowledge/prices.md com prioridade sobre preços gerais e históricos. BASE_ALICE.catalogoAvulso traz preços de tabela em reais para os serviços indicados; só use para o serviço avulso correspondente quando não houver preço específico na ficha. Diferencie avulso de promoção e não deduza descontos ou combinações. Endereço, agenda, profissionais e regras operacionais são de Osasco.",
       ] : []),
       ...(isAliceUnit(conversationInput.UNIDADE) ? [
+        "A unidade deste chat já está definida por UNIDADE. Fale exclusivamente dela, mesmo se o histórico, uma campanha ou uma ficha interna mencionar outra. Nunca pergunte qual unidade a pessoa prefere, cite nome, sigla, existência, endereço, mapa, equipe, preços ou agenda de outra unidade, compare ou ofereça transferência. Se a pessoa pedir informações de outra unidade, responda sem repetir o nome solicitado: “" + aliceUnitReply(conversationInput.UNIDADE) + "” Se apenas disser onde mora, responda à dúvida normalmente sem repetir a cidade.",
         { contextual: sbcPromotionValidityInstructions(input) },
         "FORMATO_LEGIVEL_SBC. Mantenha a explicação útil e completa, sem encurtá-la só para parecer conversa de WhatsApp. Separe assuntos em parágrafos curtos com uma linha em branco: explicação, condições relevantes e pergunta final. Use em geral uma ou duas frases por parágrafo, sem transformar cada frase em um envio separado. Não entregue explicações longas em um único bloco. Não use travessão, traço duplo ou barra vertical como separador decorativo de ideias; prefira ponto, vírgula e parágrafos. Preserve hífens legítimos, preços, datas e horários.",
         "PADRAO_DE_ATENDIMENTO_SBC, válido para todos os procedimentos ativos. Recepção institucional automática não é apresentação pessoal da Alice. Se ela ainda não se apresentou nas mensagens enviadas, apresente-a como atendente da Virtuosa, que dará seguimento ao atendimento; retorne a apresentação em uma mensagem separada da próxima pergunta ou resposta. Não repita apresentação enviada nem use apenas um rascunho como evidência de envio.",

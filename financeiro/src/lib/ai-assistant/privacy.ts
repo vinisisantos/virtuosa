@@ -12,7 +12,7 @@ export function resolveAiAssistantContactName(value: string | null | undefined) 
   if (/^(?:sem nome|nome desconhecido|contato desconhecido)$/.test(normalizedComparable)) return null;
   const firstName = normalized.match(/^\p{L}[\p{L}\p{M}'’.\-]*/u)?.[0]?.replace(/[.]+$/g, "") || "";
   const comparable = firstName.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-  if (/^(?:cliente|contato|desconhecid[oa]|unknown|numero|telefone|lid)$/.test(comparable)) return null;
+  if (/^(?:cliente|contato|desconhecid[oa]|unknown|numero|telefone|lid|osasco|s\.?b\.?c)$/.test(comparable)) return null;
   return firstName.length >= 2 ? firstName : null;
 }
 

@@ -1,4 +1,6 @@
 import { isOsascoFacialOffer, OSASCO_FACIAL_DOCUMENT, OSASCO_FACIAL_OFFER, OSASCO_FACIAL_PRICES } from "../facial-osasco.ts";
+import { isAliceUnit } from "#lib/ai-assistant/scope";
+import type { AliceUnit } from "@/lib/ai-assistant/policy";
 import { aliceCampaignOffer, PINK_FRIDAY_SBC_RULES, PINK_FRIDAY_SBC_PRICES_HEADING } from "../pink-friday-sbc.ts";
 
 import { SBC_CHRISTMAS_DOCUMENT_PREFIX, SBC_CHRISTMAS_PRICES_HEADING, aliceChristmasKnowledge } from "../natal-sbc.ts";
@@ -138,6 +140,34 @@ function procedurePaths(value: string) {
   return paths;
 }
 
+// A base é compartilhada. Localizar antes da seleção inclui também as ofertas com retorno antecipado.
+function localClinicDocuments(byPath: Map<string, AliceDocument>, unit: AliceUnit) {
+  const sbc = unit === "SBC";
+  const clinic = byPath.get("knowledge/clinic.md");
+  if (clinic) {
+    const content = clinic.content.split(/(?=^## )/mu)
+      .filter(section => !/^## Descobrir a unidade\b/u.test(section)
+        && !(sbc ? /^## Osasco\b/u : /^## São Bernardo\b/u).test(section))
+      .join("")
+      .replace(/^# Clínica Virtuosa — unidades atendidas[\s\S]*?(?=^## )/mu, "# Clínica Virtuosa\n\n")
+      .replace("## Iguais nas duas unidades", "## Atendimento")
+      .replace(" e observe as exceções específicas de SBC", sbc ? "$&" : " e siga as condições comerciais vigentes")
+      .replace(/em SBC, dura cerca de (\d+ a \d+ minutos) e, em Osasco, de (\d+ a \d+ minutos)/u,
+        sbc ? "dura cerca de $1" : "dura cerca de $2")
+      .replace(/ Em SBC, se a pessoa não puder vir à avaliação[^.\n]*\./u, sbc ? "$&" : "");
+    byPath.set(clinic.path, { ...clinic, content });
+  }
+  const agent = byPath.get("AGENTS.md");
+  if (agent) {
+    const content = agent.content.replace(" (SBC e Osasco)", "")
+      .replace(/^Alice atende pelo WhatsApp os leads das unidades .*?(?=Objetivo:)/mu,
+        "A unidade do chat já está definida. Consulte knowledge/clinic.md para endereço e contato. ")
+      .replace(/(Em SBC, leads comerciais .*?)Em Osasco, .*?(?=Dúvidas clínicas)/u,
+        sbc ? "$1" : "Encaminhe à equipe da unidade sem inventar destinatário. ");
+    byPath.set(agent.path, { ...agent, content });
+  }
+}
+
 export function selectAliceKnowledgeDocuments(params: {
   documents: readonly AliceDocument[];
   campaignName: string;
@@ -146,6 +176,7 @@ export function selectAliceKnowledgeDocuments(params: {
 }) {
   const byPath = new Map(params.documents.map((document) => [document.path, document]));
   if (!CORE_DOCUMENTS.every((path) => byPath.has(path))) return null;
+  if (isAliceUnit(params.unit)) localClinicDocuments(byPath, params.unit);
   const pump = byPath.get("knowledge/gluteos-perfeitos.md");
   if (pump && params.unit !== "SBC") {
     byPath.set(pump.path, { ...pump, content: pump.content.replace(/\n## Estimativa do Pump em SBC\n[\s\S]*?(?=\n## |$)/u, "") });
@@ -153,7 +184,6 @@ export function selectAliceKnowledgeDocuments(params: {
   if (params.unit === "Osasco") {
     for (const [path, doc] of byPath) {
       let content = doc.content;
-      if (path === "knowledge/clinic.md") content = content.replace(/^## São Bernardo do Campo[\s\S]*?(?=^## |(?![\s\S]))/mu, "");
       if (path.startsWith(SBC_CHRISTMAS_DOCUMENT_PREFIX)) {
         content = content.replace(/ — São Bernardo do Campo$/mu, " — Osasco")
           .replace(/^Origem Meta:.*\n?/mu, "")

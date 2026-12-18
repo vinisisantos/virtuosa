@@ -7,6 +7,7 @@ import { generateConversationSuggestion } from "@/lib/ai-assistant/generate";
 import { aiAssistantErrorResponse } from "@/lib/ai-assistant/http";
 import { AI_ASSISTANT_MODEL, AiAssistantError, normalizeAiAssistantMode } from "@/lib/ai-assistant/policy";
 import { personalizeAiAssistantResponse } from "@/lib/ai-assistant/privacy";
+import { draftMentionsOtherUnit } from "#lib/ai-assistant/unit-conversation";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { aliceSequenceCanContinue, readAliceMessageSequence } from "@/lib/ai-assistant/message-sequence";
 import { isSchedulingSuggestionExpired } from "@/lib/ai-assistant/sbc-scheduling-policy";
@@ -80,6 +81,7 @@ export async function GET(req: NextRequest) {
       orderBy: [{ timestamp: "desc" }, { id: "desc" }],
     }) : latestMessage;
     const currentDraft = draft
+      && !draftMentionsOtherUnit(unit, draft)
       && !isSchedulingSuggestionExpired(draft.usage)
       && (latestMessage?.id === draft.sourceMessageId || aliceSequenceCanContinue(draft, sequenceLatest?.id))
       && draft.unit === unit
@@ -163,6 +165,7 @@ export async function PATCH(req: NextRequest) {
       if (!draft || (latestMessage?.id !== draft.sourceMessageId && !aliceSequenceCanContinue(draft, latestMessage?.id))) {
         throw new AiAssistantError("A conversa mudou; gere uma nova sugestão", 409);
       }
+      if (draftMentionsOtherUnit(unit, draft)) throw new AiAssistantError("Gere uma nova sugestão para esta unidade.", 409);
       if (Number.isSafeInteger(input.draftVersion) && input.draftVersion !== draft.version) {
         throw new AiAssistantError("A sugestão mudou; gere outra", 409);
       }

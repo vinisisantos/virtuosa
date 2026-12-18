@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { AiAssistantError } from "#lib/ai-assistant/policy";
+import * as unitConversation from "#lib/ai-assistant/unit-conversation";
 import { normalizeAiAssistantMessageLayout } from "#lib/ai-assistant/provider";
 import { isSbcOpeningSequenceContext } from "#lib/ai-assistant/message-sequence";
 
@@ -21,6 +22,7 @@ function fixture({ bookingStatus = "booked", failSave = false, flowPrompt = null
     aiAssistantOperation: { updateMany: async () => ({ count: 1 }) },
   };
   const modules = {
+    "#lib/ai-assistant/unit-conversation": unitConversation,
     "@prisma/client": { Prisma: {} },
     "@/lib/db": { prisma },
     "@/lib/ai-assistant/budget": { reserveAiAssistantOperation: async () => ({ id: "operation" }), failAiAssistantOperation: async () => {}, finishAiAssistantOperation: async () => {} },

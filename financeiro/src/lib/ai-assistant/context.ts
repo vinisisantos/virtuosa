@@ -160,7 +160,7 @@ export async function loadAliceSuggestionContext(params: {
     : arrivedFromPinkFridayOpeningToday(campaignName, messages, now, targetMessage?.timestamp, unit);
   const sourceFingerprint = aiAssistantDigest({
     clinicalReply,
-    promptRevision: unit === "Osasco" ? "osasco-ofertas-compartilhadas-v2" : "sbc-nome-em-cadastro-v8",
+    promptRevision: "unidade-da-conversa-v1",
     arrivedByAdToday,
     campaignName,
     messages: messages.map((message) => [message.id, message.body, message.fromMe, message.timestamp.toISOString()]),

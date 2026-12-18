@@ -12,6 +12,7 @@ import { generateClaudeReply } from "@/lib/ai-assistant/claude-provider";
 import { reserveClaudeMonthlyBudget } from "@/lib/ai-assistant/claude-budget";
 import { saveAliceDraft } from "@/lib/ai-assistant/save-draft";
 import { personalizeAiAssistantResponse } from "@/lib/ai-assistant/privacy";
+import { draftMentionsOtherUnit, promptAsksAboutOtherUnit } from "#lib/ai-assistant/unit-conversation";
 import { isSbcOpeningSequenceContext } from "@/lib/ai-assistant/message-sequence";
 import { looksLikeSchedulingExchange, tryAliceAutoSchedule, type AliceAutoScheduleResult } from "@/lib/ai-assistant/auto-schedule";
 import { isSchedulingSuggestionExpired, schedulingSuggestionExpiry } from "@/lib/ai-assistant/sbc-scheduling-policy";
@@ -69,6 +70,7 @@ export async function generateConversationSuggestion(params: {
     && !isSchedulingSuggestionExpired(usageRecord)
     && isCurrentAliceDraft
     && current
+    && !draftMentionsOtherUnit(context.unit, current)
     && current.sourceFingerprint === context.sourceFingerprint
     && (!params.compare || Boolean(usageRecord.comparison))
     && ["active", "inserted"].includes(current.status)
@@ -182,7 +184,7 @@ export async function generateConversationSuggestion(params: {
         instanceId: context.conversation.instanceId, instanceUnit: context.conversation.instance.unit,
         contactUnit: context.conversation.contact.unit, phone: context.conversation.contact.phone,
         targetMessageId: context.targetMessageId, messages: context.recentMessages,
-        safetyHold: Boolean(context.handoffReason || result.needsHuman),
+        safetyHold: Boolean(context.handoffReason || result.needsHuman || (context.prompt && promptAsksAboutOtherUnit(context.prompt))),
       });
     } catch (error) {
       console.error("[Alice] Não foi possível verificar o agendamento:", error);

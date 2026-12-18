@@ -614,3 +614,20 @@ test("SBC responde ao objetivo discreto em duas mensagens sem repetir a pergunta
     assert.equal((await getOrCreateMemory(scopeOf(f), {}, f.adapter)).nivelResultado, "NATURAL");
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
 });
+
+test("descarta a proposta que sugere outra unidade sem gravar fatos nem disparar o complemento", async () => {
+  enableMemory();
+  const f = await runnerFixture(claimAliceAutonomousTurn, { memory: true });
+  try {
+    const deps = { ...f.deps, loadContext: loadAliceAutonomousContext, generate: (context, _, signal) => generateAliceAutonomousReply(context,
+      async () => providerResponse(structuredOutput({
+        resposta: ["Posso ajudar com a avaliação.", "Prefere São Bernardo ou Osasco?"],
+        memoria: { resumo: "A cliente escolheu Osasco." },
+      })), signal) };
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Este canal atende apenas a unidade de São Bernardo do Campo/);
+    assert.doesNotMatch(f.state.sends[0], /Osasco/);
+    assert.equal((await getOrCreateMemory(scopeOf(f), {}, f.adapter)).resumo, null);
+  } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});

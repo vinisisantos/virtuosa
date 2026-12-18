@@ -49,6 +49,8 @@ import { answersSchedulingPrompt, asksAboutPriceOrPayment, isSbcSchedulingPrompt
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
 import { administrativeReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
+import { aliceMentionsOtherUnit, aliceUnitReply, asksAboutOtherUnit } from "#lib/ai-assistant/unit-conversation";
+import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
 import { aliceLocalHandoffReply, classifyAliceHandoff, declaresMinorAge, sbcGlutealDiabetesReply, hasActivePostoperativeDrain, hasUnclearPregnancyReference, SBC_PREGNANCY_CONTEXT_QUESTION } from "@/lib/ai-assistant/safety";
 import { sbcEndolaserAdReply } from "@/lib/ai-assistant/autonomy/endolaser-reply";
@@ -261,6 +263,10 @@ export async function processAliceAutonomousTurn(
       return human(context.handoffReason || "model_requested", "audio_requires_review");
     }
     const pending = context.messages.slice(context.messages.findLastIndex((message) => message.fromMe) + 1);
+    const unitQuestion = !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && !turn.nextMessageIndex
+      && !context.handoffReason && !memoryRuntime?.guard.fear && pending.at(-1)?.id === context.source.id
+      && isAliceUnit(turn.unit) && asksAboutOtherUnit(turn.unit, pending.map(message => message.body))
+      ? aliceUnitReply(turn.unit, context.prompt) : null;
     const answersPrompt = answersSchedulingPrompt(context.messages, pending);
     const availableSlots = localEvaluationSlots(turn.unit, context.prompt);
     const localSchedule = autonomousUnit(turn.instanceId) === turn.unit && context.prompt.UNIDADE === turn.unit;
@@ -268,7 +274,7 @@ export async function processAliceAutonomousTurn(
     const timeAnswer = turn.unit === "SBC" ? sbcTimeAnswer(lastPrompt, pending) : null;
     let schedulingState: SchedulingState | null = null;
     let timeClarification: string | null = null;
-    if (localSchedule && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
+    if (localSchedule && !unitQuestion && !bookingFollowup && !context.handoffReason && !memoryRuntime?.guard.fear
       && !memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS
       && context.source.type === "text" && pending.at(-1)?.id === context.source.id && (answersPrompt || timeAnswer)) {
       // Pergunta de horário não é aceite. Consultar a negociação sem gravar uma escolha.
@@ -295,7 +301,7 @@ export async function processAliceAutonomousTurn(
       return human("unsupported_procedure");
     }
     if (savedCatalog && context.handoffReason === "unsupported_procedure") return human("unsupported_procedure");
-    const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo
+    const catalogRequest = turn.origin === "inbound" && turn.messagesJson === null && !reviewedInfo && !unitQuestion
       && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && !bookingFollowup
       && turn.error !== "sbc_recovery_team_review"
       && (!context.handoffReason || context.handoffReason === "model_requested") && !memoryRuntime?.guard.fear?.requiresHuman
@@ -338,6 +344,7 @@ export async function processAliceAutonomousTurn(
       ? sbcGlutealDiabetesReply("SBC", pending.map(m => m.body), [...context.messages.map(m => m.body).reverse(), String(context.prompt.CAMPANHA || "")]) : null;
     const sendHandoffReply = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested",
       body: string, error = "sbc_unanswered_requires_team") => {
+      if (aliceMentionsOtherUnit(turn.unit, [body])) return human(reason, "unit_mismatch");
       const locked = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" }, data: { status: "sending" } });
       if (!locked.count) return "skipped";
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
@@ -365,15 +372,16 @@ export async function processAliceAutonomousTurn(
     }
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
-    const trackReturn = turn.unit === "SBC" && context.conversation.contact?.unit === "SBC"
+    const trackReturn = !unitQuestion && turn.unit === "SBC" && context.conversation.contact?.unit === "SBC"
       && turn.origin === "inbound" && !turn.appointmentId
       && !bookingFollowup && !turn.replyRecoveryAt && !context.handoffReason && !context.mediaTextContext
       && !context.memoryRuntime?.guard.appointment && !context.memoryRuntime?.guard.fear && !context.prompt.DADOS_AGENDA_ATUAIS;
     const group = trackReturn && !turn.firstSentAt && !turn.nextMessageIndex && !turn.messagesJson ? sbcLipoTrial(context) : null;
     const trial = group && await activeSbcTrial(database, turn.conversationId, turn.sourceMessageId).catch(() => false) ? group : null;
-    const commercialReply = askWritten ? REQUEST_WRITTEN_AUDIO
-      : turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
-      : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context);
+    const commercialReply = askWritten ? REQUEST_WRITTEN_AUDIO : unitQuestion ?? (
+      turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
+        : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context)
+    );
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
       const currentClinical = classifyAliceHandoff({ unit: "SBC", incomingMessages: incoming.map(m => m.body) }) === "clinical_safety";
@@ -390,10 +398,11 @@ export async function processAliceAutonomousTurn(
     }
     // Uma escolha relativa de ontem deve ser relida com a data original antes de movimentar a agenda.
     const staleScheduling = Boolean(turn.replyRecoveryAt && saoPauloDateKey(context.source.timestamp) !== saoPauloDateKey(now()));
-    const outcome = staleScheduling || reviewedInfo ? null : await prepareSbcAttendanceReply({ turn, token, context, now: now() });
+    const outcome = staleScheduling || reviewedInfo || unitQuestion ? null : await prepareSbcAttendanceReply({ turn, token, context, now: now() });
     if (outcome?.kind === "handoff") return human("model_requested", outcome.reason);
     const attendance = outcome?.reply;
     if (attendance) {
+      if (aliceMentionsOtherUnit(turn.unit, [attendance.body])) return human("model_requested", "unit_mismatch");
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
         contactPhone: context.conversation.contact.phone, lastKnownJid: context.conversation.lastKnownJid,
         message: attendance.body, respondedByName: ALICE_ATTENDANT_NAME, aliceAutonomous: true,
@@ -469,7 +478,10 @@ export async function processAliceAutonomousTurn(
         data: { messagesJson: payload || messages, usageRecorded: turn.usageRecorded || !turn.generationStartedAt } });
       return saved.count > 0;
     };
-    if (firstRecoveryReply && reviewedInfo) {
+    if (messages.length && isAliceUnit(turn.unit) && (unitQuestion || aliceMentionsOtherUnit(turn.unit, messages.slice(responseIndex)))) {
+      if (turn.firstSentAt || turn.nextMessageIndex || bookingFollowup || turn.appointmentId) return human("model_requested", "unit_mismatch");
+      if (!await saveOperationalReply(aliceUnitReply(turn.unit, context.prompt))) return "skipped";
+    } else if (firstRecoveryReply && reviewedInfo) {
       if (!await saveOperationalReply(reviewedInfo)) return "skipped";
     } else if (commercialReply && !messages.length && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
       if (!await saveOperationalReply(commercialReply)) return "skipped";
@@ -602,6 +614,9 @@ export async function processAliceAutonomousTurn(
             return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
           }
           await auditSchedulingFailure("initial", generationFailure || null, true);
+        } else if (isAliceUnit(turn.unit) && (generated.unitRedirect || aliceMentionsOtherUnit(turn.unit, generatedMessages))) {
+          // A proposta descartada não pode atualizar a memória nem gerar um segundo envio.
+          prepareOperationalReply(aliceUnitReply(turn.unit, context.prompt));
         } else {
           messages = generatedMessages;
           if (memoryRuntime) {
@@ -747,6 +762,7 @@ export async function processAliceAutonomousTurn(
         if (!savedRetry.count) return "skipped";
       }
     }
+    if (aliceMentionsOtherUnit(turn.unit, messages.slice(responseIndex))) return human("model_requested", "unit_mismatch");
     const sending = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" }, data: { status: "sending" } });
     if (!sending.count) return "skipped";
     const sent = await deps.send({

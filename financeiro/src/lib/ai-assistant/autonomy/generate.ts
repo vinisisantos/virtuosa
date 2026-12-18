@@ -11,6 +11,7 @@ import { aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/lo
 import { splitAliceMessageParts } from "@/lib/alice/message-parts";
 
 export type AutonomousGeneration = {
+  unitRedirect?: true;
   messages: string[]; needsHuman: boolean; model: string; inputTokens: number; outputTokens: number;
   cacheReadInputTokens: number; cacheCreationInputTokens: number; costMicroUsd: number; generationMs: number;
   usageRecorded: boolean;
@@ -33,6 +34,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
       const normalized = normalizeAiAssistantMessageLayout({ response: proposal.resposta[0], messages: proposal.resposta,
         confidence: proposal.confidence, needsHuman: proposal.escalarHumano, usedKnowledge: proposal.usedKnowledge }, true, context.prompt, true);
       const messages = splitAliceMessageParts(normalized.messages.map((message) => personalizeAiAssistantResponse(message, context.contactName)));
+      if (normalized.unitRedirect) return { ...metrics, messages, needsHuman: normalized.needsHuman, unitRedirect: true };
       return { ...metrics, messages, needsHuman: normalized.needsHuman,
         proposal: { ...proposal, resposta: messages } };
     } catch { return { ...metrics, messages: [], needsHuman: true, generationFailure: "formatting_requires_review" }; }

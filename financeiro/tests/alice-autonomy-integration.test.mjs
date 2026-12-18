@@ -1458,3 +1458,34 @@ test("a Alice usa o serviço de agenda ao receber o nome depois de uma pergunta 
     assert.deepEqual((await f.readTurn()).messagesJson.questions, [location]);
   } finally { await f.pg.close(); }
 });
+
+test("pedido de agendamento em outra unidade mantém a conversa local sem reservar", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    const loadContext = f.deps.loadContext;
+    f.deps.loadContext = async (...args) => {
+      const context = await loadContext(...args);
+      const source = { ...context.source, type: "text", body: "Pode agendar em Osasco amanhã às 14h?" };
+      return { ...context, source, messages: [source], prompt: { UNIDADE: "SBC" } };
+    };
+    f.deps.schedule = async () => assert.fail("a pessoa não pediu reserva nesta unidade");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Este canal atende apenas a unidade de São Bernardo do Campo/);
+    assert.doesNotMatch(f.state.sends[0], /Osasco|agendad[oa]/iu);
+  } finally { await f.pg.close(); }
+});
+
+test("revê a sequência antiga inteira antes de retomar o primeiro envio", async () => {
+  const f = await runnerFixture(claimAliceAutonomousTurn);
+  try {
+    f.claim.turn.messagesJson = ["Vamos lá!", "Escolha São Bernardo ou Osasco."];
+    f.deps.schedule = async () => assert.fail("não reservar");
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
+    assert.equal(f.state.generations, 0);
+    assert.equal(f.state.sends.length, 1);
+    assert.match(f.state.sends[0], /Este canal atende apenas a unidade de São Bernardo do Campo/);
+    assert.doesNotMatch(f.state.sends[0], /Osasco/);
+  } finally { await f.pg.close(); }
+});
