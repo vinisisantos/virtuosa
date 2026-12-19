@@ -91,7 +91,10 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         status: { not: "deleted" }, NOT: { type: "secretEncryptedMessage", body: "" } },
         select: { id: true, timestamp: true, createdAt: true, type: true, body: true } }),
     ]);
-    if (!conversation || conversation.instance.unit !== unit || !source || !aliceMayAttend(params.instanceId, now, source.timestamp) || source.timestamp.getTime() > now.getTime() + 30_000) return { queued: false, reason: "invalid_source" };
+    if (!conversation || conversation.instance.unit !== unit || !source || source.timestamp.getTime() > now.getTime() + 30_000) return { queued: false, reason: "invalid_source" };
+    // A entrada automática exige mensagem da própria janela. Só a equipe pode trazer uma pendência anterior.
+    const beforeWindow = !aliceMayAttend(params.instanceId, now, source.timestamp);
+    if (beforeWindow && !(params.resumeHumanPauseBy && aliceMayAttend(params.instanceId, now))) return { queued: false, reason: "invalid_source" };
     const policyPhoneKey = manualOnlyPhoneKey(conversation.contact.phone);
     if (policyPhoneKey && await tx.client.findFirst({ where: { manualOnlyPhoneKey: policyPhoneKey }, select: { id: true } })) {
       return { queued: false, reason: "manual_only" };
@@ -219,14 +222,17 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     const turn = await tx.aliceAutonomousTurn.upsert({
       where: { conversationId_sourceMessageId: { conversationId: params.conversationId, sourceMessageId: source.id } },
       create: { id: randomUUID(), unit, conversationId: params.conversationId, instanceId: params.instanceId, sourceMessageId: source.id,
-        origin: params.origin, availableAt: aliceAutonomyAvailableAt(source.createdAt, now, params.origin === "backlog") }, update: {},
+        origin: params.origin, availableAt: aliceAutonomyAvailableAt(source.createdAt, now, params.origin === "backlog"),
+        // Faz a Alice reler pela data original: "amanhã" escrito na sexta não vira reserva para domingo.
+        ...(beforeWindow ? { replyRecoveryAt: now } : {}) }, update: {},
       select: { id: true, status: true, error: true, origin: true, attempts: true, firstSentAt: true,
         generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
     });
     if (params.trackUnanswered) await trackUnansweredSource(tx, params, source.timestamp);
     const sourceCutoff = new Date(now.getTime() - ALICE_AUTONOMY_RECOVERY_WINDOW_MS);
     const recentSource = source.timestamp >= sourceCutoff && source.createdAt >= sourceCutoff;
-    const canResumeHumanPause = unit === "Osasco" || (params.origin === "inbound" && recentSource
+    // Um turno de outra janela não passa pela trava de envio; a equipe recebe o aviso em vez de uma fila sem resposta.
+    const canResumeHumanPause = unit === "Osasco" ? !beforeWindow : (params.origin === "inbound" && recentSource
       && source.type === "text" && Boolean(source.body.trim()));
     if (canResumeHumanPause && params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
       && turn.status === "skipped" && turn.error === "human_takeover") {
@@ -265,7 +271,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
       if (resumed === 1) return { queued: true, turnId: turn.id, reason: "queued" };
     }
     if (unit === "Osasco") {
-      if (params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
+      if (!beforeWindow && params.resumeHumanPauseBy && conversation.aiModeUpdatedBy === params.resumeHumanPauseBy
         && source.type === "text" && turn.origin === "inbound" && ["needs_human","failed"].includes(turn.status)
         && (["osasco_team_review","model_requested","schedule_option_expired_or_invalid"].includes(turn.error || "")
           || turn.error === "unsupported_procedure" && turn.status === "needs_human" && turn.attempts === 1
