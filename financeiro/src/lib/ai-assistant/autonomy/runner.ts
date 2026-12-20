@@ -44,7 +44,7 @@ import { sbcRequestedEvaluationOffer } from "@/lib/ai-assistant/sbc-requested-ev
 import { ALICE_UNREAD_MEDIA_INSTRUCTION } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcReportedTimePreference, sbcReportedTimeReply } from "@/lib/ai-assistant/autonomy/reported-appointment";
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
-import { answersSchedulingPrompt, asksAboutPriceOrPayment, isSbcSchedulingPromptBody,
+import { answersSchedulingPrompt, asksAboutPriceOrPayment, isSbcSchedulingPromptBody, repliesAboutScheduling,
   sbcSchedulingContinuityReply, recoverUnprovenBooking } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
@@ -691,27 +691,13 @@ export async function processAliceAutonomousTurn(
       if (bookingFollowup) return human("model_requested", "booking_followup_invalid_content");
       const continuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
         ? sbcSchedulingContinuityReply(context, now(), schedulingState) : null;
-      await auditSchedulingFailure("initial", schedulingFailure, Boolean(continuation));
-      if (continuation) {
-        if (!await deps.validate(turn, token, "processing", database)) {
-          await finish("skipped", "conversation_changed_before_schedule_continuity");
-          return "skipped";
-        }
-        if (!await saveOperationalReply(continuation)) return "skipped";
-        if (memoryRuntime && payload) {
-          const guarded = guardAliceTurn(payload, memoryRuntime, 0);
-          await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
-          if (guarded.status === "handoff") return human("model_requested", guarded.reason);
-          if (guarded.status !== "ready") { await finish("skipped", guarded.reason); return "skipped"; }
-          payload = guarded.payload;
-          messages = payload.proposal.resposta;
-        }
-        message = messages[0];
-        if (!aliceAutonomySchedulingTextValid(messages, now(), context.prompt)) return scheduleFailure("retry_invalid", "continuity_invalid");
-      } else {
+      // Fora da agenda, a explicação é refeita sem horários; a pergunta de agenda fica só como último recurso.
+      const continueNow = Boolean(continuation) && repliesAboutScheduling(context);
+      await auditSchedulingFailure("initial", schedulingFailure, continueNow);
+      const regenerateWithoutSlots = async () => {
         const retryBudgetMs = deadline - Date.now() - 20_000;
         if (retriedFearFormat || turn.nextMessageIndex > 0 || turn.firstSentAt || retryBudgetMs < 5_000) {
-          return scheduleFailure("retry_budget");
+          return { stage: "retry_budget" } as const;
         }
         if (!await deps.validate(turn, token, "processing", database)) {
           await finish("skipped", "conversation_changed_before_schedule_retry");
@@ -724,11 +710,13 @@ export async function processAliceAutonomousTurn(
         try {
           retried = await deps.generate(retryContext, undefined, AbortSignal.timeout(retryBudgetMs));
         } catch {
-          return scheduleFailure("retry_error");
+          return { stage: "retry_error" } as const;
         }
         const { messages: retryMessages, needsHuman: retryNeedsHuman, proposal: retryProposal,
           generationFailure: retryFailure, ...retryMetrics } = retried;
         await recordGenerationMetrics(retryMetrics);
+        // Queda do provedor não é pedido de revisão: com a pergunta de agenda disponível, a cliente não fica sem resposta.
+        if (continuation && retryFailure === "provider_unavailable") return { stage: "retry_error" } as const;
         const rejected = retryNeedsHuman || !retryMessages.length;
         if (rejected) {
           if (!recoverBooking(retryFailure)) return human("model_requested", retryFailure || "generation_requires_review");
@@ -755,11 +743,33 @@ export async function processAliceAutonomousTurn(
         if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
         const finalContext = rejected ? context : retryContext;
         const retryIssue = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), finalContext.prompt);
-        if (retryIssue) return scheduleFailure("retry_invalid", retryIssue);
+        if (retryIssue) return { stage: "retry_invalid", reason: retryIssue } as const;
         context = finalContext;
         const savedRetry = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
           data: { messagesJson: payload || messages } });
         if (!savedRetry.count) return "skipped";
+        return null;
+      };
+      const retryOutcome = continueNow ? null : await regenerateWithoutSlots();
+      if (typeof retryOutcome === "string") return retryOutcome;
+      if (retryOutcome && !continuation) return scheduleFailure(retryOutcome.stage, retryOutcome.reason);
+      if (retryOutcome) await auditSchedulingFailure(retryOutcome.stage, retryOutcome.reason ?? null, true);
+      if (continuation && (continueNow || retryOutcome)) {
+        if (!await deps.validate(turn, token, "processing", database)) {
+          await finish("skipped", "conversation_changed_before_schedule_continuity");
+          return "skipped";
+        }
+        if (!await saveOperationalReply(continuation)) return "skipped";
+        if (memoryRuntime && payload) {
+          const guarded = guardAliceTurn(payload, memoryRuntime, 0);
+          await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
+          if (guarded.status === "handoff") return human("model_requested", guarded.reason);
+          if (guarded.status !== "ready") { await finish("skipped", guarded.reason); return "skipped"; }
+          payload = guarded.payload;
+          messages = payload.proposal.resposta;
+        }
+        message = messages[0];
+        if (!aliceAutonomySchedulingTextValid(messages, now(), context.prompt)) return scheduleFailure("retry_invalid", "continuity_invalid");
       }
     }
     if (aliceMentionsOtherUnit(turn.unit, messages.slice(responseIndex))) return human("model_requested", "unit_mismatch");

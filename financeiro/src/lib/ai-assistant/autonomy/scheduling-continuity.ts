@@ -108,6 +108,21 @@ export function recoverUnprovenBooking(context: AliceAutonomousContext, now: Dat
   return offer.body.includes(question) || allowed.length !== 1 || allowed[0] !== slots[0] ? null : question;
 }
 
+const schedulingTopic = /\b(?:agend\w*|marcar|remarc\w*|horarios?|horas?|avaliac\w*|datas?|quando|segunda|terca|quarta|quinta|sexta|sabados?|domingo|semana|manha|tarde|noite|hoje|amanha|periodo|dias?|vagas?|\d{1,2}\s*h\w*|\d{1,2}:\d{2}|\d{1,2}\/\d{1,2})\b/u;
+const otherQuestion = /\?|^(?:e |mas )?(?:como|onde|qual|quais|quanto|quantas?|quantos|o que|porque|por que|queria (?:saber|ver)|tem)\b/u;
+
+/** A pergunta de agenda só substitui a resposta quando a cliente está mesmo tratando da agenda. */
+export function repliesAboutScheduling(context: AliceAutonomousContext) {
+  const lastTeam = context.messages.findLastIndex((message) => message.fromMe);
+  const pending = context.messages.slice(lastTeam + 1).filter((message) => !message.fromMe).map((message) => normalize(message.body).trim());
+  if (pending.some((text) => schedulingTopic.test(text) || /\b(?:endereco|localizacao)\b/u.test(text))) return true;
+  // Vale a última pergunta da equipe: "Qual região?" depois de citar a avaliação não é conversa de agenda.
+  // Pedidos sem interrogação ("me confirme um único horário") valem pela mensagem inteira.
+  const team = normalize(context.messages[lastTeam]?.body || "");
+  const asked = team.match(/[^.!?\n]+\?/gu)?.at(-1) || team;
+  return schedulingTopic.test(asked) && !pending.some((text) => otherQuestion.test(text));
+}
+
 /** Continuidade sem opções numéricas; nunca interpreta mídia nem substitui atendimento clínico ou agenda existente. */
 export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, now = new Date(), state?: SchedulingState | null) {
   const unit = autonomousUnit(context.conversation.instance?.id);

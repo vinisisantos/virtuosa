@@ -184,7 +184,7 @@ async function fixture() {
     f.state.generations++;
     await f.state.onGenerate?.();
     // Informação factual fora da formulação canônica: o filtro exige data para esses relógios.
-    const response = 'Ficamos na Avenida das Nações Unidas, 30, São Bernardo do Campo. Atendemos de segunda a sexta das 10h às 20h. Qual período prefere?';
+    const response = 'Ficamos na Avenida das Nações Unidas, 30, São Bernardo do Campo. Atendemos das 10h às 20h. Qual período prefere?';
     return { messages: [response], proposal: structuredOutput({ resposta: [response] }), needsHuman: false,
       model: 'claude-sonnet-4-6', inputTokens: 100, outputTokens: 50, generationMs: 20, costMicroUsd: 1_050,
       cacheReadInputTokens: 0, cacheCreationInputTokens: 0, usageRecorded: true };

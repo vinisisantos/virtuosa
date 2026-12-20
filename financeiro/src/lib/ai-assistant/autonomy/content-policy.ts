@@ -5,7 +5,7 @@ import { parseClockTokens, type ClockToken } from "@/lib/ai-assistant/clock-pars
 import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
-import { withoutSbcAttendanceDescriptions } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { withoutSbcAttendanceDescriptions, withoutSbcOpeningHours } from "@/lib/ai-assistant/sbc-attendance-hours";
 import { saoPauloDateKey } from "#lib/date-filter";
 
 type Clock = ClockToken;
@@ -51,6 +51,7 @@ function inspectScheduling(messages: string[], now: Date, prompt?: unknown, requ
     if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
     if (aliceOfferClaimsUnsupportedScarcity(message)) return fail("unsupported_scarcity");
     let text = withoutSbcAttendanceDescriptions(normalize(message));
+    if (fields.UNIDADE === "SBC") text = withoutSbcOpeningHours(text);
     if (osasco) {
       text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
       // Explicar que a unidade fecha no feriado não é ofertar o dia. Com horário na frase, segue a validação.

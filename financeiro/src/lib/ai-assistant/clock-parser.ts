@@ -33,6 +33,7 @@ function describesDuration(text: string, index: number, length: number) {
   const before = strip(text.slice(Math.max(0, index - 45), index));
   const after = strip(text.slice(index + length, index + length + 25));
   return /(?:duracao (?:de )?|dura |leva |demora |durante |cerca de |aproximadamente )$/u.test(before)
+    || /\b(?:duracao|dur(?:a|am|ar)|lev(?:a|am|ar)|demor(?:a|am|ar))(?: (?:em torno de|em media|por volta de|mais ou menos|menos de|pouco mais de|ate|de|entre|uma?|uns|umas|media de))*(?: \d{1,2}\s*(?:h\w*|horas?)?(?:\d{2})? (?:a|e|ou))? $/u.test(before)
     || /^\s+de (?:duracao|sessao)/u.test(after);
 }
 
