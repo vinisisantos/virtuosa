@@ -8,6 +8,7 @@ import { getOrCreateMemory, type AliceMemoryScope } from "@/lib/alice/memory";
 import { observeAliceHistory } from "@/lib/alice/runtime-memory";
 import { aliceFearPolicy, aliceHealthHistoryRequiresHuman } from "@/lib/alice/fear-policy";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { mentionsHormone, pumpHormoneRestrictionReply } from "@/lib/ai-assistant/pump-hormone";
 import { buildAliceKnowledgeContext } from "@/lib/ai-assistant/alice-knowledge";
 import { buildSbcEvaluationOptions } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import type { AliceGuardContext } from "@/lib/alice/guards";
@@ -59,14 +60,21 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const arrivedByAdToday = Boolean(currentOffer) || context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true;
   const episode = history.filter(m => !m.fromMe && belongsToCurrentCampaign(m, context.campaignOpenedAt, false));
   const knowledge = unit === "Osasco" ? context.prompt.BASE_ALICE : buildAliceKnowledgeContext({ unit, campaignName: campaign,
-    messageText: [...current, ...episode.slice(0, 2)].map((message) => message.body).join(" "), now, arrivedByAdToday });
+    messageText: [...current, ...episode.slice(0, 2)].map((message) => message.body)
+      .concat(accepted.some(message => mentionsHormone(message.body)) ? "hormônio" : []).join(" "), now, arrivedByAdToday });
   const prompt = { ...buildAliceContext({ scope, memory, history, knowledge: knowledge || {}, campaignName: campaign,
     contactName: context.contactName, evaluationOptions: unit === "Osasco" ? context.prompt.HORARIOS_OSASCO ?? [] : buildSbcEvaluationOptions(now),
     appointment, autonomous: true, now }),
     ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
     ...(context.mediaTextContext ? { ANEXOS_NAO_INTERPRETADOS: context.mediaTextContext } : {}) };
   const detectedFear = aliceFearPolicy(prompt);
-  const fear = detectedFear && aliceHealthHistoryRequiresHuman(memory.saudeObservacoes)
+  const approvedReply = !memory.escalarHumano && !appointment && unanswered.every(message => message.type === "text")
+    ? pumpHormoneRestrictionReply(unit, unanswered.map(message => message.body),
+      [...accepted.map(message => message.body).reverse(), campaign]) : null;
+  const approvedHealthReply = approvedReply ? { body: approvedReply,
+    healthNote: [memory.saudeObservacoes, unanswered.map(message => message.body.trim()).join(" ").slice(0, 300)].filter(Boolean).join("; ") } : null;
+  // O texto aprovado já leva o histórico à especialista, sem liberar nem proibir a aplicação.
+  const fear = approvedHealthReply ? null : detectedFear && aliceHealthHistoryRequiresHuman(memory.saudeObservacoes)
     ? { ...detectedFear, requiresHuman: true, generalInformationOnly: false } : detectedFear;
   const clinical = classifyAliceHandoff({ unit, campaignName: campaign, incomingMessages: unanswered.map(message => message.body),
     procedureMessages: current.map(message => message.body) });
@@ -75,11 +83,12 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
     incomingMessages: unanswered.map((message) => message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase()
       .replace(/\b(?:dor|doi|riscos?|reac\w*|rejeic\w*|contraindic\w*)\b/gu, "")) }) : clinical;
   const handoffReason = memory.escalarHumano || fear?.requiresHuman ? "clinical_safety" as const
+    : approvedHealthReply ? null
     : clinical === "clinical_safety" && fear?.generalInformationOnly && !remainingClinical ? null
     : clinical || (unit === "Osasco" ? context.handoffReason : null);
   const resumingSavedParts = unit === "Osasco" && turn.nextMessageIndex > 0 && !context.handoffReason;
   const missingInput = !isAliceTextInput(context.source) && !context.mediaTextContext;
-  return { ...context, messages: history.filter((message) => isAliceTextInput(message) && message.body.trim()), prompt,
+  return { ...context, approvedHealthReply, messages: history.filter((message) => isAliceTextInput(message) && message.body.trim()), prompt,
     handoffReason: handoffReason || (missingInput || (!knowledge && !resumingSavedParts) ? "model_requested" : null),
     memoryRuntime: { scope, guard: { scope, presentationAt: memory.apresentacaoFeitaEm, appointment, priceRequested: current.some(message => asksAboutPriceOrPayment.test(message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase())), contactName: context.contactName, fear } } };
 }

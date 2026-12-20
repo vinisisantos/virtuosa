@@ -373,14 +373,14 @@ export async function processAliceAutonomousTurn(
     const firstRecoveryReply = turn.unit === "SBC" && turn.replyRecoveryAt && !turn.firstSentAt && !turn.appointmentId
       && !bookingFollowup && turn.nextMessageIndex === 0;
     const trackReturn = !unitQuestion && turn.unit === "SBC" && context.conversation.contact?.unit === "SBC"
-      && turn.origin === "inbound" && !turn.appointmentId
+      && turn.origin === "inbound" && !turn.appointmentId && !context.approvedHealthReply
       && !bookingFollowup && !turn.replyRecoveryAt && !context.handoffReason && !context.mediaTextContext
       && !context.memoryRuntime?.guard.appointment && !context.memoryRuntime?.guard.fear && !context.prompt.DADOS_AGENDA_ATUAIS;
     const group = trackReturn && !turn.firstSentAt && !turn.nextMessageIndex && !turn.messagesJson ? sbcLipoTrial(context) : null;
     const trial = group && await activeSbcTrial(database, turn.conversationId, turn.sourceMessageId).catch(() => false) ? group : null;
     const commercialReply = askWritten ? REQUEST_WRITTEN_AUDIO : unitQuestion ?? (
       turn.error === "sbc_recovery_team_review" ? null : trial === "short" ? SHORT_LIPO_OPENING
-        : osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context)
+        : context.approvedHealthReply?.body || osascoFacialReply(context) || administrativeReply(context) || sbcCommercialReply(context)
     );
     if (firstRecoveryReply && !commercialReply && (turn.error === "sbc_recovery_team_review" || context.handoffReason)) {
       const incoming = pending.some(m => m.id === context.source.id) ? pending : [context.source];
@@ -793,6 +793,9 @@ export async function processAliceAutonomousTurn(
     const hasComplement = responseIndex + 1 < messages.length;
     if (memoryRuntime && payload) {
       await recordAliceSentMessage(memoryRuntime.scope, sent.messageRowId, database);
+      if (commercialReply && commercialReply === context.approvedHealthReply?.body) {
+        await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId, { saudeObservacoes: context.approvedHealthReply.healthNote }, database);
+      }
       if (!hasComplement && payload.persistMemory !== false) await applyCurrentAliceMemory(memoryRuntime.scope, turn.sourceMessageId, payload.proposal.memoria, database);
     }
     const continuation = hasComplement

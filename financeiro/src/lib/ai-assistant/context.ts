@@ -7,6 +7,7 @@ import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowle
 import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { sbcGlutealDiabetesReply, classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { pumpHormoneRestrictionReply } from "@/lib/ai-assistant/pump-hormone";
 import { AiAssistantError, aiAssistantDigest } from "@/lib/ai-assistant/policy";
 import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -150,8 +151,9 @@ export async function loadAliceSuggestionContext(params: {
       ? [latestCustomerMessage.body] : []),
   ];
   const handoffReason = classifyAliceHandoff({ unit, campaignName, incomingMessages: safetyMessages });
+  const recentTopics = [...messages.filter(m => !targetMessage || m.timestamp <= targetMessage.timestamp).map(m => m.body).reverse(), campaignName];
   const clinicalReply = handoffReason === "clinical_safety"
-    ? sbcGlutealDiabetesReply(unit, safetyMessages, [...messages.filter(m => !targetMessage || m.timestamp <= targetMessage.timestamp).map(m => m.body).reverse(), campaignName]) : null;
+    ? sbcGlutealDiabetesReply(unit, safetyMessages, recentTopics) || pumpHormoneRestrictionReply(unit, safetyMessages, recentTopics) : null;
   const config = await loadAiAssistantConfig();
   if (!config.enabled) throw new AiAssistantError("Alice está pausada nas configurações", 503);
 

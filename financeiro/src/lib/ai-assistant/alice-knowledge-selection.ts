@@ -181,6 +181,11 @@ export function selectAliceKnowledgeDocuments(params: {
   if (pump && params.unit !== "SBC") {
     byPath.set(pump.path, { ...pump, content: pump.content.replace(/\n## Estimativa do Pump em SBC\n[\s\S]*?(?=\n## |$)/u, "") });
   }
+  // A orientação sobre hormônio ocupa espaço da base só quando o assunto aparece na conversa.
+  const sheet = byPath.get("knowledge/gluteos-perfeitos.md");
+  if (sheet && !normalized(params.messageText).includes("hormon")) {
+    byPath.set(sheet.path, { ...sheet, content: sheet.content.replace(/\n## Pergunta sobre hormônio[^\n]*\n[\s\S]*?(?=\n## |$)/u, "") });
+  }
   if (params.unit === "Osasco") {
     for (const [path, doc] of byPath) {
       let content = doc.content;
