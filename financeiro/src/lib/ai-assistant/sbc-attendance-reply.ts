@@ -10,7 +10,9 @@ const weekdays = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "s
 const dayMs = 86_400_000;
 const reschedule = /\b(?:remarc\w*|reagend\w*|(?:trocar|mudar|alterar) (?:a |o |de )?(?:dia|data|horario|avaliacao))\b/u;
 const cancel = /\b(?:cancel\w*|desmarc\w*)\b/u;
-const confirm = /^(?:(?:sim[,!. ]+)?(?:confirmo(?: sim)?(?: (?:minha |a )?(?:presenca|avaliacao|consulta))?|(?:eu )?(?:vou (?:sim|comparecer|estar ai)|estarei (?:ai|presente))|pode confirmar(?: (?:a |minha )?presenca)?(?: sim)?|confirmad[oa]|presenca confirmada)|sim(?:[, ]+(?:com certeza|(?:eu )?vou(?: sim)?|estarei (?:ai|presente)))?|pode ser|combinado|ok)(?:[,! .]*(?:obrigad[oa]|ate (?:la|amanha)))?[.! ]*$/u;
+// O pedido termina em "Podemos confirmar a sua presença?": "Pode", "Podemos sim" e
+// "Ok, combinado" respondem a ele tanto quanto "Confirmo".
+const confirm = /^(?:(?:sim[,!. ]+)*(?:confirmo(?: sim)?(?: (?:minha |a )?(?:presenca|avaliacao|consulta))?|(?:eu )?(?:vou (?:sim|comparecer|estar ai)|estarei (?:ai|la|presente)|comparecerei)|pode(?:m|mos)?(?: sim)?(?: confirmar?)?(?: (?:a |minha |a minha )?presenca)?(?: sim)?|confirmad[oa]|presenca confirmada)|sim(?:[, ]+(?:sim|com certeza|(?:eu )?vou(?: sim)?|estarei (?:ai|la|presente)|blz|beleza))*|pode ser|(?:ok[, ]+)?(?:combinado|sim|confirmado)|ok)(?:[,! .]*(?:obrigad[oa]|ate (?:la|amanha)))?[.! ]*$/u;
 const cannotAttend = /\b(?:(?:nao|n) (?:vou (?:poder|conseguir)|posso|consigo|conseguirei|poderei|irei|vou|vai dar|dara|da pra ir)|imprevisto)\b/u;
 const noNewDate = /\b(?:nao (?:quero|tenho interesse|preciso|vou mais)|sem interesse|desisti|(?:te |eu )?(?:aviso|chamo|procuro) depois|depois (?:eu )?(?:te )?(?:aviso|chamo|procuro)|mas (?:eu )?vou (?:sim|ir|comparecer)|pagar|pagamento|cartao|pix|boleto)\b/u;
 const conditional = /\b(?:se (?:eu|for|precisar|conseguir)|talvez|nao sei|ainda nao sei|nao (?:quero|precisa|e para) (?:cancelar|desmarcar|remarcar|reagendar)|como (?:faco|funciona)|qual (?:e )?a (?:taxa|multa|politica))\b/u;
@@ -19,9 +21,25 @@ const requestChange = /^(?:(?:sim|por favor) )?(?:(?:eu )?(?:quero|queria|precis
 const timeReference = /\d|\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)\b/u;
 export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "availability" | "unavailable" | "clarify" | "question";
 
+const greeting = String.raw`(?:oi+e*|ola+|opa|bom dia|boa tarde|boa noite|tudo bem|td bem)`;
+const leadingGreetings = new RegExp(String.raw`^(?:${greeting}(?:[!,.?\s]+|$))+`, "u");
+const trailingCourtesy = new RegExp(String.raw`(?:[!,.?\s]+(?:${greeting}|por favor|pfv?|querida))+[!,.?\s]*$`, "u");
+const emoji = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu;
+
+/** Tira cumprimentos, emojis, letras esticadas ("Podeeee") e o erro comum "comfirm". */
+function attendanceText(input: string) {
+  return normalize(input).replace(emoji, " ").replace(/…/gu, ".").replace(/(\p{L})\1{2,}/gu, "$1").replace(/\bcomfirm/gu, "confirm")
+    .replace(/\s+/gu, " ").trim().replace(leadingGreetings, "").replace(trailingCourtesy, "").trim();
+}
+
+/** "Boa noite… / Pode confirmar a minha presença sim… / Amanhã estarei aí…": cada frase confirma. */
+function confirmsEverySentence(input: string) {
+  const sentences = normalize(input).split(/[.!\n…]+/u).map(attendanceText).filter(Boolean);
+  return sentences.length > 1 && sentences.every(sentence => confirm.test(sentence.replace(/^amanha /u, "")));
+}
+
 export function attendanceIntent(input: string, direct: boolean, awaitingSlot: boolean): AttendanceIntent {
-  const text = normalize(input).replace(/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[!,.\s]+)+/u, "")
-    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D ]+$/gu, "").trim();
+  const text = attendanceText(input);
   if (!text || conditional.test(text) || changeCondition.test(text) && (reschedule.test(text) || cancel.test(text))) return "question";
   if (reschedule.test(text)) {
     if (/\bou\b.*(?:cancelar|remarcar|reagendar)|(?:cancelar|remarcar|reagendar).*\bou\b/u.test(text)) return "clarify";
@@ -47,7 +65,8 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
   }
   if (awaitingSlot && !/\b(?:preco|valor|custa|procedimento|endereco|pagar|pagamento)\b/u.test(text)
     && (timeReference.test(text) || /\b(?:primeiro|segundo|terceiro|pode ser|sim)\b/u.test(text))) return "reschedule";
-  if (!awaitingSlot && confirm.test(text) && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
+  const confirms = confirm.test(text) || confirmsEverySentence(input);
+  if (!awaitingSlot && confirms && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
   if (direct && /^nao[.! ]*$/u.test(text)) return "unavailable";
   return "question";
 }

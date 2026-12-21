@@ -284,3 +284,25 @@ test("responder à cobrança manual de confirmação abre a remarcação", async
   assert.equal(state.appointment.status, "pendente");
   assert.notEqual(+state.appointment.startTime, +start);
 });
+
+test("cumprimento, letra esticada e sim curto ao pedido de presença confirmam a avaliação", async () => {
+  const confirms = ["Oie, boa tarde\nPode confirmar 😊", "Olá, boa tarde Pode confirmar a minha presença", "Pode", "Podemos sim", "Olá bom dia podem sim",
+    "Bom dia! Pode sim pf", "Podeeee Bom dia", "Oii, pode confirmar", "Sim sim pode confirma!! Boa tarde.", "Ok combinado", "Ok Sim", "Sim Boa noite",
+    "Comfirmado", "Comparecerei 🤗🤗", "Bom dia, sim blz.", "Boa noite…\nPode confirmar a minha presença sim…\nAmanhã estarei aí…", "Oi, tudo bem? Pode confirmar"];
+  for (const input of confirms) assert.equal(attendanceIntent(input, true, false), "confirm", input);
+  for (const input of ["Oi", "Boa noite Não Não estou muito bem", "Sim Amanhã já posso fazer a aplicação?", "Boa tarde Sim 👏🏻 Desculpe Preciso adiar para o dia 09",
+    "Oi perdão, mudaram minha escala de amanhã, vou estar no trabalho", "Pode me passar o endereço?", "Boa noite…\nPode confirmar…\nMas não sei se consigo ir",
+    "Oie, boa tarde\nNão vou conseguir ir", "Podemos remarcar para a próxima semana?", "Ok, mas como funciona?", "👍🏽"]) assert.notEqual(attendanceIntent(input, true, false), "confirm", input);
+  assert.equal(attendanceIntent("Podemos sim", false, false), "question");
+  fixture();
+  assert.match((await reply("Oie, boa tarde\nPode confirmar 😊")).body, /presença está confirmada/);
+  assert.equal(state.appointment.status, "confirmado");
+});
+
+test("o texto da cliente é lido sem travar mesmo quando é longo", () => {
+  const started = Date.now();
+  attendanceIntent("oi ".repeat(2000) + "boa tarde ".repeat(500) + "x", true, false);
+  attendanceIntent("pode confirmar" + "!".repeat(5000) + " boa tarde".repeat(800) + " x", true, false);
+  attendanceIntent("sim, ".repeat(3000) + "x", true, false);
+  assert.ok(Date.now() - started < 500);
+});
