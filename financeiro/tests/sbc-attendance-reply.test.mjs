@@ -306,3 +306,50 @@ test("o texto da cliente é lido sem travar mesmo quando é longo", () => {
   attendanceIntent("sim, ".repeat(3000) + "x", true, false);
   assert.ok(Date.now() - started < 500);
 });
+test("adiar para o próximo ano é pedido de outra data, sem confundir ressalva ou promessa de voltar", () => {
+  for (const input of ["Pode deixar para o próximo ano", "Só posso no ano que vem", "deixa pra janeiro", "Prefiro depois das festas",
+    "Boa tarde Não vou conseguir ir Pode deixar para o próximo ano Obrigada", "Só consigo em janeiro", "Pode marcar para dia 12 de janeiro às 15h"])
+    assert.equal(attendanceIntent(input, true, false), "reschedule", input);
+  assert.equal(attendanceIntent("Pode deixar para janeiro?", true, false), "availability");
+  for (const input of ["Se der pode deixar para janeiro", "Em janeiro eu viajo", "Ano que vem me organizo para marcar", "não quero deixar para janeiro", "Não posso deixar para janeiro", "Não precisa deixar para janeiro"])
+    assert.notEqual(attendanceIntent(input, true, false), "reschedule", input);
+  assert.notEqual(attendanceIntent("Pode deixar para o próximo ano", false, false), "reschedule");
+});
+test("SBC libera a vaga, oferece janeiro no horário de costume e remarca na data ofertada", async () => {
+  const at = new Date("2026-12-22T17:02:10Z");
+  const booked = new Date("2026-12-23T18:00:00Z");
+  const absence = [["Boa tarde", 9], ["Não vou conseguir está", 7], ["Pode deixar para o próximo ano", 5]]
+    .map(([body, seconds], index) => ({ id: "burst" + index, fromMe: false, type: "text", body, timestamp: new Date(+at - seconds * 1000) }));
+  async function open() {
+    fixture();
+    Object.assign(state.appointment, { startTime: booked, endTime: new Date(+booked + 1_800_000) });
+    state.data.startTime = booked.toISOString();
+    return reply("Obrigada", absence, at);
+  }
+  const offer = await open();
+  assert.match(offer.body, /^Sem problema, podemos deixar para janeiro/);
+  assert.match(offer.body, /Tenho segunda-feira, 04\/01, 15:00; terça-feira, 05\/01, 15:00 ou quarta-feira, 06\/01, 15:00\./);
+  assert.match(offer.body, /O horário anterior foi liberado/);
+  assert.deepEqual(state.data.attendance.slots, ["2027-01-04T15:00", "2027-01-05T15:00", "2027-01-06T15:00"]);
+  assert.equal(state.appointment.status, "desmarcou");
+  assert.equal(state.notices[0].eventType, "cancelled");
+  for (const [answer, expected] of [["Terça às 15h", "2027-01-05T18:00:00.000Z"], ["dia 6 às 16h", "2027-01-06T19:00:00.000Z"], ["A primeira", "2027-01-04T18:00:00.000Z"],
+    ["Terça", "2027-01-05T18:00:00.000Z"], ["Pode ser segunda", "2027-01-04T18:00:00.000Z"], ["Segunda opção", "2027-01-05T18:00:00.000Z"]]) {
+    const prompt = await open();
+    const accepted = await reply(answer, [{ ...outgoing, id: "offer", messageId: "offer", respondedByName: "Alice", body: prompt.body, timestamp: new Date(+at + 1000) }], new Date(+at + 60_000));
+    assert.ok(accepted, answer);
+    assert.match(accepted.body, /foi remarcada/, answer);
+    assert.equal(state.appointment.startTime.toISOString(), expected, answer);
+    assert.equal(state.appointment.status, "pendente");
+  }
+});
+test("consultar janeiro mantém a reserva até a escolha", async () => {
+  const at = new Date("2026-12-22T17:02:10Z");
+  fixture();
+  state.appointment.startTime = new Date("2026-12-23T18:00:00Z");
+  state.data.startTime = "2026-12-23T18:00:00.000Z";
+  const offer = await reply("Pode deixar para janeiro?", [], at);
+  assert.match(offer.body, /janeiro/);
+  assert.equal(state.appointment.status, "pendente");
+  assert.equal(state.notices.length, 0);
+});

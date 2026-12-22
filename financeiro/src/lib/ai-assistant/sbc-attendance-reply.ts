@@ -19,6 +19,18 @@ const conditional = /\b(?:se (?:eu|for|precisar|conseguir)|talvez|nao sei|ainda 
 const changeCondition = /\b(?:se|caso|depende|taxas?|multa|custo|custa|cobram|cobranca|valor|pagar|politica|prazo|manter|mantenha|deixa como|sem precisar|desisti|melhor nao|nao quero mais)\b/u;
 const requestChange = /^(?:(?:sim|por favor) )?(?:(?:eu )?(?:quero|queria|preciso|precisamos|gostaria de|tenho que|vou(?: precisar| ter que)?|prefiro|vamos|podemos|pode(?:m)?(?: me)?) )?(?:remarcar|remarca|remarque|reagendar|reagenda|reagende|trocar|mudar|alterar)\b/u;
 const timeReference = /\d|\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)\b/u;
+const nextYear = String.raw`(?:(?:o |no )?(?:proximo ano|ano que vem)|janeiro|(?:depois|apos|passando) (?:d?as |d?o )?(?:festas|virada|ano novo|recesso))`;
+const nextYearReference = new RegExp(String.raw`\b${nextYear}\b`, "u");
+// "Pode deixar para o próximo ano" e "só consigo em janeiro" pedem outra data tanto quanto "quero remarcar".
+const postponement = new RegExp([
+  String.raw`\b(?:deixar?|deixe|ficar?|fique|passar?|passe|jogar?|marcar?|agendar?|adiar?|adie|transferir|transfere) (?:isso |ela |a avaliacao |a consulta )?(?:so |entao )?(?:para |pra |pro |em |no |ao )?(?:a |o )?(?:(?:primeira|segunda|terceira|quarta|ultima) semana de |(?:dia )?\d{1,2} (?:de )?)?${nextYear}\b`,
+  String.raw`\b(?:so|somente|apenas) (?:vou )?(?:posso|consigo|conseguir|conseguirei|poder|poderei|da|tenho disponibilidade)(?: ir)?(?: agora)? (?:em |no |na |para |pra |pro |a partir de )?(?:o )?${nextYear}\b`,
+  String.raw`\b(?:prefiro|pode ser|melhor)(?: ir)? (?:so )?(?:em |no |para |pra |pro )?(?:o )?${nextYear}\b`,
+].join("|"), "u");
+const refusesPostponement = /\b(?:nao|n) (?:(?:quero|posso|vou|precisa|preciso|consigo|da(?: para| pra)?) )?(?:deixar?|deixe|ficar?|passar?|passe|jogar?|marcar?|agendar?|adiar?|adie|transferir)\b/u;
+const onlyDay = /^(?:(?:pode ser|prefiro|melhor|quero|sim)[, ]+)?(?:(?:a|na|no|em|para|pra|pro) )?(?:(?:segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]?feira)?|(?:dia )?\d{1,2}\/\d{1,2}|dia \d{1,2})(?:[, ]+por favor)?[.! ]*$/u;
+const willReachOut = /\b(?:me organizo|entr(?:o|arei) em contato|(?:eu |te )(?:aviso|chamo|procuro|retorno)|vou ver|vejo (?:isso|depois))\b/u;
+
 export type AttendanceIntent = "confirm" | "cancel" | "reschedule" | "availability" | "unavailable" | "clarify" | "question";
 
 const greeting = String.raw`(?:oi+e*|ola+|opa|bom dia|boa tarde|boa noite|tudo bem|td bem)`;
@@ -36,6 +48,24 @@ function attendanceText(input: string) {
 function confirmsEverySentence(input: string) {
   const sentences = normalize(input).split(/[.!\n…]+/u).map(attendanceText).filter(Boolean);
   return sentences.length > 1 && sentences.every(sentence => confirm.test(sentence.replace(/^amanha /u, "")));
+}
+
+/** Pedido claro para deixar a avaliação para o ano seguinte, sem ressalva nem promessa de voltar a chamar. Recebe o texto já normalizado. */
+function postponesToNextYear(text: string) {
+  return nextYearReference.test(text) && postponement.test(text) && !noNewDate.test(text) && !changeCondition.test(text)
+    && !willReachOut.test(text) && !refusesPostponement.test(text);
+}
+
+export function mentionsNextYear(input: string) {
+  return nextYearReference.test(normalize(normalizeEvaluationDate(input)));
+}
+
+/** Uma confirmação pura ou só um cumprimento não devolve à Alice a conversa que ela passou para a equipe. */
+export function attendanceReplyNeedsAlice(bodies: readonly string[]) {
+  const input = bodies.join(" ");
+  if (!attendanceText(input).replace(/\b(?:muito )?(?:obrigad[oa]|obg|valeu)\b/gu, "").replace(/[!,.?\s]+/gu, "")) return false;
+  return attendanceIntent(input, true, false) !== "confirm"
+    && !bodies.every(body => !attendanceText(body) || attendanceIntent(body, true, false) === "confirm");
 }
 
 export function attendanceIntent(input: string, direct: boolean, awaitingSlot: boolean): AttendanceIntent {
@@ -59,12 +89,13 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
     if (/^(?:(?:sim[, ]+)?(?:pode|quero|preciso|gostaria de|vou) )?(?:cancelar|desmarcar|cancela|desmarca|cancele|desmarque)(?: (?:a |minha |meu |o )?(?:avaliacao|consulta|agendamento|horario))?(?:[, .]*(?:por favor|obrigad[oa]|sim))?[.! ]*$/u.test(request)) return "cancel";
     return "clarify";
   }
+  if ((direct || awaitingSlot) && postponesToNextYear(text)) return text.includes("?") ? "availability" : "reschedule";
   if (cannotAttend.test(text)) {
     if (noNewDate.test(text) || changeCondition.test(text)) return "question";
     if (direct || awaitingSlot) return "unavailable";
   }
   if (awaitingSlot && !/\b(?:preco|valor|custa|procedimento|endereco|pagar|pagamento)\b/u.test(text)
-    && (timeReference.test(text) || /\b(?:primeiro|segundo|terceiro|pode ser|sim)\b/u.test(text))) return "reschedule";
+    && (timeReference.test(text) || /\b(?:primeir[oa]|segundo|terceir[oa]|pode ser|sim)\b/u.test(text))) return "reschedule";
   const confirms = confirm.test(text) || confirmsEverySentence(input);
   if (!awaitingSlot && confirms && (direct || /confirmo|confirmar|comparecer/u.test(text))) return "confirm";
   if (direct && /^nao[.! ]*$/u.test(text)) return "unavailable";
@@ -119,7 +150,15 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   if (!availableSlots && /\bjaneiro\b/u.test(text)) {
     const january = sbcJanuaryOptions(text, now);
     if (january) return { ...invalidChoice, slots: january };
-    if (/\bsemana de janeiro\b/u.test(text)) return invalidChoice;
+  }
+  if (!dateParts.length && nextYearReference.test(text)) {
+    // Sem dia citado, "próximo ano" nunca vira oferta para esta semana.
+    const week = text.match(/\b(?:primeira|segunda|terceira|quarta|ultima) semana de janeiro\b/u)?.[0];
+    const part = text.match(/\b(?:de|pela|a) (?:manha|tarde|noite)\b/u)?.[0];
+    const upcoming = text.includes("janeiro") || saoPauloDateKey(now).slice(5, 7) !== "01";
+    const january = !availableSlots && upcoming && (!days.length || week)
+      ? sbcJanuaryOptions((week ?? "janeiro") + (part ? " " + part : ""), now) : null;
+    return { ...invalidChoice, slots: january ?? [] };
   }
   if (!clocks) return invalidChoice;
   const bare = text.match(/\bas (\d{1,2})\b(?![:h/])/u);
@@ -159,8 +198,15 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
     keys.add(dateKey);
   }
   if (!dateParts.length) {
+    const firstOffered = previous.length ? new Date([...previous].sort()[0].slice(0, 10) + "T12:00:00Z") : null;
+    const offeredFrom = firstOffered && +firstOffered - +anchor > 6 * dayMs ? firstOffered : null;
     for (const day of days) {
       const dow = weekdays.indexOf(day);
+      // "Terça às 15h" depois de uma oferta para janeiro é a terça ofertada, não a desta semana.
+      if (dow >= 0 && offeredFrom && !/semana que vem|proxima semana/u.test(text)) {
+        keys.add(saoPauloDateKey(new Date(+offeredFrom + (dow - offeredFrom.getUTCDay() + 7) % 7 * dayMs)));
+        continue;
+      }
       const offset = day === "hoje" ? 0 : day === "amanha" ? 1 : /semana que vem|proxima semana/u.test(text)
         ? 7 - (anchor.getUTCDay()+6)%7 + (dow+6)%7 : (dow - anchor.getUTCDay()+7)%7;
       keys.add(saoPauloDateKey(new Date(+anchor + offset*dayMs)));
@@ -170,6 +216,11 @@ export function rescheduleOptions(input: string, previous: readonly string[], no
   const carriedDay = !keys.size && carried?.dayKey && slotsOn(carried.dayKey).length ? carried.dayKey : null;
   if (carriedDay) keys.add(carriedDay);
   const hasDay = Boolean(dateParts.length || days.length || carriedDay);
+  // "Terça" sozinha, com uma única terça na oferta, aceita o horário ofertado.
+  if (keys.size === 1 && previous.length > 1 && onlyDay.test(text)) {
+    const accepted = previous.filter(slot => keys.has(slot.slice(0, 10)));
+    if (accepted.length === 1) return { slots: accepted, chosen: true, specified: true, dayKey: dayOf(accepted[0]), time: timeOf(accepted[0]) };
+  }
   const bounded = /\b(?:depois|apos|antes|a partir|ate|entre|por volta|umas)\b/u.test(text);
   const exact = !!time && !bounded && clocks.length <= 1;
   const previousDays = new Set(previous.map(slot => slot.slice(0, 10)));

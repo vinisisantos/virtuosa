@@ -3,7 +3,7 @@ import { after } from "next/server";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/agenda/finalization";
 import { scheduledEvaluationStatus } from "@/lib/sbc-evaluation-eve";
-import { alternativeAfterAbsence, attendanceIntent, rescheduleOptions } from "@/lib/ai-assistant/sbc-attendance-reply";
+import { alternativeAfterAbsence, attendanceIntent, mentionsNextYear, rescheduleOptions } from "@/lib/ai-assistant/sbc-attendance-reply";
 import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
@@ -21,6 +21,7 @@ const released = "O horário anterior foi liberado.";
 const stillBooked = "Sua avaliação continua marcada para ";
 const rescheduleInvitation = "Entendo, imprevistos acontecem 😊 Qual dia e horário seriam melhores para reagendarmos sua avaliação?";
 const singleOption = "Entendo 😊 Podemos reagendar sua avaliação para ";
+const nextYearIntro = "Sem problema, podemos deixar para janeiro 😊";
 const askDay = "Claro! Qual dia fica melhor para você? Assim posso conferir os horários disponíveis.";
 const clarifyChange = "Pode me explicar o que você gostaria de fazer com a sua avaliação?";
 // Reconhecer respostas a perguntas enviadas antes da troca de abordagem.
@@ -34,8 +35,10 @@ export type AttendanceOutcome = { kind: "reply"; reply: AttendanceReply } | { ki
 const display = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo",
   weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
 
+const toSaoPauloTime = (date: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo",
+  hour: "2-digit", minute: "2-digit" }).format(date);
 const asksNewSlot = (body: string) => body.startsWith("Para remarcar sua avaliação,") || body.startsWith("Qual outro dia e horário funciona para você remarcar")
-  || body.startsWith(released) || body.startsWith(stillBooked) || body.startsWith(singleOption)
+  || body.startsWith(released) || body.startsWith(stillBooked) || body.startsWith(singleOption) || body.startsWith(nextYearIntro)
   || body === rescheduleInvitation || body === askDay;
 const mentionsSchedule = (body: string) => evaluationTemporalReference.test(body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase());
 
@@ -191,6 +194,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
     let slots: string[] = [];
     let noticeId: string | null = null;
     let nextTime: Date | undefined;
+    let offersNextYear = false;
     let choice: { dayKey: string | null; time: string | null } | null = carried;
     if (choosingSlot) {
       const grid = context.prompt?.HORARIOS_OSASCO;
@@ -208,15 +212,25 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
         startTime: { lt: new Date(Math.max(...wanted.map(date => +date)) + duration) },
         endTime: { gt: new Date(Math.min(...wanted.map(date => +date))) } },
         select: { startTime: true, endTime: true } }) : [];
-      slots = candidates.filter(slot => {
+      const usualTime = toSaoPauloTime(reservation.startTime);
+      const nextYear = unit === "SBC" && mentionsNextYear(alternative ?? combined) && candidates.length > 1 && !options.chosen;
+      const keepsUsualTime = nextYear && !/\b(?:manh[ãa]|noite)\b|\b(?:de|a|à|pela) tarde\b/iu.test(combined);
+      const preferred = keepsUsualTime ? candidates.map(slot => {
+        const usual = slot.slice(0, 11) + usualTime;
+        return sbcEvaluationOptionsOn(slot.slice(0, 10), now).includes(usual) ? usual : slot;
+      }) : candidates;
+      slots = preferred.filter(slot => {
         const start = +new Date(slot + ":00-03:00");
         return start > +now && start !== +reservation.startTime && !busy.some(row => +row.startTime < start + duration && +row.endTime > start);
       }).slice(0,3);
       choice = { dayKey: options.dayKey, time: options.time };
+      offersNextYear = nextYear && slots.length > 0;
       // A grade já exclui recesso e horizonte; conferir de novo aqui impede que
       // um caminho futuro grave uma avaliação em dia fechado.
       const open = unit !== "SBC" || slots.length > 0 && sbcEvaluationOptionsOn(slots[0].slice(0, 10), now).includes(slots[0]);
       if (intent === "reschedule" && options.chosen && slots.length > 0 && open && (unit !== "Osasco" || slots[0] === candidates[0])) nextTime = new Date(slots[0] + ":00-03:00");
+      else if (nextYear && slots.length) body = "Tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join("; ").replace(/; (?=[^;]*$)/u, " ou ")
+        + ". Qual fica melhor para você? Se preferir outro dia de janeiro, é só me dizer.";
       else body = slots.length ? "Para remarcar sua avaliação, tenho " + slots.map(slot => display(new Date(slot + ":00-03:00"))).join(" ou ") + ". Qual horário você prefere?"
         : "Qual outro dia e horário funciona para você remarcar sua avaliação?";
     }
@@ -251,6 +265,7 @@ export async function prepareSbcAttendanceReply({ turn, token, context, now }: P
       if (slots.length === 1 && ambiguousAfterAside) body += " Quer mudar para " + display(new Date(slots[0] + ":00-03:00")) + "?";
       else body += slots.length ? " Qual dos horários que enviei você prefere?" : " Qual novo dia e horário você prefere?";
     } else if (unmarked) body = released + " " + body;
+    if (offersNextYear) body = nextYearIntro + " " + body;
     if (questions.length && questions.every(q => /endere[cç]o|onde fica|localiza[cç][ãa]o/iu.test(q))) {
       body += " O endereço é " + getEvaluationScheduleUnitConfigByUnit(unit)!.address + ".";
       questions = [];
