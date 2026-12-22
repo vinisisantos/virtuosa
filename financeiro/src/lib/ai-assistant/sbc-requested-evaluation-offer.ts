@@ -4,16 +4,20 @@ import { sbcSchedulingHorizonDays } from '#lib/ai-assistant/sbc-attendance-hours
 import { saoPauloDateKey } from '#lib/date-filter';
 import { evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { buildSbcEvaluationOptions, sbcEvaluationOptionsOn } from '#lib/ai-assistant/sbc-scheduling-policy';
+import { parseClockTokens } from '#lib/ai-assistant/clock-parser';
 import { normalizeEvaluationDate } from '#lib/ai-assistant/evaluation-reply-segments';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string;
   timestamp?: Date; respondedBy?: string | null; respondedByName?: string | null;
   messageId?: string; quotedMessageId?: string | null };
 
+const periods: Record<string, string> = { manha: 'morning', tarde: 'afternoon', noite: 'evening' };
 const DAY_MS = 86_400_000;
 const weekdays = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim();
 const asksForDay = /^(?:qual dia e periodo ficam melhores para voce fazer sua avaliacao|qual dia da semana e periodo ficam melhores para voce fazer sua avaliacao|qual dia posso agendar o seu horario de avaliacao)\?$/u;
+/** Perguntas de dia que a própria Alice faz ao retomar a agenda. Sem elas, nem "23/12" era lido como resposta. */
+const asksOnlyForDay = /^qual dia (?:da semana )?funciona para voce(?: fazer (?:a|sua) avaliacao)?(?: (?:a|de|pela) (manha|tarde|noite))?\?$/u;
 const asksForPeriodOnDay = /^qual periodo d[oa] (?:segunda(?:-feira)?|terca(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sabado) fica melhor para voce fazer sua avaliacao\?$/u;
 const offeredRequestedDay = /^Para [^,]+, \d{2}\/\d{2}\/\d{4}, posso agendar sua avaliação às /u;
 const explicitDate = /^(?:(?:pode ser|prefiro) )?(?:(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?[ ,]+)?(?:dia (\d{1,2})|(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?)(?: (?:pela|de|a) (manha|tarde|noite))?[.!?]*$/u;
@@ -34,7 +38,7 @@ function recentAlice(message: Message | undefined, now: Date) {
 
 function schedulingQuestion(message: Message, now: Date) {
   return recentAlice(message, now)
-    && (asksForDay.test(normalize(message.body)) || asksForPeriodOnDay.test(normalize(message.body)) || offeredRequestedDay.test(message.body));
+    && (asksForDay.test(normalize(message.body)) || asksOnlyForDay.test(normalize(message.body)) || asksForPeriodOnDay.test(normalize(message.body)) || offeredRequestedDay.test(message.body));
 }
 
 function requestedDate(message: Message, now: Date) {
@@ -52,7 +56,7 @@ function requestedDate(message: Message, now: Date) {
     if (date.getUTCDate() !== Number(dayOfMonth || day)
       || month && date.getUTCMonth() + 1 !== Number(month) || year && date.getUTCFullYear() !== Number(year)) continue;
     if (weekday && weekdays[date.getUTCDay()] !== weekday) return null;
-    return { key: saoPauloDateKey(date), period: period === 'manha' ? 'morning' : period === 'tarde' ? 'afternoon' : period === 'noite' ? 'evening' : null };
+    return { key: saoPauloDateKey(date), period: period ? periods[period] : null };
   }
   return null;
 }
@@ -82,6 +86,7 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
   if (!schedulingQuestion(team, now) || latest.quotedMessageId && latest.quotedMessageId !== team.messageId) return null;
 
   const first = isFirstEvaluationHourInquiry(latest.body);
+  const dayQuestion = normalize(team.body).match(asksOnlyForDay);
   let dateSource: Message = latest;
   if (first) {
     if (pending.length === 2) dateSource = pending[0];
@@ -89,19 +94,26 @@ export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: D
       || asksForPeriodOnDay.test(normalize(team.body)))) {
       dateSource = messages[teamIndex - 1];
     } else return null;
-  } else if (pending.length !== 1 || !asksForDay.test(normalize(team.body))) return null;
+  } else if (pending.length !== 1 || !asksForDay.test(normalize(team.body)) && !dayQuestion) return null;
 
-  const date = requestedDate(dateSource, now);
+  // Depois de "Qual dia funciona…?", um "23" sozinho é o dia do mês. Vira oferta com data completa, nunca reserva direta.
+  const bareDay = !availableSlots && dayQuestion && !first ? normalize(latest.body).match(/^(?:(?:no|pode ser(?: no)?) )?(\d{1,2})[.! ]*$/u)?.[1] : null;
+  const date = requestedDate(bareDay ? { ...dateSource, body: `dia ${bareDay}` } : dateSource, now);
   if (!date || dateSource.quotedMessageId && dateSource.quotedMessageId !== (pending.includes(dateSource) ? team.messageId : messages[teamIndex - 2]?.messageId)) return null;
-  if (!first && !availableSlots && buildSbcEvaluationOptions(now).some((slot) => slot.startsWith(date.key))) return null;
-  const slots = (availableSlots?.filter(slot => slot.startsWith(date.key + 'T')) ?? sbcEvaluationOptionsOn(date.key, now)).filter((slot) => !date.period || evaluationSlotPeriod(slot.slice(11)) === date.period)
+  if (!first && !availableSlots && !bareDay && buildSbcEvaluationOptions(now).some((slot) => slot.startsWith(date.key))) return null;
+  const period = date.period ?? (dayQuestion?.[1] ? periods[dayQuestion[1]] : null);
+  const open = availableSlots?.filter(slot => slot.startsWith(date.key + 'T')) ?? sbcEvaluationOptionsOn(date.key, now);
+  // O horário que a cliente acabou de dizer continua valendo quando só faltava o dia.
+  const said = dayQuestion && !first ? parseClockTokens(normalize(messages[teamIndex - 1]?.fromMe === false ? messages[teamIndex - 1].body : '').replace(/\b(\d{1,2})\s*hrs?\b/gu, '$1h')) : null;
+  const kept = said?.length === 1 ? open.filter(slot => slot.endsWith(`T${said[0].time}`)) : [];
+  const slots = kept.length ? kept : open.filter((slot) => !period || evaluationSlotPeriod(slot.slice(11)) === period)
     .slice(0, first ? 1 : 2);
   if (!slots.length) return null;
   const day = new Date(`${date.key}T12:00:00-03:00`);
   const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'America/Sao_Paulo' }).format(day);
   const label = `${weekday}, ${date.key.split('-').reverse().join('/')}`;
   const time = slots.map((slot) => slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h')).join(' ou ');
-  const body = first ? `Para ${label}, o primeiro horário de avaliação é às ${time}. Posso te agendar?`
+  const body = kept.length ? `Para ${label}, posso agendar sua avaliação às ${time}. Pode ser?` : first ? `Para ${label}, o primeiro horário de avaliação é às ${time}. Posso te agendar?`
     : `Para ${label}, posso agendar sua avaliação às ${time}. Qual horário fica melhor?`;
   return { body, slots, day: date.key };
 }
