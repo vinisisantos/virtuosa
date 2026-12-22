@@ -8,6 +8,7 @@ import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
+import { canResumeAfterPresenceRequest } from "@/lib/ai-assistant/autonomy/sbc-presence-resume";
 import { followsPregnancyTriage, triageEvaluationRequest } from "@/lib/ai-assistant/autonomy/sbc-triage-evaluation";
 import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
 import { canResumeAfterSbcBooking } from "@/lib/ai-assistant/autonomy/sbc-after-booking";
@@ -150,6 +151,10 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
           canResumeConversation = !selectSbcSchedulingExchange(history.reverse());
         }
       }
+    }
+    if (unit === "SBC" && afterHandoff && !canResumeConversation && conversation.aiModeUpdatedAt) {
+      canResumeConversation = await canResumeAfterPresenceRequest(tx, { conversationId: params.conversationId,
+        instanceId: params.instanceId, handedOffAt: conversation.aiModeUpdatedAt, source });
     }
     if (conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "human-takeover"
       && conversation.aiModeUpdatedAt && params.origin === "inbound" && source.timestamp > conversation.aiModeUpdatedAt) {
