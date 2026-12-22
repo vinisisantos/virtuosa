@@ -19,6 +19,7 @@ import { aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/p
 import { aliceMemoryEnabled } from "@/lib/alice/runtime-memory";
 import { loadAliceMemoryContext, type AliceMemoryRuntime } from "@/lib/alice/runtime-context";
 import { projectAliceAudioHistory, isAliceTextInput } from "@/lib/alice/audio/history";
+import { quotedMessageContext } from "@/lib/ai-assistant/quoted-message";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcChristmasLeadOffer, sbcChristmasOffer } from "@/lib/natal-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
@@ -100,6 +101,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const introduced = messages.some(message => message.fromMe && message.type === "text"
     && ["sent", "delivered", "read", "played"].includes(message.status) && containsAliceIntroduction(message.body));
   const mediaTextContext = aliceMediaTextContext(messages, source.id);
+  const marked = (message: typeof messages[number]) => quotedMessageContext(message, messages, (quoted) => sanitizeAiAssistantText(quoted.body, names));
   const handoffReason = continuation ? null : !isAliceTextInput(source) && !mediaTextContext ? "model_requested" as const
     : classifyAliceHandoff({ unit, campaignName, incomingMessages: incoming.map(message => message.body),
       procedureMessages: procedureMessages.map(message => message.body) });
@@ -130,10 +132,10 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName), ...(contactName ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}) },
       ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário." } : {}),
-      MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names) },
-      MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names) })),
+      MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names), ...marked(source) },
+      MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names), ...marked(message) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
-        ...(message.audioTranscribed ? { origem: "transcricao_audio" } : {}) })),
+        ...(message.audioTranscribed ? { origem: "transcricao_audio" } : {}), ...marked(message) })),
       ATENDIMENTO_AUTONOMO: true, APRESENTACAO_ALICE_ENVIADA: introduced,
       ...(mediaTextContext ? { ANEXOS_NAO_INTERPRETADOS: mediaTextContext } : {}),
     } as Prisma.InputJsonObject,

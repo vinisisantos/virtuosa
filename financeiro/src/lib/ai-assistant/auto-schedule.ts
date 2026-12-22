@@ -21,6 +21,7 @@ import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-n
 import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
 import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, EVALUATION_PROCEDURE_CONFIRMATION, affirmedOptionsQuestion,
   canConfirmProcedureAnswer, describesEvaluationGoal, procedureAnswerName, sbcBookingChoiceQuestion, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+import { procedureInQuotedMessage } from "@/lib/ai-assistant/quoted-message";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
@@ -212,7 +213,10 @@ export async function tryAliceAutoSchedule(params: {
     const answer = procedureAnswerName(exchange.procedureAnswer);
     const known = [evaluationProcedureDraft({ campaignName: client.campaignName }), ...procedureNames].filter(Boolean);
     answeredProcedure = known.find(name => name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) || null;
-    if (!answeredProcedure && answer.length > 1 && answer.length <= 80) {
+    if (!answeredProcedure && exchange.procedureReference) {
+      answeredProcedure = procedureInQuotedMessage(exchange.procedureReference, known);
+    }
+    if (!answeredProcedure && !exchange.procedureReference && answer.length > 1 && answer.length <= 80) {
       const service = await prisma.serviceCatalog.findFirst({ where: { active: true, unit: { in: [unit, "Todas"] },
         name: { equals: answer, mode: "insensitive" } }, select: { name: true } });
       if (service?.name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) answeredProcedure = service.name;
@@ -296,7 +300,8 @@ export async function tryAliceAutoSchedule(params: {
     const currentMessages = autonomy ? await projectAliceAudioHistory(messages.reverse(), params.conversationId, params.instanceId, tx) : messages.reverse();
     const currentExchange = selectSbcSchedulingExchange(currentMessages, new Date(), exchangeOptions);
     if (!currentExchange || currentExchange.reply.id !== reply.id || currentExchange.offer.id !== offer.id
-      || currentExchange.slot !== slot || currentExchange.asksEvaluationCost !== exchange.asksEvaluationCost
+      || currentExchange.slot !== slot || currentExchange.procedureReference !== exchange.procedureReference
+      || currentExchange.asksEvaluationCost !== exchange.asksEvaluationCost
       || JSON.stringify(currentExchange.pendingQuestions) !== JSON.stringify(exchange.pendingQuestions)
       || currentExchange.continuationMessages.length !== exchange.continuationMessages.length
       || currentExchange.continuationMessages.some((message, index) => {

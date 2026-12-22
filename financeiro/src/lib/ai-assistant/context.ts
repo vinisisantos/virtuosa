@@ -8,6 +8,7 @@ import { isAliceUnit } from "@/lib/ai-assistant/scope";
 import { requireAliceLiveRuntime } from "@/lib/ai-assistant/runtime";
 import { sbcGlutealDiabetesReply, classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { pumpHormoneRestrictionReply } from "@/lib/ai-assistant/pump-hormone";
+import { quotedMessageContext } from "@/lib/ai-assistant/quoted-message";
 import { AiAssistantError, aiAssistantDigest } from "@/lib/ai-assistant/policy";
 import { resolveAiAssistantContactName, sanitizeAiAssistantText } from "@/lib/ai-assistant/privacy";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -115,9 +116,11 @@ export async function loadAliceSuggestionContext(params: {
     ...messages.map((message) => message.respondedByName || ""),
     targetMessage?.respondedByName || "",
   ];
+  const marked = (message: ContextMessage) => quotedMessageContext(message, messages, (quoted) => sanitizeAiAssistantText(quoted.body, names));
   const dialogue = messages.map((message) => ({
     role: message.fromMe ? "atendente" : "cliente",
     text: sanitizeAiAssistantText(message.body, names),
+    ...marked(message),
   }));
   let lastTeamMessageIndex = -1;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -130,14 +133,17 @@ export async function loadAliceSuggestionContext(params: {
   const pendingMessages = pendingRawMessages.map((message) => ({
     id: message.id,
     text: sanitizeAiAssistantText(message.body, names),
+    ...marked(message),
   }));
   const sanitizedTargetMessage = targetMessage ? {
     id: targetMessage.id,
     text: sanitizeAiAssistantText(targetMessage.body, names),
+    ...marked(targetMessage),
   } : null;
   const sanitizedLatestCustomerMessage = latestCustomerMessage ? {
     id: latestCustomerMessage.id,
     text: sanitizeAiAssistantText(latestCustomerMessage.body, names),
+    ...marked(latestCustomerMessage),
   } : null;
   const now = new Date();
   const opening = latestAliceCampaignOpening(messages, now, targetMessage?.timestamp, unit);

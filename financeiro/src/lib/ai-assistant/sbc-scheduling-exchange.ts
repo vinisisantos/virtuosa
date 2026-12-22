@@ -9,6 +9,7 @@ import { aliceAutonomyResponseClaimsBooking } from '#lib/ai-assistant/autonomy/p
 import { evaluationReplyAffirms } from '#lib/ai-assistant/evaluation-confirmation';
 import { evaluationRequestedPeriod, evaluationSlotPeriod } from '#lib/ai-assistant/evaluation-offer-policy';
 import { isFirstEvaluationHourInquiry, sbcOptionByPosition, slotsOnExplicitEvaluationDate, slotsOnRequestedEvaluationDay } from '#lib/ai-assistant/sbc-requested-evaluation-offer';
+import { findQuotedMessage, pointsToQuotedMessage } from '#lib/ai-assistant/quoted-message';
 import { resolveSchedulingSlot, schedulingDayKey, type SchedulingState } from '#lib/ai-assistant/scheduling-state';
 
 type Message = { id: string; body: string; fromMe: boolean; status: string; type?: string; audioTranscribed?: boolean;
@@ -275,6 +276,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   const answers: T[] = [];
   const nameLocationQuestions: string[] = [];
   let procedureAnswer: string | null = null;
+  let procedureReference: string | null = null;
   let nameAnswer: string | null = null;
   let choiceTime = now;
   const isNameQuestion = (body?: string) => options.allowNameReply
@@ -290,7 +292,10 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
     if (!question?.fromMe || !(question.body === SBC_PROCEDURE_QUESTION || clarification || isNameQuestion(question.body))) break;
     if (!answer || answer.fromMe || answer.type && answer.type !== 'text'
       || authoredByAlice(question) !== true || !['sent', 'delivered', 'read', 'played'].includes(question.status)
-      || offerExpired(question, answer, now) || answer.quotedMessageId && answer.quotedMessageId !== question.messageId) return null;
+      || offerExpired(question, answer, now)) return null;
+    // Marcar outra mensagem ao dizer o procedimento aponta o tratamento; não desfaz o dia e o horário já escolhidos.
+    const quotesAnother = Boolean(answer.quotedMessageId && answer.quotedMessageId !== question.messageId);
+    if (quotesAnother && (isNameQuestion(question.body) || !canConfirmProcedureAnswer(answer.body))) return null;
     const replies = history.slice(questionIndex + 1);
     if (question.body === SBC_PROCEDURE_QUESTION || clarification) {
       if (procedureAnswer !== null) {
@@ -300,6 +305,7 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
       } else {
         if (clarification && history.at(-4)?.body !== SBC_PROCEDURE_QUESTION) return null;
         procedureAnswer = answer.body.trim();
+        if (quotesAnother && pointsToQuotedMessage(answer.body)) procedureReference = quotedTeamText(answer, messages);
       }
     } else {
       if (nameAnswer !== null) return null;
@@ -317,12 +323,19 @@ export function selectSbcSchedulingExchange<T extends Message>(messages: readonl
   const exchange = resolveSlot(history, choiceTime, options);
   if (!exchange) return null;
   const last = answers.at(-1);
-  if (!last) return { ...exchange, procedureAnswer, nameAnswer };
+  if (!last) return { ...exchange, procedureAnswer, procedureReference, nameAnswer };
   if (!exchange.slot || offerExpired(exchange.offer, last, now) || offerExpired(exchange.reply, last, now)
     || !(options.availableSlots ?? sbcEvaluationOptionsOn(exchange.slot.slice(0, 10), now)).includes(exchange.slot)) return null;
   return { ...exchange, reply: last, replies: [...exchange.replies, ...answers],
     continuationMessages: [...exchange.continuationMessages, ...followups],
-    pendingQuestions: [...exchange.pendingQuestions, ...nameLocationQuestions], procedureAnswer, nameAnswer };
+    pendingQuestions: [...exchange.pendingQuestions, ...nameLocationQuestions], procedureAnswer, procedureReference, nameAnswer };
+}
+
+/** Texto da mensagem da clínica que a resposta marcou, se chegou à cliente. */
+function quotedTeamText(answer: Message, messages: readonly Message[]) {
+  const quoted = findQuotedMessage(answer, messages);
+  return quoted?.fromMe && (!quoted.type || quoted.type === 'text')
+    && ['sent', 'delivered', 'read', 'played'].includes(quoted.status) ? quoted.body : null;
 }
 
 function resolveSlot<T extends Message>(messages: readonly T[], now: Date, options: ExchangeOptions) {

@@ -1,3 +1,4 @@
+import * as quotedMessage from "../src/lib/ai-assistant/quoted-message.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -20,6 +21,7 @@ function fixture(unit, messages, target = null) {
   const modules = {
     "#lib/date-filter": { saoPauloDateKey },
     "@/lib/db": { prisma },
+    "@/lib/ai-assistant/quoted-message": quotedMessage,
     "@/lib/ai-assistant/promotion-validity": promotionValidity,
     "@/lib/ai-assistant/autonomy/osasco-agenda": { osascoEvaluationSlots: async () => ["2026-11-09T14:00"] },
     "@/lib/whatsapp/instance-resolver": { getInstancesForRequest: async () => ({ instances: [{ id: "i", canReply: true }] }) },

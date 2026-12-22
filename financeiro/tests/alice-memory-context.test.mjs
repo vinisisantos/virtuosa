@@ -1,3 +1,4 @@
+import { quotedMessageInstructions } from "../src/lib/ai-assistant/quoted-message.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAliceContext } from "../src/lib/alice/build-context.ts";
@@ -189,4 +190,22 @@ test("nome em cadastro dispensa a pergunta de nome e sem nome a pergunta continu
   assert.equal(semNome.CONTATO.nome, null);
   assert.equal(semNome.CONTATO.nomeSalvoDisponivel, false);
   assert.equal(semNome.CONTATO.regra, undefined, "sem nome em cadastro a Alice ainda pergunta uma vez");
+});
+
+test("informa ao modelo a mensagem que a cliente marcou, só com um trecho e só da própria conversa", () => {
+  const presentation = `O Glúteos Perfeitos dá projeção e contorno. ${"Explicação longa. ".repeat(60)}`;
+  const history = [message("info", presentation, true, { messageId: "INFO", timestamp: earlier }),
+    message("ask", "Qual procedimento você gostaria de avaliar?", true, { messageId: "ASK", timestamp: new Date(now.getTime() - 2_000) }),
+    message("client", "Esse", false, { messageId: "ESSE", quotedMessageId: "INFO" })];
+  const prompt = buildAliceContext(contextInput({ history, targetMessageId: "client" }));
+  for (const entry of [prompt.ULTIMA_MENSAGEM_CLIENTE, prompt.MENSAGEM_ALVO, prompt.MENSAGENS_RECENTES_SEM_RESPOSTA[0], prompt.CONVERSA.at(-1)]) {
+    assert.equal(entry.text, "Esse");
+    assert.equal(entry.MENSAGEM_MARCADA.autor, "atendente");
+    assert.match(entry.MENSAGEM_MARCADA.texto, /^O Glúteos Perfeitos dá projeção/);
+    assert.ok(entry.MENSAGEM_MARCADA.texto.length <= 301);
+  }
+  assert.match(quotedMessageInstructions(prompt), /marcou ao responder/);
+  const unknown = buildAliceContext(contextInput({ history: [history[0], { ...history[2], quotedMessageId: "OUTRA" }] }));
+  assert.equal(unknown.ULTIMA_MENSAGEM_CLIENTE.MENSAGEM_MARCADA, undefined);
+  assert.equal(quotedMessageInstructions(unknown), null);
 });

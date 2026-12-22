@@ -15,6 +15,7 @@ import { projectAliceAudioHistory } from "../src/lib/alice/audio/history.ts";
 import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-mapping.ts";
 import { aliceCampaignOpening } from "../src/lib/pink-friday-sbc.ts";
 
+import * as quotedMessage from "../src/lib/ai-assistant/quoted-message.ts";
 import * as nameReply from "#lib/ai-assistant/evaluation-name-reply";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { shouldUpdateContactName } from "../src/lib/whatsapp/contact-name.ts";
@@ -32,14 +33,16 @@ function fixture(options = {}) {
   const [hour, minute] = time.split(":");
   const activation = JSON.stringify({ enabled: true, activatedAt: new Date(now - 60_000).toISOString() });
   const offer = { id: "offer", body: options.offerBody || `Podemos agendar em ${day}/${month}/${year} às ${hour}h${minute}?`, fromMe: true, status: "delivered", respondedByName: 'Alice', respondedBy: null, timestamp: new Date(now - 30_000), createdAt: new Date(now - 30_000) };
-  const reply = { id: options.replyId || "reply", type: "text", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000) };
+  const reply = { id: options.replyId || "reply", type: "text", body: options.replyBody || "Pode ser", fromMe: false, status: "read", timestamp: new Date(now - 10_000), createdAt: new Date(now - 10_000),
+    ...(options.replyQuotes ? { quotedMessageId: options.replyQuotes } : {}) };
   const extraReplies = (options.beforeReply || []).map((body, index) => ({ ...reply, id: `part-${index}`, body, timestamp: new Date(now - 20_000 + index) }));
-  const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, ...message, id: `continuation-${index}`,
+  const continuation = (options.afterOffer || []).map((message, index) => ({ ...reply, quotedMessageId: null, ...message, id: `continuation-${index}`,
     timestamp: new Date(now - 25_000 + index), ...(message.fromMe ? { respondedByName: 'Alice' } : {}) }));
-  const sourceMessage = { ...reply, id: "source", body: options.sourceBody || "Olá, vim pelo Botox Terço Superior", timestamp: new Date(now - (options.adAgeMs ?? 40_000)) };
+  const sourceMessage = { ...reply, quotedMessageId: null, id: "source", body: options.sourceBody || "Olá, vim pelo Botox Terço Superior", timestamp: new Date(now - (options.adAgeMs ?? 40_000)) };
   const prior = [...(options.noShowInvitation ? [{ ...offer, id: "missed", respondedByName: "Automação de agenda",
     timestamp: new Date(now - 60_000), body: "Você não conseguiu comparecer. Vamos reagendar?" }] : []),
-    sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body }))];
+    sourceMessage, ...(options.beforeOffer || []).map((body, i) => ({ ...sourceMessage, id: `prior-${i}`, body })),
+    ...(options.priorMessages || []).map((message, i) => ({ ...offer, timestamp: new Date(now - 35_000 + i), id: `prior-message-${i}`, ...message }))];
   const state = { ledger: null, appointment: null, sent: 0, updates: 0, locks: [], after: [], groupNotices: [], appointmentInput: null, confirmationInput: null,
     turnPatch: null, confirmationSawIntent: false };
   const deal = { id: "deal", clientId: "client", clientName: "Cliente Teste", unit, stage: options.stage || "novo_lead", commercialStatus: null,
@@ -70,7 +73,7 @@ function fixture(options = {}) {
       throw new Error(`unexpected SQL ${query}`);
     },
     whatsAppMessage: { findFirst: async (query) => query.where.id ? (options.changedCampaignMessage ? null : { id: query.where.id }) : ({ id: options.newMedia ? "new-audio" : reply.id }), findMany: async () => [
-      ...prior,
+      ...(options.changedPrior ? prior.slice(0, -1) : prior),
       options.changedMessage ? { ...offer, id: "different" } : offer,
       ...continuation.map((message) => options.changedContinuation && message.fromMe ? { ...message, respondedByName: 'Operadora' } : message),
       ...extraReplies.map((message) => options.changedPart ? { ...message, body: 'Não quero mais' } : message), reply,
@@ -124,6 +127,7 @@ function fixture(options = {}) {
   class NextResponse {}
   const modules = {
     "#lib/ai-assistant/evaluation-name-reply": nameReply,
+    "@/lib/ai-assistant/quoted-message": quotedMessage,
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
     "@/lib/pink-friday-sbc": { aliceCampaignOpening },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
@@ -892,4 +896,43 @@ test("SBC usa a quarta escolhida mesmo com uma oferta antiga de terça às 14h",
     assert.equal((await f.run({ schedulingState })).status, "booked");
     assert.equal(f.state.appointment.startTime.toISOString(), "2026-12-16T17:00:00.000Z");
   }
+});
+
+test('SBC: "esse" marcando a mensagem do tratamento responde ao procedimento e preserva dia e horário', async () => {
+  const presentation = 'Ótimo! O Glúteos Perfeitos é exatamente pra isso: dar mais projeção ao glúteo.\n\nÉ injetável, com o Pump Glúteo, ácido hialurônico e vitamina C.\n\nQuer agendar sua avaliação?';
+  const base = { autonomy: true, noProcedure: true, campaignName: 'Glúteo Perfeito', sourceBody: 'Harmonização', now: '2026-12-22T17:05:00Z', slot: '2026-12-23T14:00',
+    offerBody: 'Sim, amanhã, 23/12, temos horários à tarde! 😊\n\n14h, 14h30 ou 15h\n\nQual fica melhor pra você?' };
+  const run = async (body, quoted, extra = {}) => {
+    const tagged = { fromMe: true, messageId: 'TRATAMENTO', body: quoted };
+    // A mensagem marcada fica antes da oferta, como acontece na conversa.
+    const f = fixture({ ...base, ...extra, priorMessages: [tagged], replyBody: body, replyQuotes: 'TRATAMENTO',
+      afterOffer: extra.afterOffer || [{ body: '14', fromMe: false }, { body: SBC_PROCEDURE_QUESTION, fromMe: true }] });
+    return { f, result: await f.run() };
+  };
+  for (const body of ['Esse', 'Esse mesmo', 'É esse', 'Quero esse 😊', 'Esse aí, por favor', 'Sim, isso mesmo']) {
+    const { f, result } = await run(body, presentation);
+    assert.equal(result.status, 'booked', body);
+    assert.equal(f.state.appointmentInput.evaluationProcedure, 'Glúteo Perfeito');
+    assert.equal(f.state.appointmentInput.startTime.toISOString(), '2026-12-23T17:00:00.000Z');
+    assert.equal(f.state.sent, 1);
+  }
+  // Sem saber para qual tratamento a marcação aponta, pergunta uma vez e nunca supõe.
+  for (const quoted of ['Temos Glúteos Perfeitos e Botox. Qual prefere?', 'Tenho 16h, 16h30 ou 17h', 'O Endolaser trata flacidez.']) {
+    const { f, result } = await run('Esse', quoted);
+    assert.equal(result.procedureQuestion, EVALUATION_PROCEDURE_CONFIRMATION, quoted);
+    assert.equal(f.state.sent, 0);
+  }
+  const confirmed = await run('Esse', presentation, { afterOffer: [{ body: '14', fromMe: false }, { body: SBC_PROCEDURE_QUESTION, fromMe: true },
+    { body: 'Aquele', fromMe: false }, { body: EVALUATION_PROCEDURE_CONFIRMATION, fromMe: true }] });
+  assert.equal(confirmed.result.status, 'booked', 'a marcação também vale na confirmação');
+  for (const body of ['Não quero esse', 'Esse não', 'Quanto custa esse?', 'Cancela']) {
+    const { f, result } = await run(body, presentation);
+    assert.notEqual(result.status, 'booked', body);
+    assert.equal(f.state.sent, 0);
+  }
+  const lost = fixture({ ...base, replyBody: 'Esse', replyQuotes: 'FORA-DO-HISTORICO', afterOffer: [{ body: '14', fromMe: false }, { body: SBC_PROCEDURE_QUESTION, fromMe: true }] });
+  assert.equal((await lost.run()).procedureQuestion, EVALUATION_PROCEDURE_CONFIRMATION);
+  const changed = await run('Esse', presentation, { changedPrior: true });
+  assert.equal(changed.result.status, 'review', 'a mensagem marcada é relida na gravação');
+  assert.equal(changed.f.state.sent, 0);
 });

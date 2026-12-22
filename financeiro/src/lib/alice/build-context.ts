@@ -4,12 +4,13 @@ import { containsPersonalPresentation } from "@/lib/alice/presentation-filter";
 import { resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { aliceContinuityQuestionKeys, type AliceContinuityControls } from "@/lib/alice/context-controls";
+import { quotedMessageContext } from "@/lib/ai-assistant/quoted-message";
 import { isEmptySecretEncryptedEnvelope } from "@/lib/whatsapp/message-content";
 
 export type AliceContextMessage = {
   id: string; conversationId: string; body: string; type: string; fromMe: boolean;
   status: string; timestamp: Date; respondedByName: string | null; respondedBy?: string | null;
-  audioTranscribed?: boolean;
+  audioTranscribed?: boolean; messageId?: string; quotedMessageId?: string | null;
 };
 
 export type AliceRegisteredAppointment = {
@@ -119,7 +120,8 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
     questionsAsked: aliceContinuityQuestionKeys(memory?.perguntasFeitas || []),
     returningAfter24h: returnSeconds !== null && returnSeconds > 86_400, appointmentRegistered: Boolean(appointment),
   };
-  const dialogue = accepted.map(dialogueMessage);
+  const marked = (message: AliceContextMessage) => quotedMessageContext(message, accepted, (quoted) => String(dialogueMessage(quoted).text));
+  const dialogue = accepted.map((message): Prisma.InputJsonObject => ({ ...dialogueMessage(message), ...marked(message) }));
   const earlier = dialogue.slice(0, Math.max(0, dialogue.length - 12));
   const recent = dialogue.slice(-12);
   const earlierBytes = earlier.map((message) => Buffer.byteLength(JSON.stringify(message), "utf8"));
@@ -134,9 +136,9 @@ export function buildAliceContext(input: AliceContextInput): Prisma.InputJsonObj
     DADOS_AGENDA_ATUAIS: appointment ? { estado: appointment.state, data: appointment.date.toISOString(),
       dataLocal: new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(appointment.date),
       futura: appointment.date > now } : null,
-    MENSAGEM_ALVO: target ? { id: target.id, text: dialogueMessage(target).text } : null,
-    ULTIMA_MENSAGEM_CLIENTE: { id: customer.id, text: dialogueMessage(customer).text },
-    MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: dialogueMessage(message).text })),
+    MENSAGEM_ALVO: target ? { id: target.id, text: dialogueMessage(target).text, ...marked(target) } : null,
+    ULTIMA_MENSAGEM_CLIENTE: { id: customer.id, text: dialogueMessage(customer).text, ...marked(customer) },
+    MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: dialogueMessage(message).text, ...marked(message) })),
     HISTORICO_ANTERIOR: earlier.slice(omitted), HISTORICO_ANTERIOR_TRUNCADO: omitted > 0,
     HISTORICO_ANTERIOR_MENSAGENS_OMITIDAS: omitted, CONVERSA: recent,
     ...(input.autonomous ? { ATENDIMENTO_AUTONOMO: true } : {}),
