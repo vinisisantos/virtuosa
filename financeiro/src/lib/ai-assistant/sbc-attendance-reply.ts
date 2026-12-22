@@ -60,12 +60,9 @@ export function mentionsNextYear(input: string) {
   return nextYearReference.test(normalize(normalizeEvaluationDate(input)));
 }
 
-/** Uma confirmação pura ou só um cumprimento não devolve à Alice a conversa que ela passou para a equipe. */
+/** Só cumprimento ou agradecimento não devolve à Alice a conversa que ela passou para a equipe. */
 export function attendanceReplyNeedsAlice(bodies: readonly string[]) {
-  const input = bodies.join(" ");
-  if (!attendanceText(input).replace(/\b(?:muito )?(?:obrigad[oa]|obg|valeu)\b/gu, "").replace(/[!,.?\s]+/gu, "")) return false;
-  return attendanceIntent(input, true, false) !== "confirm"
-    && !bodies.every(body => !attendanceText(body) || attendanceIntent(body, true, false) === "confirm");
+  return Boolean(attendanceText(bodies.join(" ")).replace(/\b(?:muito )?(?:obrigad[oa]|obg|valeu)\b/gu, "").replace(/[!,.?\s]+/gu, ""));
 }
 
 export function attendanceIntent(input: string, direct: boolean, awaitingSlot: boolean): AttendanceIntent {

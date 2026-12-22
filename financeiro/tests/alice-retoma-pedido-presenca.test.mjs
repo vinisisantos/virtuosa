@@ -39,7 +39,7 @@ async function fixture(t, bodies, error = "unproven_booking") {
   return { pg, enqueue, mode };
 }
 
-test("depois de um repasse da Alice, quem responde que não vem ou quer outra data volta para ela", async t => {
+test("depois de um repasse da Alice, quem confirma, não vem ou quer outra data volta para ela", async t => {
   for (const bodies of [
     ["Boa tarde", "Não vou conseguir ir", "Pode deixar para o próximo ano", "Obrigada"],
     ["Só consigo em janeiro"],
@@ -47,6 +47,7 @@ test("depois de um repasse da Alice, quem responde que não vem ou quer outra da
     ["Quero remarcar"],
     ["Preciso cancelar"],
     ["Qual é o endereço?"],
+    ["Sim, confirmo"], ["Boa tarde", "Confirmado"], ["Pode"], ["Oie, boa tarde", "Pode confirmar 😊"],
   ]) await t.test(bodies.join(" / "), async t => {
     const f = await fixture(t, bodies);
     assert.equal((await f.enqueue()).queued, true);
@@ -54,8 +55,8 @@ test("depois de um repasse da Alice, quem responde que não vem ou quer outra da
   });
 });
 
-test("confirmação pura e cumprimento continuam com a equipe na conversa repassada", async t => {
-  for (const bodies of [["Sim, confirmo"], ["Boa tarde", "Confirmado"], ["Boa tarde"], ["Obrigada"]]) await t.test(bodies.join(" / "), async t => {
+test("cumprimento ou agradecimento sozinho continua com a equipe na conversa repassada", async t => {
+  for (const bodies of [["Boa tarde"], ["Obrigada"], ["Oi, bom dia!", "Muito obrigada"], ["👍"]]) await t.test(bodies.join(" / "), async t => {
     const f = await fixture(t, bodies);
     assert.equal((await f.enqueue()).queued, false);
     assert.equal(await f.mode(), "manual");
@@ -72,6 +73,7 @@ test("a equipe continua responsável quando a conversa exige uma pessoa", async 
     ["registro de outra conversa", absence, `UPDATE "AutomationLog" SET "triggerData"="triggerData" || '{"conversationId":"conversation-b"}'`],
     ["repasse posterior ao pedido", absence, `UPDATE "WhatsAppConversation" SET "aiModeUpdatedAt"='${at(90)}'`],
     ["escalonamento registrado", absence, `INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt") VALUES ('m','conversation-a','SBC',true,NOW())`],
+    ["confirmação em Manual escolhido por alguém", ["Sim, confirmo"], `UPDATE "WhatsAppConversation" SET "aiModeUpdatedBy"='operator'`],
     ["quer falar com uma pessoa", ["Não vou conseguir ir", "Quero falar com uma atendente"], "SELECT 1"],
     ["áudio na sequência", absence, `UPDATE "WhatsAppMessage" SET type='audio' WHERE id='source-a'`],
   ];
@@ -82,7 +84,9 @@ test("a equipe continua responsável quando a conversa exige uma pessoa", async 
     assert.equal(await f.mode(), "manual");
   });
   for (const error of ["clinical_safety", "customer_requested_human", "customer_contact_refused"]) await t.test(error, async t => {
-    const f = await fixture(t, absence, error);
-    assert.equal((await f.enqueue()).queued, false);
+    for (const bodies of [absence, ["Sim, confirmo"]]) {
+      const f = await fixture(t, bodies, error);
+      assert.equal((await f.enqueue()).queued, false);
+    }
   });
 });

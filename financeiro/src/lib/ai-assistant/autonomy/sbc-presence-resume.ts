@@ -11,8 +11,8 @@ const teamReview = ["clinical_safety", "minor_requires_review", "customer_contac
 
 /**
  * A Alice passou a conversa para a equipe e, dias depois, o CRM pediu a presença.
- * Quem responde que não vem, quer outra data ou tem dúvida volta para a Alice.
- * A confirmação pura continua com a equipe, por decisão de 21/12/2026.
+ * Quem confirma, avisa que não vem, quer outra data ou tem dúvida volta para a Alice,
+ * que também marca a presença sozinha (decisão de 22/12/2026).
  */
 export async function canResumeAfterPresenceRequest(tx: Prisma.TransactionClient, params: Params) {
   const { conversationId, instanceId, handedOffAt, source } = params;
