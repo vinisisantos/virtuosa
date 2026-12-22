@@ -654,6 +654,33 @@ test("saída rejeitada pelas guardas permite uma retomada manual da mesma fonte 
   } finally { await pg.close(); }
 });
 
+test("retomada automática que parou sem enviar nada aceita um único clique da equipe", async () => {
+  const { pg, adapter } = await database({ memory: true });
+  const now = new Date();
+  const input = { conversationId: "conversation-a", instanceId: ALICE_AUTONOMY_INSTANCE_ID, sourceMessageId: "source-a",
+    timestamp: now, origin: "inbound", resumeSoftFailureBy: "operator" };
+  const stop = async (change) => {
+    await pg.exec(`UPDATE "AliceAutonomousTurn" SET status='needs_human',error='sbc_unanswered_requires_team',
+      "replyRecoveryAt"=NOW(),"generationStartedAt"=NOW(),attempts=2,"providerMessageIds"='[]',"firstSentAt"=NULL`);
+    if (change) await pg.exec(`UPDATE "AliceAutonomousTurn" SET ${change}`);
+  };
+  try {
+    await activateFixture(pg, input.instanceId, now);
+    await pg.exec(`UPDATE "WhatsAppConversation" SET "aiMode"='agent',"aiModeUpdatedBy"='operator' WHERE id='conversation-a'`);
+    await insertTurn(pg, { instanceId: input.instanceId, origin: "inbound", status: "needs_human" });
+    for (const blocked of [`attempts=3`, `"providerMessageIds"='["already-sent"]'`, `"firstSentAt"=NOW()`, `"generationStartedAt"=NULL`, `"replyRecoveryAt"=NULL`]) {
+      await stop(blocked);
+      assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, false, blocked);
+    }
+    await stop();
+    assert.equal((await enqueueAliceAutonomousTurn({ ...input, resumeSoftFailureBy: undefined }, adapter, now)).queued, false, "só com ação explícita");
+    await pg.exec(`INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt") VALUES ('memory','conversation-a','SBC',TRUE,NOW())`);
+    assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, false, "alerta clínico continua com a equipe");
+    await pg.exec(`UPDATE "LeadMemory" SET "escalarHumano"=FALSE WHERE id='memory'`);
+    assert.equal((await enqueueAliceAutonomousTurn(input, adapter, now)).queued, true);
+  } finally { await pg.close(); }
+});
+
 test("relato ambíguo sobre gravidez recebe esclarecimento neutro e continua com revisão humana", async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {

@@ -231,7 +231,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
         // Faz a Alice reler pela data original: "amanhã" escrito na sexta não vira reserva para domingo.
         ...(beforeWindow ? { replyRecoveryAt: now } : {}) }, update: {},
       select: { id: true, status: true, error: true, origin: true, attempts: true, firstSentAt: true,
-        generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
+        replyRecoveryAt: true, generationStartedAt: true, nextMessageIndex: true, providerMessageIds: true, appointmentId: true },
     });
     if (params.trackUnanswered) await trackUnansweredSource(tx, params, source.timestamp);
     const sourceCutoff = new Date(now.getTime() - ALICE_AUTONOMY_RECOVERY_WINDOW_MS);
@@ -329,11 +329,14 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     const resumePrice = turn.error === "price_after_booking" && params.resumeHistoricalPriceBy;
     const resumeSchedule = turn.error === "schedule_option_expired_or_invalid" && params.resumeScheduleBy;
     // Uma saída rejeitada pelas guardas pode ser regenerada após ação explícita, sem liberar retomada automática.
-    const resumeRejectedOutput = ["unproven_booking", "presentation_not_separable"].includes(turn.error || "")
+    // A retomada por espera que gerou texto e nada enviou também: era o único beco sem saída depois da segunda tentativa.
+    const resumeFailedRecovery = turn.error === "sbc_unanswered_requires_team" && turn.attempts === 2
+      && Boolean(turn.replyRecoveryAt && turn.generationStartedAt);
+    const resumeRejectedOutput = (["unproven_booking", "presentation_not_separable"].includes(turn.error || "") || resumeFailedRecovery)
       && turn.origin === "inbound" && params.origin === "inbound";
     const resumeSoftFailure = (aliceCanContinueAfterSoftHandoff(turn.error || "") || resumeRejectedOutput)
       && params.resumeSoftFailureBy;
-    const resumeAttemptLimit = aliceRetryAttemptLimit(turn.error, turn.attempts);
+    const resumeAttemptLimit = resumeFailedRecovery ? 2 : aliceRetryAttemptLimit(turn.error, turn.attempts);
     const resumeClinicalFear = turn.error === "clinical_safety" && params.resumeClinicalFearBy;
     const resumeEmptyEnvelope = turn.error === "new_customer_message" ? params.resumeEmptyEnvelopeBy : undefined;
     const operator = resumeBooking || resumePrice || resumeSchedule || resumeSoftFailure || resumeClinicalFear || resumeEmptyEnvelope;
