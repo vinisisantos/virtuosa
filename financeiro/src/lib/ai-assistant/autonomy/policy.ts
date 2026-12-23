@@ -133,6 +133,14 @@ export function aliceImpliesRegisteredEvaluation(messages: string[]) {
     || /\b(?:esta|consta|ficou) na (?:nossa )?agenda\b/u.test(clause));
 }
 
+/** Resposta a uma mensagem de outro dia que trata o compromisso vencido como se ainda fosse acontecer hoje. */
+export function aliceTreatsPastVisitAsToday(messages: string[]) {
+  const coming = "(?:vindo|vem|vir|venha|vira|chegar|chegando|comparecer|ver voce|receber voce)";
+  const expected = new RegExp(`\\b(?:te|lhe) (?:esper(?:amos|o)|aguard(?:amos|o)|vemos|vejo)\\b|\\b(?:esperamos|aguardamos) (?:voce|por voce)\\b`
+    + `|\\b${coming}\\b[^.!?\\n]{0,30}\\bhoje\\b|\\bhoje\\b[^.!?\\n]{0,30}\\b${coming}\\b|\\bate (?:logo|mais tarde|daqui a pouco)\\b`, "u");
+  return claimClauses(plainClaim(messages)).some(clause => expected.test(clause));
+}
+
 export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
   const text = plainClaim(messages);
   if (claimClauses(text).some(clause => agendaChange.test(clause))) return true;

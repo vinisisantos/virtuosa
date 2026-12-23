@@ -186,3 +186,37 @@ test('o endereço de reserva não substitui a equipe em compromisso do dia nem e
     } finally { await f.pg.close(); }
   }
 });
+
+/** Resposta que chegou a ser enviada: a pergunta era de ontem e o texto dizia "vindo hoje" e "te esperamos". */
+const lateWelcome = ['Olá! Fico feliz que esteja vindo hoje 😊\n\nO endereço é Avenida das Nações Unidas, 30.\n\nTe esperamos!'];
+test('mensagem de outro dia nunca é respondida como se a visita fosse hoje', async () => {
+  for (const replies of [[lateWelcome, lateWelcome], [claimed, lateWelcome], [['Seu horário das 19h é na Avenida das Nações Unidas, 30.'], lateWelcome]]) {
+    const f = await resumedFixture(replies);
+    try {
+      assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent', (await f.readTurn()).error);
+      assert.equal(f.state.sends.length, 1);
+      assert.match(f.state.sends[0], /Desculpe a demora[\s\S]+Você conseguiu comparecer\?/);
+      assert.doesNotMatch(f.state.sends[0], /hoje|esperamos/i);
+    } finally { await f.pg.close(); }
+  }
+  const f = await resumedFixture([lateWelcome, lateWelcome], { body: 'Tenho um botox agendado hoje, está certo?' });
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'needs_human');
+    assert.deepEqual(f.state.sends, []);
+  } finally { await f.pg.close(); }
+});
+
+test('a redação refeita sem horários mantém a correção de agenda', async () => {
+  const f = await resumedFixture([['Seu horário das 19h é na Avenida das Nações Unidas, 30.'], answer]);
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent', (await f.readTurn()).error);
+    assert.deepEqual(f.calls, [false, true]);
+    assert.deepEqual(f.state.sends, answer);
+  } finally { await f.pg.close(); }
+});
+
+test('a conferência de data não confunde perguntas nem condições do dia', async () => {
+  const { aliceTreatsPastVisitAsToday: wrong } = await import('../src/lib/ai-assistant/autonomy/policy.ts');
+  for (const text of ['Te esperamos!', 'Que bom que você vem hoje.', 'Hoje vamos receber você às portas abertas.', 'Até logo!']) assert.equal(wrong([text]), true, text);
+  for (const text of ['Você conseguiu comparecer?', 'Hoje a clínica já está fechada.', 'O valor continua válido hoje.', 'Quer vir hoje?', ...answer]) assert.equal(wrong([text]), false, text);
+});

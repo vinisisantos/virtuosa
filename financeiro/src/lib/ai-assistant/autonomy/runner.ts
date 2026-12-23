@@ -24,7 +24,7 @@ import { claimAliceAutonomousTurn, recoverAliceAutonomousTurns } from "@/lib/ai-
 import { validateAliceAutonomousTurn, AliceAutonomyStopped } from "@/lib/ai-assistant/autonomy/guard";
 import { finishAliceAutonomousTurn, notifyAliceAutonomousHandoff, type AliceHandoffReceipt } from "@/lib/ai-assistant/autonomy/lifecycle";
 import { ALICE_AUTONOMY_COMPLEMENT_MS, aliceAutonomyRequiresHumanOwnership, aliceAutonomyResponseClaimsBooking,
-  aliceImpliesRegisteredEvaluation } from "@/lib/ai-assistant/autonomy/policy";
+  aliceImpliesRegisteredEvaluation, aliceTreatsPastVisitAsToday } from "@/lib/ai-assistant/autonomy/policy";
 import { aliceAutonomyOfferedSlots, aliceAutonomySchedulingTextValid, aliceAutonomySchedulingFailure } from "@/lib/ai-assistant/autonomy/content-policy";
 import { readAliceTurnPayload, legacyAliceTurnPayload, guardAliceTurn, auditAliceGuardEvents, type AliceTurnPayload } from "@/lib/alice/turn-payload";
 import { getOrCreateMemory, recordAliceSentMessage } from "@/lib/alice/memory";
@@ -504,6 +504,7 @@ export async function processAliceAutonomousTurn(
         data: { messagesJson: payload || messages } });
       return saved.count > 0;
     };
+    const treatsPastAsToday = (texts: string[]) => staleScheduling && turn.nextMessageIndex === 0 && aliceTreatsPastVisitAsToday(texts);
     // Um compromisso ainda por vir e sem registro precisa da equipe; este último recurso só cobre dias que já passaram.
     const addressFallback = firstRecoveryReply && staleScheduling ? resumedAddressReply(context) : null;
     const saveOperationalReply = async (reply: string | string[]) => {
@@ -703,6 +704,9 @@ export async function processAliceAutonomousTurn(
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
         await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
       }
+      if (guarded.status === "ready" && treatsPastAsToday(guarded.payload.proposal.resposta) && await rewriteReply("unproven_booking")) {
+        guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
+      }
       if (guarded.status === "handoff" && addressFallback) {
         if (!await saveOperationalReply(addressFallback)) return "skipped";
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
@@ -750,7 +754,7 @@ export async function processAliceAutonomousTurn(
           return "skipped";
         }
         // Osasco valida até o dia da semana pela grade local. A recuperação de SBC pede uma resposta sem horários.
-        const retryContext = { ...context, schedulingRetry: true,
+        const retryContext = { ...context, schedulingRetry: true, bookingClaimRetry: retriedReply || Boolean(staleScheduling),
           prompt: context.prompt.UNIDADE === "Osasco" ? context.prompt : { ...context.prompt, HORARIOS_SBC: [] } };
         let retried: AutonomousGeneration;
         try {
@@ -820,6 +824,13 @@ export async function processAliceAutonomousTurn(
         message = messages[0];
         if (!aliceAutonomySchedulingTextValid(messages, now(), context.prompt)) return scheduleFailure("retry_invalid", "continuity_invalid");
       }
+    }
+    // Última conferência, depois de qualquer redação: um "hoje" de outro dia nunca vira um "te esperamos".
+    if (treatsPastAsToday(messages)) {
+      await auditRejectedGeneration("past_visit_as_today");
+      if (!addressFallback) return human("model_requested", "sbc_unanswered_requires_team");
+      if (!await saveOperationalReply(addressFallback)) return "skipped";
+      message = messages[0];
     }
     if (aliceMentionsOtherUnit(turn.unit, messages.slice(responseIndex))) return human("model_requested", "unit_mismatch");
     const sending = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" }, data: { status: "sending" } });

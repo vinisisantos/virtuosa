@@ -6,7 +6,7 @@ export const ALICE_BOOKING_CLAIM_CORRECTION = [
   "Não use agendado, marcado, reservado, confirmado, remarcado, registrado ou anotado para um horário, nem “te esperamos”. Não prometa registrar, verificar ou retornar.",
   "Responda ao que foi perguntado com os fatos da unidade, como endereço, valores e procedimento.",
   "Se a pessoa disser que já combinou um horário com a equipe, diga apenas que por aqui você não consegue ver esse horário, sem negar que ele exista nem repetir a data ou a hora, e não ofereça uma avaliação no lugar.",
-  "Se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer. Se a pessoa ainda está escolhendo, pergunte o dia e o período que prefere.",
+  "Compare a data da mensagem com agora: “hoje” em uma mensagem de outro dia já passou. Nesse caso, peça desculpas pela demora e pergunte se conseguiu comparecer, sem dizer que espera a pessoa hoje. Se a pessoa ainda está escolhendo, pergunte o dia e o período que prefere.",
 ].join(" ");
 
 /** Segunda redação de uma mensagem retomada, quando a primeira pediu revisão da equipe sem um motivo de saúde. */
