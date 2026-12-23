@@ -59,12 +59,13 @@ test('SBC permite o clique para retomar janeiro após pausa durante a geração,
       UPDATE "AliceAutonomousTurn" SET attempts=1, "generationStartedAt"='2026-12-15 18:19:02',
         "completedAt"='2026-12-15 18:19:12',"usageRecorded"=true,"messagesJson"='null' WHERE id='turn-a'`);
     for (const guard of ['"firstSentAt"=NOW()', '"providerMessageIds"=\'[1]\'', '"appointmentId"=\'booked\'',
-      '"usageRecorded"=false', 'attempts=2', '"messagesJson"=\'["rascunho"]\'']) {
+      ]) {
       await f.pg.exec('UPDATE "AliceAutonomousTurn" SET ' + guard + " WHERE id='turn-a'");
       await assert.rejects(f.activate(), error => error.status === 409);
       await f.pg.exec(`UPDATE "AliceAutonomousTurn" SET "firstSentAt"=NULL, "providerMessageIds"='[]',
         "appointmentId"=NULL, "usageRecorded"=true, attempts=1, "messagesJson"='null' WHERE id='turn-a'`);
     }
+    await f.pg.exec(`UPDATE "AliceAutonomousTurn" SET "messagesJson"='["rascunho"]' WHERE id='turn-a'`);
     await f.activate();
     const turn = await f.turn();
     assert.equal(turn.status,'queued');
@@ -100,7 +101,7 @@ test('a retomada vale para as outras pausas manuais e segue barrando caso clíni
   try {
     await f.pg.query(`INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt")
       VALUES ('memory','conversation-a','SBC',TRUE,NOW())`);
-    await assert.rejects(() => f.activate(), /não retomou a mensagem pendente/);
+    await assert.rejects(() => f.activate(), /assunto de saúde/);
     assert.equal((await f.turn()).status, 'skipped');
   } finally { await f.pg.close(); }
 });
@@ -132,5 +133,83 @@ test('a equipe retoma um turno rejeitado antes de gerar resposta', async () => {
     assert.equal(turn.error, null);
     // A resposta barrada não é reaproveitada: o turno recomeça do zero.
     assert.equal(turn.messagesJson, null);
+  } finally { await f.pg.close(); }
+});
+
+const stopped = (f, change) => f.pg.exec(`UPDATE "AliceAutonomousTurn" SET status='needs_human',error='unproven_booking',attempts=2,
+  "generationStartedAt"=NOW(),"replyRecoveryAt"='2026-12-08 20:00:00',"firstSentAt"=NULL,"providerMessageIds"='[]',"appointmentId"=NULL,
+  "messagesJson"='null',"claimToken"=NULL WHERE id='turn-a'; ${change ? `UPDATE "AliceAutonomousTurn" SET ${change} WHERE id='turn-a';` : ''}`);
+const mode = async f => (await f.pg.query(`SELECT "aiMode" FROM "WhatsAppConversation" WHERE id='conversation-a'`)).rows[0].aiMode;
+
+/** A resposta foi barrada na hora e de novo na retomada por espera; o botão recusava a ativação inteira. */
+test('o clique reabre qualquer parada sem envio, seja qual for o motivo ou o número de tentativas', async () => {
+  const f = await fixture();
+  try {
+    for (const change of ['', 'attempts=5', `error='presentation_not_separable',attempts=3`, `error='sbc_unanswered_requires_team',attempts=3`,
+      `error='sbc_unanswered_requires_team',"replyRecoveryAt"=NULL`, `error='repeated_choice_clarification'`, `error='model_requested'`,
+      `error='audio_requires_review'`, `error='context_too_large'`, `error='booking_requires_review'`, `error='human_review_requested',attempts=4`,
+      `status='failed',error='schedule_option_expired_or_invalid'`, `status='failed',error='worker_interrupted_no_retry'`,
+      `status='skipped',error='human_takeover',attempts=1`, `status='skipped',error='conversation_changed'`, `error='codigo_futuro'`]) {
+      await stopped(f, change);
+      await f.pg.query(`UPDATE "WhatsAppConversation" SET "aiMode"='manual' WHERE id='conversation-a'`);
+      assert.equal(await f.activate(), 'turn-a', change);
+      const turn = await f.turn();
+      assert.deepEqual([turn.status, turn.error, turn.messagesJson, turn.completedAt, turn.replyDueAt], ['queued', null, null, null, null], change);
+      assert.equal(await mode(f), 'agent', change);
+    }
+  } finally { await f.pg.close(); }
+});
+
+test('mensagem antiga, figurinha e áudio também são retomados e relidos pela data em que chegaram', async () => {
+  for (const change of [`timestamp='2026-11-20 12:00:00',"createdAt"='2026-11-20 12:00:00'`, `type='sticker',body=''`, `type='audio',body=''`]) {
+    const f = await fixture();
+    try {
+      await stopped(f);
+      await f.pg.exec(`UPDATE "WhatsAppMessage" SET ${change} WHERE id='source-a'`);
+      assert.equal(await f.activate(), 'turn-a', change);
+      assert.equal(+(await f.turn()).replyRecoveryAt, +now, change);
+    } finally { await f.pg.close(); }
+  }
+});
+
+test('o que precisa da equipe continua em Manual e a mensagem diz o que fazer', async () => {
+  const f = await fixture();
+  try {
+    for (const [change, text] of [[`"firstSentAt"=NOW()`, /pode ter chegado/], [`"providerMessageIds"='["enviada"]'`, /pode ter chegado/],
+      [`status='uncertain',error='provider_send_uncertain_no_retry'`, /pode ter chegado/], [`"appointmentId"='reserva'`, /agendamento ligado/],
+      [`error='clinical_safety'`, /assunto de saúde/], [`error='minor_requires_review'`, /assunto de saúde/],
+      [`error='customer_requested_human'`, /pediu atendimento da equipe/], [`error='customer_contact_refused'`, /não receber mensagens/],
+      [`error='unsupported_procedure'`, /não está na base/]]) {
+      await stopped(f, change);
+      const before = await f.turn();
+      await assert.rejects(f.activate(), error => error.status === 409 && text.test(error.message), change);
+      assert.equal(await mode(f), 'manual', change);
+      assert.deepEqual(await f.turn(), before, change);
+    }
+    await stopped(f);
+    await f.pg.exec(`INSERT INTO "AliceAutoSchedule" (id,"conversationId","replyMessageId",state) VALUES ('ledger','conversation-a','source-a','reserving')`);
+    await assert.rejects(f.activate(), /agendamento ligado/);
+  } finally { await f.pg.close(); }
+});
+
+test('depois da resposta da equipe a Alice é ativada, inclusive após assunto de saúde', async () => {
+  const f = await fixture();
+  try {
+    await stopped(f, `error='clinical_safety'`);
+    await f.pg.exec(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,status,timestamp,"respondedBy") VALUES
+      ('equipe','conversation-a','equipe',TRUE,'Conversei com a profissional.','read','2026-12-09 01:09:50','operator')`);
+    assert.equal(await f.activate(), null);
+    assert.equal(await mode(f), 'agent');
+    assert.equal((await f.turn()).error, 'clinical_safety');
+  } finally { await f.pg.close(); }
+});
+
+test('quem encerrou a conversa não recebe resposta, mas a Alice fica ativa para a próxima mensagem', async () => {
+  const f = await fixture();
+  try {
+    await stopped(f, `status='skipped',error='customer_declined'`);
+    assert.equal(await f.activate(), null);
+    assert.equal(await mode(f), 'agent');
+    assert.equal((await f.turn()).status, 'skipped');
   } finally { await f.pg.close(); }
 });

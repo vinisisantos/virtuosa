@@ -1,5 +1,14 @@
 import { SBC_SCHEDULING_RETRY_INSTRUCTIONS } from "@/lib/ai-assistant/sbc-attendance-hours";
 
+/** Segunda redação, quando a primeira afirmou um agendamento que o CRM não comprova. */
+export const ALICE_BOOKING_CLAIM_CORRECTION = [
+  "CORRECAO_DE_AGENDA: a redação anterior foi barrada porque afirmava um agendamento sem registro no CRM. Escreva de novo.",
+  "Não use agendado, marcado, reservado, confirmado, remarcado, registrado ou anotado para um horário, nem “te esperamos”. Não prometa registrar, verificar ou retornar.",
+  "Responda ao que foi perguntado com os fatos da unidade, como endereço, valores e procedimento.",
+  "Se a pessoa disser que já combinou um horário com a equipe, diga apenas que por aqui você não consegue ver esse horário, sem negar que ele exista nem repetir a data ou a hora, e não ofereça uma avaliação no lugar.",
+  "Se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer. Se a pessoa ainda está escolhendo, pergunte o dia e o período que prefere.",
+].join(" ");
+
 export function aliceLocalSchedulingInstructions(unit: unknown, retry = false) {
   let instructions = "";
   if (unit === "Osasco") {

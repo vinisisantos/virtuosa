@@ -118,9 +118,8 @@ test('clique em Autônomo no SBC retoma a pergunta nova registrada depois do ate
   } finally { await f.pg.close(); }
 });
 
-test('retomada de mensagem em Manual preserva a pausa quando já houve tentativa ou revisão clínica', async () => {
+test('retomada de mensagem em Manual preserva a pausa quando há revisão clínica', async () => {
   for (const protectedState of [
-    `UPDATE "AliceAutonomousTurn" SET attempts=1, "generationStartedAt"=NOW() WHERE id='turn-a'`,
     `INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","updatedAt") VALUES ('review','conversation-a','SBC',true,NOW())`,
   ]) {
     const f = await fixture();

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { AiAssistantError } from "@/lib/ai-assistant/policy";
 import { clearAliceEscalationOnResume } from "@/lib/alice/runtime-memory";
@@ -5,8 +6,22 @@ import { aliceCanResumeGeneralFear, aliceHealthHistoryRequiresHuman } from "@/li
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { ALICE_AUTONOMY_RECOVERY_WINDOW_MS } from "@/lib/ai-assistant/autonomy/policy";
 import { enqueueAliceTurnInTransaction, lockAliceQueue } from "@/lib/ai-assistant/autonomy/queue";
+import { pendingRefusalText, reopenPendingAliceTurn } from "@/lib/ai-assistant/autonomy/pending-reopen";
 import { recoverAlicePeriodNegotiation } from "@/lib/ai-assistant/autonomy/period-negotiation-recovery";
 import { isSbcBookingChoiceClarification } from "@/lib/ai-assistant/sbc-scheduling-exchange";
+
+type Enqueued = { queued: boolean; reason: string; turnId?: string };
+/** Conclui a retomada pedida pela equipe. Devolve o turno a processar ou null quando não há resposta pendente. */
+async function resumePending(turn: Enqueued, tx: Prisma.TransactionClient, now: Date) {
+  if (turn.queued) return turn.turnId || null;
+  if (["processing", "sending", "sent"].includes(turn.reason)) return null;
+  const refusal = turn.turnId ? await reopenPendingAliceTurn(turn.turnId, tx, now)
+    : turn.reason === "manual_only" ? "manual_only" : "unknown";
+  // Quem encerrou a conversa não espera resposta: a Alice fica pronta para a próxima mensagem.
+  if (refusal === "declined") return null;
+  if (refusal) throw new AiAssistantError(pendingRefusalText(refusal), 409);
+  return turn.turnId || null;
+}
 
 type ModeSnapshot = { aiMode: string; aiModeUpdatedBy: string | null; aiModeUpdatedAt: Date | null; instanceId: string };
 
@@ -39,9 +54,7 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
       if (latest && !latest.fromMe && latest.timestamp >= activatedAt) {
         const turn = await enqueueAliceTurnInTransaction({ conversationId, instanceId: prior.instanceId,
           sourceMessageId: latest.id, timestamp: latest.timestamp, origin: "inbound", resumeHumanPauseBy: operator }, tx, activatedAt, now);
-        if (!turn.queued && !["processing", "sending", "sent"].includes(turn.reason)) {
-          throw new AiAssistantError("Confira a mensagem pendente e o acompanhamento da conversa antes de retomar.", 409);
-        }
+        await resumePending(turn, tx, now);
       }
       return null;
     }
@@ -52,7 +65,9 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
         select: { origin: true, status: true, error: true, attempts: true, firstSentAt: true, generationStartedAt: true,
           nextMessageIndex: true, providerMessageIds: true, appointmentId: true, messagesJson: true, claimToken: true },
       });
-      const origin = existing?.origin === "inbound" || (!existing && latest.timestamp >= activatedAt) ? "inbound" : "backlog";
+      // Uma mensagem anterior ao início da operação entra como pendência antiga, mesmo que já tenha um turno.
+      const sinceActivation = latest.timestamp >= activatedAt && latest.createdAt >= activatedAt;
+      const origin = sinceActivation && existing?.origin !== "backlog" ? "inbound" : "backlog";
       let resumeClinicalFearBy: string | undefined;
       const recoveryCutoff = new Date(now.getTime() - ALICE_AUTONOMY_RECOVERY_WINDOW_MS);
       if (prior.aiMode === "manual" && prior.aiModeUpdatedBy === "alice-handoff" && existing
@@ -98,17 +113,12 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
         resumeEmptyEnvelopeBy: operator,
         resumeMediaTextBy: operator,
       }, tx, activatedAt, now);
-      if (!turn.queued && !["processing", "sending", "sent"].includes(turn.reason)) {
-        throw new AiAssistantError(turn.reason === "booking_not_excluded"
-          ? "A Alice não retomou a mensagem. Confira o agendamento vinculado à conversa antes de responder."
-          : "A Alice não retomou a mensagem pendente. Confira o histórico e o acompanhamento antes de responder.", 409);
-      }
-      if (turn.queued && turn.turnId) {
+      pendingTurnId = await resumePending(turn, tx, now);
+      if (pendingTurnId) {
         await tx.aliceAutonomousTurn.updateMany({
-          where: { id: turn.turnId, conversationId, instanceId: prior.instanceId, status: "queued", availableAt: { gt: now } },
+          where: { id: pendingTurnId, conversationId, instanceId: prior.instanceId, status: "queued", availableAt: { gt: now } },
           data: { availableAt: now },
         });
-        pendingTurnId = turn.turnId;
       }
     }
     if (prior.aiMode === "manual" && prior.aiModeUpdatedBy === operator && latest?.fromMe

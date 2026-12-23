@@ -138,15 +138,18 @@ export async function processAliceAutonomousTurn(
     if (completed.count) await markCompletedAliceRepliesRead(tx, [turn.id]);
     return completed.count ? "sent" : "skipped";
   });
+  const auditRejectedGeneration = async (reason: string) => {
+    try {
+      await database.auditLog.create({ data: { userName: "Alice", action: "alice_generation_rejected", entity: "AliceAutonomousTurn",
+        entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason }) } });
+    } catch { console.error("[AliceAutonomy] generation audit unavailable"); }
+  };
   const human = async (reason: "clinical_safety" | "unsupported_procedure" | "model_requested", error: string = reason,
     handoffReceipt?: AliceHandoffReceipt) => {
     // Manter o encaminhamento existente em Osasco sem perder o motivo específico da geração.
     if (turn.instanceId === LEADS_OSASCO_INSTANCE_ID && reason === "model_requested" && !bookingFollowup
       && (!aliceAutonomyRequiresHumanOwnership("needs_human", error) || error === "unproven_booking")) {
-      try {
-        await database.auditLog.create({ data: { userName: "Alice", action: "alice_generation_rejected", entity: "AliceAutonomousTurn",
-          entityId: turn.id, unit: turn.unit, details: JSON.stringify({ version: 1, reason: error }) } });
-      } catch { console.error("[AliceAutonomy] generation audit unavailable"); }
+      await auditRejectedGeneration(error);
       error = "osasco_team_review";
     }
     if (bookingFollowup && reason !== "clinical_safety" && !error.startsWith("customer_")) error = "booking_followup_requires_review";
@@ -222,7 +225,10 @@ export async function processAliceAutonomousTurn(
   try {
     if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed"); return "skipped"; }
     const audio = await deps.prepareAudio(turn, database, now());
-    if (audio === "review") return human("model_requested", "audio_requires_review");
+    // Na retomada, um áudio que não pôde ser lido vira um pedido por escrito em vez de outra parada sem resposta.
+    const unreadableAudio = audio === "review" && turn.unit === "SBC" && Boolean(turn.replyRecoveryAt)
+      && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0 && turn.messagesJson === null;
+    if (audio === "review" && !unreadableAudio) return human("model_requested", "audio_requires_review");
     if (audio === "prepared" || audio === "waiting") {
       if (!await deps.validate(turn, token, "processing", database)) { await finish("skipped", "conversation_changed_during_audio"); return "skipped"; }
       const deferred = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
@@ -255,10 +261,11 @@ export async function processAliceAutonomousTurn(
     const reviewed = turn.replyRecoveryInfo?.trim();
     const reviewedInfo = turn.unit === "SBC" && turn.replyRecoveryAt && reviewed && reviewed.length <= 1200
       && !aliceAutonomyResponseClaimsBooking([reviewed]) ? reviewed : null;
-    const askWritten = audio === "ask_text";
+    const askWritten = audio === "ask_text" || unreadableAudio;
     if (askWritten && (turn.unit !== "SBC" || turn.error === "sbc_recovery_team_review"
-      || context.handoffReason !== "model_requested" || context.memoryRuntime?.guard.fear || bookingFollowup
-      || !["audio", "ptt"].includes(context.source.type) || inputs.length !== 1
+      || context.memoryRuntime?.guard.fear || bookingFollowup
+      || (unreadableAudio ? Boolean(context.handoffReason && context.handoffReason !== "model_requested")
+        : context.handoffReason !== "model_requested" || !["audio", "ptt"].includes(context.source.type) || inputs.length !== 1)
       || untilSource[lastAnswer]?.body.includes(REQUEST_WRITTEN_AUDIO))) {
       return human(context.handoffReason || "model_requested", "audio_requires_review");
     }
@@ -399,8 +406,9 @@ export async function processAliceAutonomousTurn(
     // Uma escolha relativa de ontem deve ser relida com a data original antes de movimentar a agenda.
     const staleScheduling = Boolean(turn.replyRecoveryAt && saoPauloDateKey(context.source.timestamp) !== saoPauloDateKey(now()));
     const outcome = staleScheduling || reviewedInfo || unitQuestion ? null : await prepareSbcAttendanceReply({ turn, token, context, now: now() });
-    if (outcome?.kind === "handoff") return human("model_requested", outcome.reason);
-    const attendance = outcome?.reply;
+    // Na retomada, a pergunta repetida dá lugar a uma resposta escrita a partir da conversa.
+    if (outcome?.kind === "handoff" && !(firstRecoveryReply && outcome.reason === "repeated_reschedule_clarification")) return human("model_requested", outcome.reason);
+    const attendance = outcome?.kind === "reply" ? outcome.reply : undefined;
     if (attendance) {
       if (aliceMentionsOtherUnit(turn.unit, [attendance.body])) return human("model_requested", "unit_mismatch");
       const receipt = await deps.send({ dbInstance: context.conversation.instance, conversationId: turn.conversationId,
@@ -471,6 +479,29 @@ export async function processAliceAutonomousTurn(
       if (!reply || aliceAutonomyResponseClaimsBooking([reply]) || !aliceAutonomySchedulingTextValid([reply], now(), context.prompt)) return false;
       prepareOperationalReply(reply);
       return true;
+    };
+    const claimsUnprovenBooking = () => aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))
+      || !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS && aliceImpliesRegisteredEvaluation(messages.slice(responseIndex));
+    let retriedBookingClaim = false;
+    /** Uma única segunda redação quando a primeira afirmou agenda sem prova. Devolve false se não houver nova resposta. */
+    const rewriteBookingClaim = async (reason?: string) => {
+      const retryBudgetMs = deadline - Date.now() - 20_000;
+      if (reason !== "unproven_booking" || retriedBookingClaim || retriedFearFormat || turn.nextMessageIndex || turn.firstSentAt
+        || turn.appointmentId || bookingFollowup || context.handoffReason || context.memoryRuntime?.guard.fear || retryBudgetMs < 5_000
+        || !await deps.validate(turn, token, "processing", database)) return false;
+      retriedBookingClaim = true;
+      let retry: AutonomousGeneration;
+      try {
+        retry = await deps.generate({ ...context, bookingClaimRetry: true }, undefined, AbortSignal.timeout(retryBudgetMs));
+      } catch { return false; }
+      await recordGenerationMetrics(retry);
+      if (retry.needsHuman || retry.unitRedirect || !retry.messages.length || memoryRuntime && !retry.proposal
+        || aliceMentionsOtherUnit(turn.unit, retry.messages)) return false;
+      messages = retry.messages;
+      if (memoryRuntime && retry.proposal) payload = { version: 1, proposal: retry.proposal };
+      const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
+        data: { messagesJson: payload || messages } });
+      return saved.count > 0;
     };
     const saveOperationalReply = async (reply: string | string[]) => {
       prepareOperationalReply(reply);
@@ -547,9 +578,8 @@ export async function processAliceAutonomousTurn(
           const question = booking.choiceQuestion || SBC_BOOKING_CHOICE_CLARIFICATION;
           const lastQuestion = context.messages.findLast((message) => message.fromMe)?.body;
           if (question === lastQuestion || isSbcBookingChoiceClarification(lastQuestion) && isSbcBookingChoiceClarification(question)) {
-            return human("model_requested", "repeated_choice_clarification");
-          }
-          if (!await saveOperationalReply(question)) return "skipped";
+            if (!firstRecoveryReply) return human("model_requested", "repeated_choice_clarification");
+          } else if (!await saveOperationalReply(question)) return "skipped";
         }
         if (booking.status === "booked") {
           const ledger = await database.aliceAutoSchedule.findUnique({
@@ -610,10 +640,11 @@ export async function processAliceAutonomousTurn(
         // O custo pertence ao turno mesmo quando uma intervenção durante a geração cancela a resposta.
         await recordGenerationMetrics(metrics);
         if (needsHuman || !generatedMessages.length) {
-          if (!recoverBooking(generationFailure)) {
+          if (recoverBooking(generationFailure)) await auditSchedulingFailure("initial", generationFailure || null, true);
+          else if (!await rewriteBookingClaim(generationFailure)) {
+            if (firstRecoveryReply) await auditRejectedGeneration(generationFailure || "generation_requires_review");
             return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
           }
-          await auditSchedulingFailure("initial", generationFailure || null, true);
         } else if (isAliceUnit(turn.unit) && (generated.unitRedirect || aliceMentionsOtherUnit(turn.unit, generatedMessages))) {
           // A proposta descartada não pode atualizar a memória nem gerar um segundo envio.
           prepareOperationalReply(aliceUnitReply(turn.unit, context.prompt));
@@ -664,6 +695,9 @@ export async function processAliceAutonomousTurn(
       if (guarded.status === "handoff" && recoverBooking(guarded.reason)) {
         if (!await saveOperationalReply(messages[0])) return "skipped";
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
+      } else if (guarded.status === "handoff" && await rewriteBookingClaim(guarded.reason)) {
+        guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
+        await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
       }
       if (guarded.status === "handoff") return human("model_requested", guarded.reason);
       if (guarded.status === "skip") {
@@ -675,11 +709,11 @@ export async function processAliceAutonomousTurn(
       }
       payload = guarded.payload;
       messages = payload.proposal.resposta;
-    } else if (aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))
-      || !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS && aliceImpliesRegisteredEvaluation(messages.slice(responseIndex))) {
+    } else if (claimsUnprovenBooking()) {
       // Lotes legados podem ter sido gerados por uma versão anterior.
-      if (!recoverBooking("unproven_booking")) return human("model_requested", "unproven_booking");
-      if (!await saveOperationalReply(messages[0])) return "skipped";
+      if (recoverBooking("unproven_booking")) {
+        if (!await saveOperationalReply(messages[0])) return "skipped";
+      } else if (!await rewriteBookingClaim("unproven_booking") || claimsUnprovenBooking()) return human("model_requested", "unproven_booking");
     }
     let message = messages[responseIndex];
     if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
