@@ -26,7 +26,9 @@ export async function prepareAliceAudioTurn(turn: AliceAutonomousTurn, database 
     WHERE c.id=${turn.conversationId} AND i.id=${turn.instanceId} AND i.unit='SBC' AND c."aiMode"='agent'
       AND p."fromMe"=FALSE AND p.type IN ('audio','ptt') AND p.status<>'deleted'
       AND (p.timestamp,p.id) > COALESCE((SELECT ROW(q.timestamp,q.id) FROM "WhatsAppMessage" q
-        WHERE q."conversationId"=c.id AND q."fromMe"=TRUE AND q.status IN ('sent','delivered','read','played')
+        WHERE q."conversationId"=c.id AND q."fromMe"=TRUE
+          -- O histórico importado até setembro/2026 guarda o status original do WhatsApp (SERVER_ACK, DELIVERY_ACK, READ, PLAYED).
+          AND LOWER(q.status) IN ('sent','delivered','read','played','server_ack','delivery_ack')
         ORDER BY q.timestamp DESC,q.id DESC LIMIT 1),ROW('-infinity'::timestamp,''::text))
     ORDER BY p.timestamp,p.id LIMIT 9`);
   if (!rows.length) return "ready";

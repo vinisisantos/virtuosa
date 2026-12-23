@@ -82,23 +82,24 @@ test('mensagem nova durante a primeira redação cancela a segunda', async () =>
 });
 
 test('áudio que não pôde ser lido vira pedido por escrito somente na retomada', async () => {
-  for (const [resumed, unit] of [[true, 'texto'], [false, 'texto'], [true, 'áudio']]) {
+  for (const [resumed, unit] of [[true, 'áudio'], [false, 'áudio'], [true, 'áudio e texto'], [true, 'só texto']]) {
     const f = await fixture([]);
     try {
       f.deps.prepareAudio = async () => 'review';
       f.claim.turn.replyRecoveryAt = resumed ? new Date() : null;
-      if (unit === 'áudio') {
-        const load = f.deps.loadContext;
-        f.deps.loadContext = async (...args) => {
-          const context = await load(...args), source = { ...context.source, type: 'audio', body: '' };
-          return { ...context, source, messages: [source], handoffReason: 'model_requested' };
-        };
-      }
+      const asks = resumed && unit !== 'só texto';
+      const load = f.deps.loadContext;
+      if (unit !== 'só texto') f.deps.loadContext = async (...args) => {
+        const context = await load(...args), audio = { ...context.source, type: 'audio', body: '' };
+        if (unit === 'áudio') return { ...context, source: audio, messages: [audio], handoffReason: 'model_requested' };
+        const before = { ...audio, id: 'audio-antes', timestamp: new Date(+context.source.timestamp - 60_000) };
+        return { ...context, messages: [before, context.source] };
+      };
       const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
-      assert.equal(result, resumed ? 'sent' : 'needs_human', `${unit} ${(await f.readTurn()).error}`);
+      assert.equal(result, asks ? 'sent' : 'needs_human', `${unit} ${(await f.readTurn()).error}`);
       assert.deepEqual(f.calls, []);
-      if (resumed) assert.match(f.state.sends[0], /não consegui entender o áudio/i);
-      else assert.equal((await f.readTurn()).error, 'audio_requires_review');
+      if (asks) assert.match(f.state.sends[0], /não consegui entender o áudio/i);
+      else { assert.equal((await f.readTurn()).error, 'audio_requires_review'); assert.deepEqual(f.state.sends, []); }
     } finally { await f.pg.close(); }
   }
 });

@@ -265,6 +265,7 @@ export async function processAliceAutonomousTurn(
     if (askWritten && (turn.unit !== "SBC" || turn.error === "sbc_recovery_team_review"
       || context.memoryRuntime?.guard.fear || bookingFollowup
       || (unreadableAudio ? Boolean(context.handoffReason && context.handoffReason !== "model_requested")
+          || !inputs.some(message => ["audio", "ptt"].includes(message.type))
         : context.handoffReason !== "model_requested" || !["audio", "ptt"].includes(context.source.type) || inputs.length !== 1)
       || untilSource[lastAnswer]?.body.includes(REQUEST_WRITTEN_AUDIO))) {
       return human(context.handoffReason || "model_requested", "audio_requires_review");

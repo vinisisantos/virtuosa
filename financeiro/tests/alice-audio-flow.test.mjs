@@ -283,3 +283,17 @@ test("duas falhas técnicas consecutivas avisam o responsável de SBC uma vez at
     await f.pg.close();
   }
 });
+
+test('áudio antigo já respondido pela equipe não conta como pendente, mesmo com status importado', async () => {
+  for (const [status, expected] of [['SERVER_ACK', 'ready'], ['DELIVERY_ACK', 'ready'], ['READ', 'ready'], ['sent', 'ready'], ['pending', 'review'], ['failed', 'review']]) {
+    const f = await fixture();
+    try {
+      const at = (minutes) => new Date(f.state.clock.getTime() - minutes * 60_000).toISOString();
+      await f.pg.exec(`UPDATE "WhatsAppMessage" SET type='text',body='Olá! Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?',"mediaUrl"=NULL WHERE id='source-a'`);
+      await f.pg.query(`INSERT INTO "WhatsAppMessage" SELECT (jsonb_populate_record(m, jsonb_build_object('id','audio-antigo','messageId','audio-antigo','type','audio','body','','timestamp',$1::text,'createdAt',$1::text))).* FROM "WhatsAppMessage" m WHERE id='source-a'`, [at(9000)]);
+      await f.pg.query(`INSERT INTO "WhatsAppMessage" SELECT (jsonb_populate_record(m, jsonb_build_object('id','equipe-antiga','messageId','equipe-antiga','fromMe',true,'status',$2::text,'body','Aguardo seu retorno','timestamp',$1::text,'createdAt',$1::text))).* FROM "WhatsAppMessage" m WHERE id='source-a'`, [at(8000), status]);
+      assert.equal(await prepareAliceAudioTurn(f.claim.turn, f.adapter, f.state.clock, f.dependencies), expected, status);
+      assert.equal(f.audio.requests, 0);
+    } finally { await f.pg.close(); }
+  }
+});
