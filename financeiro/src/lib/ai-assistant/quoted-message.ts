@@ -35,17 +35,22 @@ const singular = (text: string) => normalize(text).split(" ").map(word => word.l
 // Tratamentos anunciados: se a mensagem marcada também cita outro, "esse" continua ambíguo.
 const otherTreatment = /\b(?:botox|endolaser|lipo|hidrolipo|ultraformer|preenchimento|harmonizacao(?!(?: de)? gluteo)|barriga trincada|gluteo perfeito)\b/u;
 
+const spokenName = (procedure: string) => singular(procedure).replace(/(?: de)? (?:pink friday|natal)$/u, "");
+
+export function mentionsOtherTreatment(messageText: string, procedure: string) {
+  return otherTreatment.test(` ${singular(messageText)} `.replaceAll(` ${spokenName(procedure)} `, "  "));
+}
+
 /**
- * O procedimento já ligado ao cadastro que a mensagem marcada cita. Não procura no
+ * O procedimento já ligado ao cadastro que a mensagem da clínica cita. Não procura no
  * catálogo inteiro: a explicação de um tratamento cita ativos e aparelhos que também
  * são itens de venda, e um deles poderia ser gravado no lugar do tratamento.
  */
-export function procedureInQuotedMessage(quotedText: string, knownProcedures: readonly string[]): string | null {
-  const text = ` ${singular(quotedText)} `;
+export function procedureNamedInMessage(messageText: string, knownProcedures: readonly string[]): string | null {
+  const text = ` ${singular(messageText)} `;
   const matches = [...new Set(knownProcedures)].filter(name => {
-    const spoken = singular(name).replace(/(?: de)? (?:pink friday|natal)$/u, "");
-    if (spoken.length < 4 || !text.includes(` ${spoken} `)) return false;
-    return !otherTreatment.test(text.replaceAll(` ${spoken} `, "  "));
+    const spoken = spokenName(name);
+    return spoken.length >= 4 && text.includes(` ${spoken} `) && !mentionsOtherTreatment(messageText, name);
   });
   return matches.length === 1 ? matches[0] : null;
 }

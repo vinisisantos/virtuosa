@@ -16,6 +16,7 @@ import { campaignFromPrefilledMetaLeadMessage } from "../src/lib/campaign-track-
 import { aliceCampaignOpening } from "../src/lib/pink-friday-sbc.ts";
 
 import * as quotedMessage from "../src/lib/ai-assistant/quoted-message.ts";
+import * as acceptedCampaign from "../src/lib/ai-assistant/accepted-campaign.ts";
 import * as nameReply from "#lib/ai-assistant/evaluation-name-reply";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { shouldUpdateContactName } from "../src/lib/whatsapp/contact-name.ts";
@@ -128,6 +129,7 @@ function fixture(options = {}) {
   const modules = {
     "#lib/ai-assistant/evaluation-name-reply": nameReply,
     "@/lib/ai-assistant/quoted-message": quotedMessage,
+    "@/lib/ai-assistant/accepted-campaign": acceptedCampaign,
     "@/lib/campaign-track-mapping": { campaignFromPrefilledMetaLeadMessage },
     "@/lib/pink-friday-sbc": { aliceCampaignOpening },
     "@/lib/alice/audio/history": { projectAliceAudioHistory },
@@ -935,4 +937,38 @@ test('SBC: "esse" marcando a mensagem do tratamento responde ao procedimento e p
   const changed = await run('Esse', presentation, { changedPrior: true });
   assert.equal(changed.result.status, 'review', 'a mensagem marcada é relida na gravação');
   assert.equal(changed.f.state.sent, 0);
+});
+
+test('conversa longa: aceite claro do tratamento do anúncio dispensa a pergunta do procedimento', async () => {
+  const presentation = 'Temos o Glúteos Perfeitos, um protocolo injetável com Pump Glúteo.\n\nQuer agendar sua avaliação?';
+  const us = (body, extra) => ({ fromMe: true, body, ...extra }), her = (body, extra) => ({ fromMe: false, body, ...extra });
+  const base = { autonomy: true, noProcedure: true, campaignName: 'Glúteo Perfeito', sourceBody: 'Oie', now: '2026-12-22T17:02:00Z', slot: '2026-12-23T14:00',
+    offerBody: 'Sim, amanhã, 23/12, temos horários à tarde! 😊\n\n14h, 14h30 ou 15h\n\nQual fica melhor pra você?', replyBody: '14' };
+  const run = async (priorMessages, extra = {}) => { const f = fixture({ ...base, ...extra, priorMessages }); return { f, result: await f.run() }; };
+  const later = [us('Hoje temos 16h30 ou 17h.'), her('Esse horário não dá'), us('Qual dia funciona?'),
+    her('Hj por volta das 14 vc não tem?'), us('Hoje tenho 16h.'), her('Outro dia então'), her('Vcs tem amanhã?')];
+  for (const accepted of ['Esse mesmo', 'Quero sim', 'Sim!', 'Quero', 'Sim, quero agendar 😊']) {
+    const { f, result } = await run([us(presentation), her(accepted), ...later]);
+    assert.equal(result.status, 'booked', accepted);
+    assert.equal(f.state.appointmentInput.evaluationProcedure, 'Glúteo Perfeito');
+    assert.equal(f.state.sent, 1);
+  }
+  const tagged = await run([us(presentation, { messageId: 'INFO' }), us('Ficamos em SBC.'), her('Esse', { quotedMessageId: 'INFO' }), ...later]);
+  assert.equal(tagged.result.status, 'booked');
+  for (const [why, history, extra] of [
+    ['sem aceite', [us(presentation), her('Onde fica?'), ...later]],
+    ['aceite de outra coisa', [us('Quer que eu te conte?'), her('Quero sim'), ...later]],
+    ['sim a pergunta que não convida', [us('O Glúteos Perfeitos é injetável. É sua primeira vez?'), her('Sim'), ...later]],
+    ['dois tratamentos', [us('Temos Glúteos Perfeitos e Botox. Quer agendar?'), her('Quero sim'), ...later]],
+    ['outro tratamento depois', [us(presentation), her('Esse mesmo'), her('E o Botox, vocês fazem?'), ...later]],
+    ['mudou de ideia', [us(presentation), her('Esse mesmo'), her('Pensando bem, quero outro'), ...later]],
+    ['recusou', [us(presentation), her('Esse mesmo'), her('Não é esse não'), ...later]],
+    ['desistiu', [us(presentation), her('Esse mesmo'), her('Não quero mais'), ...later]],
+    ['campanha diferente', [us(presentation), her('Esse mesmo'), ...later], { campaignName: 'LIPO LASER' }],
+    ['mensagem não entregue', [us(presentation, { status: 'error' }), her('Esse mesmo'), ...later]],
+  ]) {
+    const { f, result } = await run(history, extra);
+    assert.equal(result.procedureQuestion, SBC_PROCEDURE_QUESTION, why);
+    assert.equal(f.state.sent, 0, why);
+  }
 });

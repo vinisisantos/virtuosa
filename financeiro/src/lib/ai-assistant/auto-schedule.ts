@@ -21,7 +21,8 @@ import { dispatchEvaluationGroupNotice } from "@/lib/whatsapp/evaluation-group-n
 import { nameGivenForEvaluation, recentSelfReportedEvaluationName } from "#lib/ai-assistant/evaluation-name-reply";
 import { SBC_PROCEDURE_QUESTION, EVALUATION_PROCEDURE_CLARIFICATION, EVALUATION_PROCEDURE_CONFIRMATION, affirmedOptionsQuestion,
   canConfirmProcedureAnswer, describesEvaluationGoal, procedureAnswerName, sbcBookingChoiceQuestion, selectSbcSchedulingExchange } from "@/lib/ai-assistant/sbc-scheduling-exchange";
-import { procedureInQuotedMessage } from "@/lib/ai-assistant/quoted-message";
+import { procedureNamedInMessage } from "@/lib/ai-assistant/quoted-message";
+import { acceptedCampaignMessage } from "@/lib/ai-assistant/accepted-campaign";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
@@ -95,7 +96,8 @@ function procedureFromConfirmedCampaign(campaignName: string | null, messages: R
     }
     if (campaign.length >= 4 && message === incoming[0] && (` ${text} `).includes(` ${campaign} `)) return { procedure: candidate, source: message };
   }
-  return null;
+  const accepted = allowConfirmedReentry ? acceptedCampaignMessage(messages, index, candidate) : null;
+  return accepted ? { procedure: candidate, source: accepted } : null;
 }
 
 export function looksLikeSchedulingExchange(messages: RecentMessage[], options: {
@@ -214,7 +216,7 @@ export async function tryAliceAutoSchedule(params: {
     const known = [evaluationProcedureDraft({ campaignName: client.campaignName }), ...procedureNames].filter(Boolean);
     answeredProcedure = known.find(name => name.localeCompare(answer, "pt-BR", { sensitivity: "base" }) === 0) || null;
     if (!answeredProcedure && exchange.procedureReference) {
-      answeredProcedure = procedureInQuotedMessage(exchange.procedureReference, known);
+      answeredProcedure = procedureNamedInMessage(exchange.procedureReference, known);
     }
     if (!answeredProcedure && !exchange.procedureReference && answer.length > 1 && answer.length <= 80) {
       const service = await prisma.serviceCatalog.findFirst({ where: { active: true, unit: { in: [unit, "Todas"] },
