@@ -9,6 +9,15 @@ export const ALICE_BOOKING_CLAIM_CORRECTION = [
   "Se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer. Se a pessoa ainda está escolhendo, pergunte o dia e o período que prefere.",
 ].join(" ");
 
+/** Segunda redação de uma mensagem retomada, quando a primeira pediu revisão da equipe sem um motivo de saúde. */
+export const ALICE_RESUME_CORRECTION = [
+  "RETOMADA_SEM_REVISAO: a pessoa ainda espera resposta e a redação anterior pediu revisão da equipe. Escreva agora a resposta.",
+  "Marque escalarHumano=true somente por condição de saúde, reação, dúvida clínica individual ou pedido para falar com alguém da equipe.",
+  "Compromisso sem registro no CRM, combinado ou pagamento já tratado com a equipe e demora na resposta não exigem revisão.",
+  "Informe o que a base permite, diga com simplicidade o que você não consegue ver por aqui e faça no máximo uma pergunta para continuar.",
+  "confidence se refere somente aos fatos que você afirma.",
+].join(" ");
+
 export function aliceLocalSchedulingInstructions(unit: unknown, retry = false) {
   let instructions = "";
   if (unit === "Osasco") {

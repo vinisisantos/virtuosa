@@ -17,6 +17,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(['next/server', 'next/headers'].includes(specifier) ? `${specifier}.js` : specifier, context);
 } });
 const { claimAliceAutonomousTurn } = await import('../src/lib/ai-assistant/autonomy/queue.ts');
+const { ALICE_AUTONOMY_INSTANCE_ID } = await import('../src/lib/ai-assistant/autonomy/policy.ts');
 const { loadAliceAutonomousContext } = await import('../src/lib/ai-assistant/autonomy/context.ts');
 const { processAliceAutonomousTurn } = await import('../src/lib/ai-assistant/autonomy/runner.ts');
 const { buildAliceStructuredRequest } = await import('../src/lib/alice/structured-request.ts');
@@ -123,4 +124,65 @@ test('com a memória ativa, a segunda redação passa pela mesma conferência fi
     assert.match(f.state.sends[0], /Nações Unidas, 30/);
     assert.doesNotMatch(f.state.sends[0], /agendado|esperamos/);
   } finally { delete process.env.ALICE_CONVERSATION_MEMORY_SBC_ENABLED; await f.pg.close(); }
+});
+
+/** Mensagem de outro dia retomada pela equipe: a data já passou e a Alice relê a conversa. */
+async function resumedFixture(replies, { body, daysAgo = 1 } = {}) {
+  const f = await fixture(replies);
+  f.claim.turn.replyRecoveryAt = new Date();
+  const load = f.deps.loadContext, generate = f.deps.generate;
+  f.deps.loadContext = async (...args) => {
+    const context = await load(...args);
+    const source = { ...context.source, ...(body ? { body } : {}), timestamp: new Date(Date.now() - daysAgo * 86_400_000) };
+    return { ...context, source, messages: [source], conversation: { ...context.conversation, instance: { ...context.conversation.instance, id: ALICE_AUTONOMY_INSTANCE_ID } } };
+  };
+  f.resumeFlags = [];
+  f.deps.generate = async (context, ...rest) => {
+    f.resumeFlags.push(context.resumeRetry === true);
+    const result = await generate(context, ...rest);
+    return result.needsHuman ? { ...result, generationFailure: 'human_review_requested' } : result;
+  };
+  return f;
+}
+
+test('na retomada, pedido de revisão do modelo ganha uma segunda redação', async () => {
+  const f = await resumedFixture([null, answer]);
+  try {
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'sent', (await f.readTurn()).error);
+    assert.deepEqual(f.resumeFlags, [false, true]);
+    assert.deepEqual(f.state.sends, answer);
+  } finally { await f.pg.close(); }
+});
+
+test('fora da retomada, o pedido de revisão continua com a equipe na primeira vez', async () => {
+  const f = await resumedFixture([null, answer]);
+  try {
+    f.claim.turn.replyRecoveryAt = null;
+    assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'needs_human');
+    assert.deepEqual(f.resumeFlags, [false]);
+  } finally { await f.pg.close(); }
+});
+
+test('sem redação aceita, quem pediu a localização recebe o endereço e a Alice segue ativa', async () => {
+  for (const replies of [[null, null], [null, claimed], [['Seu horário é às 19h.'], null]]) {
+    const f = await resumedFixture(replies);
+    try {
+      const result = await processAliceAutonomousTurn(f.claim, {}, f.deps);
+      assert.equal(result, 'sent', (await f.readTurn()).error);
+      assert.equal(f.state.sends.length, 1);
+      assert.match(f.state.sends[0], /Desculpe a demora[\s\S]+Nações Unidas, 30[\s\S]+https:\/\/[\s\S]+Você conseguiu comparecer\?/);
+      assert.doesNotMatch(f.state.sends[0], /agendad|confirmad|Osasco/i);
+      assert.equal((await f.readChat()).aiMode, 'agent');
+    } finally { await f.pg.close(); }
+  }
+});
+
+test('o endereço de reserva não substitui a equipe em compromisso do dia nem em outro assunto', async () => {
+  for (const options of [{ daysAgo: 0 }, { body: 'Tenho um botox agendado hoje, está certo?' }]) {
+    const f = await resumedFixture([null, null], options);
+    try {
+      assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), 'needs_human');
+      assert.deepEqual(f.state.sends, []);
+    } finally { await f.pg.close(); }
+  }
 });

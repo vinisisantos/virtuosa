@@ -131,7 +131,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE: arrivedByAdToday,
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName), ...(contactName ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}) },
-      ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário. Continue do ponto combinado com a equipe em CONVERSA, sem recomeçar o atendimento. Se a pessoa citar um compromisso que não consta em DADOS_AGENDA_ATUAIS, não o confirme nem o negue e não repita a hora; se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer." } : {}),
+      ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário. Continue do ponto combinado com a equipe em CONVERSA, sem recomeçar o atendimento. Se a pessoa citar um compromisso que não consta em DADOS_AGENDA_ATUAIS, não o confirme nem o negue e não repita a hora; se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer. A falta desse registro não exige escalarHumano." } : {}),
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names), ...marked(source) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names), ...marked(message) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
@@ -144,7 +144,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
 
 export type LegacyAliceAutonomousContext = NonNullable<Awaited<ReturnType<typeof loadLegacyAliceContext>>>;
 export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRuntime?: AliceMemoryRuntime;
-  schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; bookingFollowup?: boolean;
+  schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; resumeRetry?: boolean; bookingFollowup?: boolean;
   approvedHealthReply?: { body: string; healthNote: string } | null; catalogHistory?: LegacyAliceAutonomousContext["messages"] };
 
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,

@@ -40,6 +40,19 @@ function openingAndQuestions([first, ...rest]: string[]) {
   return followUp ? { followUp, questions: [...tail, ...rest] } : null;
 }
 
+/** Último recurso ao retomar um pedido de outro dia: quem pediu o endereço o recebe mesmo sem redação aceita. */
+export function resumedAddressReply(context: AliceAutonomousContext) {
+  if (context.handoffReason || context.memoryRuntime?.guard.fear || context.bookingFollowup || context.prompt.ANEXOS_NAO_INTERPRETADOS) return null;
+  const clinic = getEvaluationScheduleUnitConfig({ unit: String(context.prompt.UNIDADE), instanceId: context.conversation.instance.id });
+  const pending = context.messages.slice(context.messages.findLastIndex(m => m.fromMe) + 1);
+  if (!clinic || pending.at(-1)?.id !== context.source.id || pending.some(m => m.type !== "text")) return null;
+  const text = pending.map(m => m.body).join(" ").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  if (!/\b(?:endereco|localizacao|onde (?:fica|voces|vcs))\b/u.test(text)) return null;
+  const commitment = !context.memoryRuntime?.guard.appointment && !context.prompt.DADOS_AGENDA_ATUAIS && /\b(?:agendad[oa]|marcad[oa])\b/u.test(text);
+  return [`Desculpe a demora para responder. A ${clinic.clinicName} fica na ${clinic.address}.\n📍 ${clinic.locationUrl}`,
+    ...(commitment ? ["Por aqui não consigo ver o horário que você mencionou. Você conseguiu comparecer?"] : [])].join("\n\n");
+}
+
 export function administrativeReply(context: AliceAutonomousContext) {
   if (context.bookingFollowup || context.memoryRuntime?.guard.fear || context.prompt.ANEXOS_NAO_INTERPRETADOS
     || context.handoffReason === "clinical_safety" || context.source.type !== "text") return null;

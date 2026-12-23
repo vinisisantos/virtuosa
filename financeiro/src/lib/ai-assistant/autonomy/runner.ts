@@ -48,7 +48,7 @@ import { answersSchedulingPrompt, asksAboutPriceOrPayment, isSbcSchedulingPrompt
   sbcSchedulingContinuityReply, recoverUnprovenBooking } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { sameDayAdPromotionReply } from "@/lib/ai-assistant/promotion-validity";
-import { administrativeReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
+import { administrativeReply, resumedAddressReply } from "@/lib/ai-assistant/autonomy/administrative-reply";
 import { aliceMentionsOtherUnit, aliceUnitReply, asksAboutOtherUnit } from "#lib/ai-assistant/unit-conversation";
 import { isAliceUnit } from "#lib/ai-assistant/scope";
 import { ALICE_MAX_MESSAGE_PARTS } from "@/lib/alice/message-parts";
@@ -482,17 +482,18 @@ export async function processAliceAutonomousTurn(
     };
     const claimsUnprovenBooking = () => aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))
       || !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS && aliceImpliesRegisteredEvaluation(messages.slice(responseIndex));
-    let retriedBookingClaim = false;
-    /** Uma única segunda redação quando a primeira afirmou agenda sem prova. Devolve false se não houver nova resposta. */
-    const rewriteBookingClaim = async (reason?: string) => {
+    let retriedReply = false;
+    /** Uma única segunda redação: agenda afirmada sem prova ou, na retomada, revisão pedida. Devolve false sem nova resposta. */
+    const rewriteReply = async (reason?: string) => {
       const retryBudgetMs = deadline - Date.now() - 20_000;
-      if (reason !== "unproven_booking" || retriedBookingClaim || retriedFearFormat || turn.nextMessageIndex || turn.firstSentAt
+      const askedReview = Boolean(firstRecoveryReply && reason?.startsWith("human_review"));
+      if (reason !== "unproven_booking" && !askedReview || retriedReply || retriedFearFormat || turn.nextMessageIndex || turn.firstSentAt
         || turn.appointmentId || bookingFollowup || context.handoffReason || context.memoryRuntime?.guard.fear || retryBudgetMs < 5_000
         || !await deps.validate(turn, token, "processing", database)) return false;
-      retriedBookingClaim = true;
+      retriedReply = true;
       let retry: AutonomousGeneration;
       try {
-        retry = await deps.generate({ ...context, bookingClaimRetry: true }, undefined, AbortSignal.timeout(retryBudgetMs));
+        retry = await deps.generate({ ...context, bookingClaimRetry: true, resumeRetry: askedReview }, undefined, AbortSignal.timeout(retryBudgetMs));
       } catch { return false; }
       await recordGenerationMetrics(retry);
       if (retry.needsHuman || retry.unitRedirect || !retry.messages.length || memoryRuntime && !retry.proposal
@@ -503,6 +504,8 @@ export async function processAliceAutonomousTurn(
         data: { messagesJson: payload || messages } });
       return saved.count > 0;
     };
+    // Um compromisso ainda por vir e sem registro precisa da equipe; este último recurso só cobre dias que já passaram.
+    const addressFallback = firstRecoveryReply && staleScheduling ? resumedAddressReply(context) : null;
     const saveOperationalReply = async (reply: string | string[]) => {
       prepareOperationalReply(reply);
       const saved = await database.aliceAutonomousTurn.updateMany({ where: { id: turn.id, claimToken: token, status: "processing" },
@@ -641,9 +644,10 @@ export async function processAliceAutonomousTurn(
         await recordGenerationMetrics(metrics);
         if (needsHuman || !generatedMessages.length) {
           if (recoverBooking(generationFailure)) await auditSchedulingFailure("initial", generationFailure || null, true);
-          else if (!await rewriteBookingClaim(generationFailure)) {
+          else if (!await rewriteReply(generationFailure)) {
             if (firstRecoveryReply) await auditRejectedGeneration(generationFailure || "generation_requires_review");
-            return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
+            if (addressFallback) prepareOperationalReply(addressFallback);
+            else return human("model_requested", firstRecoveryReply ? "sbc_unanswered_requires_team" : generationFailure || "generation_requires_review");
           }
         } else if (isAliceUnit(turn.unit) && (generated.unitRedirect || aliceMentionsOtherUnit(turn.unit, generatedMessages))) {
           // A proposta descartada não pode atualizar a memória nem gerar um segundo envio.
@@ -695,9 +699,13 @@ export async function processAliceAutonomousTurn(
       if (guarded.status === "handoff" && recoverBooking(guarded.reason)) {
         if (!await saveOperationalReply(messages[0])) return "skipped";
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
-      } else if (guarded.status === "handoff" && await rewriteBookingClaim(guarded.reason)) {
+      } else if (guarded.status === "handoff" && await rewriteReply(guarded.reason)) {
         guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
         await auditAliceGuardEvents(turn.id, turn.unit, guarded.events, database);
+      }
+      if (guarded.status === "handoff" && addressFallback) {
+        if (!await saveOperationalReply(addressFallback)) return "skipped";
+        guarded = guardAliceTurn(payload, memoryRuntime, responseIndex);
       }
       if (guarded.status === "handoff") return human("model_requested", guarded.reason);
       if (guarded.status === "skip") {
@@ -713,7 +721,10 @@ export async function processAliceAutonomousTurn(
       // Lotes legados podem ter sido gerados por uma versão anterior.
       if (recoverBooking("unproven_booking")) {
         if (!await saveOperationalReply(messages[0])) return "skipped";
-      } else if (!await rewriteBookingClaim("unproven_booking") || claimsUnprovenBooking()) return human("model_requested", "unproven_booking");
+      } else if (!await rewriteReply("unproven_booking") || claimsUnprovenBooking()) {
+        if (!addressFallback) return human("model_requested", "unproven_booking");
+        if (!await saveOperationalReply(addressFallback)) return "skipped";
+      }
     }
     let message = messages[responseIndex];
     if (!message || messages.length > (memoryRuntime ? ALICE_MAX_MESSAGE_PARTS : 2) || message.length > 1_200) return human("model_requested", "invalid_message_sequence");
@@ -723,10 +734,11 @@ export async function processAliceAutonomousTurn(
     const schedulingFailure = aliceAutonomySchedulingFailure(turn.nextMessageIndex === 0 ? messages : [message], now(), context.prompt, requestedDaySlots);
     if (schedulingFailure) {
       if (bookingFollowup) return human("model_requested", "booking_followup_invalid_content");
-      const continuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
+      const agendaContinuation = !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0
         ? sbcSchedulingContinuityReply(context, now(), schedulingState) : null;
+      const continuation = addressFallback || agendaContinuation;
       // Fora da agenda, a explicação é refeita sem horários; a pergunta de agenda fica só como último recurso.
-      const continueNow = Boolean(continuation) && repliesAboutScheduling(context);
+      const continueNow = !addressFallback && Boolean(agendaContinuation) && repliesAboutScheduling(context);
       await auditSchedulingFailure("initial", schedulingFailure, continueNow);
       const regenerateWithoutSlots = async () => {
         const retryBudgetMs = deadline - Date.now() - 20_000;
@@ -753,7 +765,10 @@ export async function processAliceAutonomousTurn(
         if (continuation && retryFailure === "provider_unavailable") return { stage: "retry_error" } as const;
         const rejected = retryNeedsHuman || !retryMessages.length;
         if (rejected) {
-          if (!recoverBooking(retryFailure)) return human("model_requested", retryFailure || "generation_requires_review");
+          if (!recoverBooking(retryFailure)) {
+            if (addressFallback) return { stage: "retry_invalid", reason: retryFailure } as const;
+            return human("model_requested", retryFailure || "generation_requires_review");
+          }
           await auditSchedulingFailure("retry_invalid", retryFailure || null, true);
         } else messages = retryMessages;
         if (memoryRuntime) {

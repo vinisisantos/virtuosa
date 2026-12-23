@@ -7,7 +7,7 @@ import { ALICE_AUTONOMY_MODEL, aliceAutonomyCostMicroUsd, aliceAutonomyResponseC
 import { generateAliceStructuredReply } from "@/lib/alice/structured-generation";
 import type { AliceStructuredOutput } from "@/lib/alice/schema";
 import { aliceFearInstructions } from "@/lib/alice/fear-policy";
-import { ALICE_BOOKING_CLAIM_CORRECTION, aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
+import { ALICE_BOOKING_CLAIM_CORRECTION, ALICE_RESUME_CORRECTION, aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 import { splitAliceMessageParts } from "@/lib/alice/message-parts";
 
 export type AutonomousGeneration = {
@@ -24,7 +24,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
   if (context.memoryRuntime) {
     const generated = await generateAliceStructuredReply({ scope: context.memoryRuntime.scope, prompt: context.prompt,
       contactNames: context.contactNames, schedulingRetry: context.schedulingRetry, fearFormatRetry: context.fearFormatRetry,
-      bookingClaimRetry: context.bookingClaimRetry,
+      bookingClaimRetry: context.bookingClaimRetry, resumeRetry: context.resumeRetry,
       bookingFollowup: context.bookingFollowup }, { fetcher, signal });
     const { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, generationMs, usageRecorded, knownCostMicroUsd } = generated.metrics;
     const metrics = { model, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens,
@@ -50,6 +50,7 @@ export async function generateAliceAutonomousReply(context: AliceAutonomousConte
     + "Se não tiver base factual, se houver ambiguidade ou orientação clínica, marque needsHuman=true. Escreva somente a próxima etapa pertinente.";
   request.system += aliceLocalSchedulingInstructions(context.prompt.UNIDADE, context.schedulingRetry);
   if (context.bookingClaimRetry) request.system += `\n${ALICE_BOOKING_CLAIM_CORRECTION}`;
+  if (context.resumeRetry) request.system += `\n${ALICE_RESUME_CORRECTION}`;
   if (context.bookingFollowup) {
     request.system += "\nDUVIDAS_APOS_AGENDAMENTO: o CRM já registrou a avaliação e submeteu a confirmação com endereço. Responda somente às dúvidas pendentes em exatamente uma mensagem, usando a base aprovada e o acolhimento necessário. Não repita confirmação ou endereço, não ofereça horários nem outro agendamento. A submissão não comprova entrega ou leitura. Se faltar base ou houver orientação clínica individual, marque needsHuman=true.";
     const questions = context.prompt.MENSAGENS_RECENTES_SEM_RESPOSTA;
