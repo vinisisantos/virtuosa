@@ -2,6 +2,7 @@ import { followsPregnancyTriage, triageEvaluationReply } from "@/lib/ai-assistan
 import { sbcLipoTrial, SHORT_LIPO_OPENING, returnTopic } from "@/lib/ai-assistant/autonomy/sbc-return-policy";
 import { activeSbcTrial, recordSbcReturn } from "@/lib/ai-assistant/autonomy/sbc-return-queue";
 import { aliceCustomerBoundary } from "@/lib/ai-assistant/autonomy/customer-boundary";
+import { asksForTeamMember, TEAM_TRANSFER_REPLY } from "@/lib/ai-assistant/team-member-request";
 import { schedulingDateConflictReply } from "@/lib/ai-assistant/evaluation-choice-parser";
 import { saoPauloDateKey } from "#lib/date-filter";
 import { SBC_EVALUATION_NAME_QUESTION, SBC_PENDING_NAME_QUESTION } from "#lib/ai-assistant/evaluation-name-reply";
@@ -647,6 +648,11 @@ export async function processAliceAutonomousTurn(
         const { messages: generatedMessages, needsHuman, proposal, generationFailure, ...metrics } = generated;
         // O custo pertence ao turno mesmo quando uma intervenção durante a geração cancela a resposta.
         await recordGenerationMetrics(metrics);
+        // Quem já comprou e procura alguém pelo nome é avisado da transferência, em vez de ficar sem resposta.
+        if (needsHuman && (!generationFailure || generationFailure === "human_review_requested") && asksForTeamMember(inputs)
+          && !bookingFollowup && !turn.firstSentAt && !turn.appointmentId && turn.nextMessageIndex === 0) {
+          return await sendHandoffReply("model_requested", TEAM_TRANSFER_REPLY, "customer_requested_human");
+        }
         if (needsHuman || !generatedMessages.length) {
           if (recoverBooking(generationFailure)) await auditSchedulingFailure("initial", generationFailure || null, true);
           else if (!await rewriteReply(generationFailure)) {

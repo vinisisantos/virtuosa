@@ -12,6 +12,7 @@ import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeAppointmentClientName } from "#lib/appointment-client-name";
 import { phoneLookupKey } from "@/lib/phone";
+import { teamMemberRequestNote } from "@/lib/ai-assistant/team-member-request";
 import { buildAliceConversationKnowledge } from "@/lib/ai-assistant/alice-knowledge";
 import { sanitizeAiAssistantText, resolveAiAssistantContactName, resolveSbcAliceContactName } from "@/lib/ai-assistant/privacy";
 import { classifyAliceHandoff, unsupportedAliceProcedure } from "@/lib/ai-assistant/safety";
@@ -115,6 +116,8 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const knowledge = handoffReason || continuation ? null : await buildAliceConversationKnowledge({
     unit, campaignName, messageText: (pending.length ? pending : [source]).map((message) => message.body).join(" "), now, arrivedByAdToday,
   }, textMessages.map(message => message.body).join("\n"));
+  const teamMemberNote = handoffReason || continuation ? null
+    : await teamMemberRequestNote(pending.length ? pending : [source], conversation.contact.phone, database);
   const appointment = unit === "Osasco" && !handoffReason && !continuation
     ? await currentAliceAppointment({ conversationId: conversation.id, instanceId: turn.instanceId, unidade: unit }, conversation.contact.phone, database) : null;
   let localSlots: string[] = [];
@@ -139,6 +142,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       TEMPO_CONVERSA: { agora: now.toISOString(), fusoHorario: "America/Sao_Paulo" },
       ...(unit === "Osasco" ? { HORARIOS_OSASCO: localSlots } : { HORARIOS_SBC: buildSbcEvaluationOptions(now) }), CONTATO: { nomeSalvoDisponivel: Boolean(contactName), ...(contactName ? { regra: EVALUATION_NAME_ALREADY_KNOWN } : {}) },
       ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA: "Releia as mensagens pendentes à luz da data em que foram escritas. Responda à dúvida com os fatos da unidade. Se uma data pedida já passou, ofereça consultar uma nova data. Se faltar uma informação, pergunte somente o necessário. Continue do ponto combinado com a equipe em CONVERSA, sem recomeçar o atendimento. Se a pessoa citar um compromisso que não consta em DADOS_AGENDA_ATUAIS, não o confirme nem o negue e não repita a hora; se esse horário já passou, peça desculpas pela demora e pergunte se conseguiu comparecer. A falta desse registro não exige escalarHumano." } : {}),
+      ...(teamMemberNote ? { PEDIDO_POR_PESSOA: teamMemberNote } : {}),
       MENSAGEM_ALVO: null, ULTIMA_MENSAGEM_CLIENTE: { id: source.id, text: sanitizeAiAssistantText(source.body, names), ...marked(source) },
       MENSAGENS_RECENTES_SEM_RESPOSTA: pending.map((message) => ({ id: message.id, text: sanitizeAiAssistantText(message.body, names), ...marked(message) })),
       CONVERSA: textMessages.map((message) => ({ role: message.fromMe ? "atendente" : "cliente", text: sanitizeAiAssistantText(message.body, names),
@@ -160,5 +164,7 @@ export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, data
   const unit = autonomousUnit(turn.instanceId);
   if (!context || !unit || !aliceMemoryEnabled(unit)) return context;
   const enriched = { ...await loadAliceMemoryContext(context, turn, database, now), catalogHistory: context.messages };
-  return turn.replyRecoveryAt ? { ...enriched, prompt: { ...enriched.prompt, RETOMADA_POR_ESPERA: context.prompt.RETOMADA_POR_ESPERA } } : enriched;
+  const { RETOMADA_POR_ESPERA, PEDIDO_POR_PESSOA } = context.prompt;
+  return { ...enriched, prompt: { ...enriched.prompt, ...(turn.replyRecoveryAt ? { RETOMADA_POR_ESPERA } : {}),
+    ...(PEDIDO_POR_PESSOA ? { PEDIDO_POR_PESSOA } : {}) } };
 }
