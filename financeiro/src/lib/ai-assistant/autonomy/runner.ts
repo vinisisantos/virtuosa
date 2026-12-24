@@ -548,9 +548,11 @@ export async function processAliceAutonomousTurn(
         const savedChoiceReply = missingChoice && availableSlots && schedulingState?.dayKey && schedulingState.period && !schedulingState.time
           ? osascoDayOptions(schedulingState.dayKey, schedulingState.period, availableSlots, context.prompt, now())
           : missingChoice;
+        // Uma data além da semana não entra no estado salvo, que voltaria a perguntar o dia já informado.
+        const datedOffer = !availableSlots && requestedOffer?.day && requestedOffer.slots.length ? requestedOffer.body : null;
         operationalReply = needsWrittenAudio ? "Pode me contar por escrito o que você disse no áudio? Assim consigo te responder por aqui."
           : canClarifyAdImage ? "Qual informação você quer confirmar sobre a imagem que enviou?"
-          : conflictReply || reportedReply || timeClarification || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
+          : conflictReply || reportedReply || timeClarification || datedOffer || savedChoiceReply || osascoInquiry || requestedOffer?.body || (!staleScheduling && sbcOutOfHoursReply(context, now())) || sameDayAdPromotionReply(context.prompt)
             || sbcEndolaserAdReply(context, pending) || sbcGluteosPriceReply(context, pending);
       }
       if (operationalReply && !await saveOperationalReply(operationalReply)) return "skipped";

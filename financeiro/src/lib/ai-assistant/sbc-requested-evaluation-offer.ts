@@ -19,7 +19,8 @@ const asksForDay = /^(?:qual dia e periodo ficam melhores para voce fazer sua av
 /** Perguntas de dia que a própria Alice faz ao retomar a agenda. Sem elas, nem "23/12" era lido como resposta. */
 const asksOnlyForDay = /^qual dia (?:da semana )?funciona para voce(?: fazer (?:a|sua) avaliacao)?(?: (?:a|de|pela) (manha|tarde|noite))?\?$/u;
 const asksForPeriodOnDay = /^qual periodo d[oa] (?:segunda(?:-feira)?|terca(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sabado) fica melhor para voce fazer sua avaliacao\?$/u;
-const offeredRequestedDay = /^Para [^,]+, \d{2}\/\d{2}\/\d{4}, posso agendar sua avaliação às /u;
+const SBC_LOCATION_CONFIRMATION = 'Sim, a avaliação é em São Bernardo do Campo.\n\n';
+const offeredRequestedDay = /^(?:Sim, a avaliação é em São Bernardo do Campo\.\n\n)?Para [^,]+, \d{2}\/\d{2}\/\d{4}, posso agendar sua avaliação às /u;
 const explicitDate = /^(?:(?:pode ser|prefiro) )?(?:(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?[ ,]+)?(?:dia (\d{1,2})|(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?)(?: (?:pela|de|a) (manha|tarde|noite))?[.!?]*$/u;
 
 export function isFirstEvaluationHourInquiry(body: string) {
@@ -61,7 +62,66 @@ function requestedDate(message: Message, now: Date) {
   return null;
 }
 
+const asksDayOrTime = /\b(?:dia|periodo|horario|data|semana|sabado)\b/u;
+const asksIfInSbc = /^(?:(?:e|a avaliacao) )?(?:seria|sera|e|fica|vai ser)(?: ai)? (?:em|no) (?:sbc|sao bernardo(?: do campo)?)(?: mesmo| ne)?$/u;
+const dayRequestOpening = /^(?:(?:oi|ola|sim|ok|entao|perfeito|otimo|certo) )*(?:(?:eu )?(?:quero|queria|gostaria de|posso|podemos|pode|vamos|prefiro) )?(?:(?:ser|agendar|marcar|ir)(?: (?:a |minha |a minha )?avaliacao)? )?(?:(?:para|pra|em|no|na) )?(?:o )?(?=dia \d|\d|(?:segunda|terca|quarta|quinta|sexta|sabado)\b)/u;
+const requestedPeriod = /[ ,]+(?:(?:no|pelo|em) )?(?:(?:periodo|parte) (?:da|de) |(?:na|a|de|pela) (?:parte (?:da|de) )?)?(manha|tarde|noite)$/u;
+const preferredTimes: Record<string, string[]> = { morning: ['10:00', '11:00'], afternoon: ['14:00', '16:00'],
+  evening: ['18:00', '19:00'], any: ['10:00', '14:00', '18:00'] };
+
+/**
+ * "12/01 período da tarde", "12 tarde" ou "podemos agendar para o dia 12" respondem à Alice, mas ficam além
+ * da semana que ela recebe pronta. Vira oferta com a data completa, nunca reserva direta. Qualquer outra fala
+ * junto da data segue para a conversa normal.
+ */
+function sbcSpokenDayOffer(messages: readonly Message[], now: Date) {
+  const teamIndex = messages.findLastIndex(message => message.fromMe);
+  const team = messages[teamIndex];
+  const pending = messages.slice(teamIndex + 1);
+  const question = normalize(team?.body || '').match(/[^.!?]+\?/gu)?.at(-1) || '';
+  if (!recentAlice(team, now) || !pending.length || pending.length > 4
+    || !asksDayOrTime.test(question)
+    || pending.some(message => message.type && message.type !== 'text' || !recent(message, now)
+      || message.quotedMessageId && message.quotedMessageId !== team.messageId)) return null;
+  let request = null as { key: string; period: string | null } | null;
+  let location = false;
+  let onlyPeriod = null as string | null;
+  for (const message of pending) {
+    const text = normalize(normalizeEvaluationDate(message.body)).replace(/[.!?]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+    if (asksIfInSbc.test(text)) { location = true; continue; }
+    const alone = ` ${text}`.match(requestedPeriod);
+    if (alone?.[0] === ` ${text}`) { onlyPeriod = periods[alone[1]]; continue; }
+    const [suffix, spoken] = text.match(requestedPeriod) || [];
+    const day = text.replace(requestedPeriod, '').replace(dayRequestOpening, '').trim();
+    // Um número sem "dia" pode ser a hora ("10 de manhã"). Só é data quando a pergunta foi o dia e o período.
+    const bareDay = suffix && !/^[ ,]+(?:a|de|na|pela) (?:manha|tarde|noite)$/u.test(suffix)
+      && /\bdia\b/u.test(question) && !/\bhorario\b/u.test(question);
+    if (/^\d{1,2}$/u.test(day) && !bareDay) return null;
+    const canonical = /^\d{1,2}$/u.test(day) ? `dia ${day}` : day;
+    const date = /^(?:(?:segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?[ ,]+)?(?:dia )?\d{1,2}(?:\/\d{1,2}(?:\/\d{4})?)?$/u.test(canonical) ? requestedDate({ ...message, body: canonical }, now) : null;
+    if (!date || request && request.key !== date.key) return null;
+    request = { key: date.key, period: spoken ? periods[spoken] : request?.period ?? null };
+  }
+  // Dentro da semana corrente a grade já está com a Alice, que responde considerando toda a conversa.
+  if (!request) return null;
+  const { key } = request;
+  if (buildSbcEvaluationOptions(now).some(slot => slot.startsWith(key))) return null;
+  const period = onlyPeriod ?? request.period;
+  const open = sbcEvaluationOptionsOn(key, now).filter(slot => !period || evaluationSlotPeriod(slot.slice(11)) === period);
+  const preferred = open.filter(slot => preferredTimes[period || 'any'].includes(slot.slice(11)));
+  const slots = preferred.length > 1 ? preferred : open.slice(0, 2);
+  if (!slots.length) return null;
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${key}T12:00:00Z`));
+  const times = slots.map(slot => slot.slice(11).replace(':', 'h').replace(/h00$/u, 'h'));
+  const list = times.length > 1 ? `${times.slice(0, -1).join(', ')} ou ${times.at(-1)}` : times[0];
+  return { day: key, slots, body: `${location ? SBC_LOCATION_CONFIRMATION : ''}Para ${weekday}, ${key.split('-').reverse().join('/')}, posso agendar sua avaliação às ${list}. Qual horário fica melhor?` };
+}
+
 export function sbcRequestedEvaluationOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {
+  return requestedEvaluationOffer(messages, now, availableSlots) ?? (availableSlots ? null : sbcSpokenDayOffer(messages, now));
+}
+
+function requestedEvaluationOffer(messages: readonly Message[], now: Date, availableSlots?: readonly string[]) {
   const teamIndex = messages.findLastIndex(message => message.fromMe);
   const team = messages[teamIndex];
   const pending = messages.slice(teamIndex + 1);
@@ -132,7 +192,7 @@ export function slotsOnRequestedEvaluationDay(messages: readonly Message[], offe
     || !['sent', 'delivered', 'read', 'played'].includes(offer.status)) return [];
   const reportedDay = sbcReportedOfferDay(offer.body);
   if (reportedDay) return sbcEvaluationOptionsOn(reportedDay, now);
-  if (!offer.body.startsWith('Para sua avaliação, posso oferecer:\n') && !/^Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
+  if (!offer.body.startsWith('Para sua avaliação, posso oferecer:\n') && !/^(?:Sim, a avaliação é em São Bernardo do Campo\.\n\n)?Para [^,]+, \d{2}\/\d{2}\/\d{4}, (?:o primeiro horário de avaliação|posso agendar sua avaliação)/u.test(offer.body)) return [];
   const preceding = messages.slice(0, messages.indexOf(offer));
   const context = sbcRequestedEvaluationOffer(preceding, offer.timestamp);
   if (context?.body !== offer.body) return [];
