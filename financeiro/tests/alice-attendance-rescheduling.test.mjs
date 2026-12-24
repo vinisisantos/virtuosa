@@ -80,6 +80,9 @@ const addresses = Object.fromEntries(["SBC", "Osasco"].map(unit => {
 }));
 
 for (const unit of ["SBC", "Osasco"]) {
+  // Só SBC libera a vaga assim que a cliente avisa que não vem.
+  const releases = unit === "SBC";
+  const released = releases ? ["cancelled"] : [];
   test(unit + " conserva a reserva em dúvidas, hipóteses e negativas de troca", async () => {
     for (const text of ["Existe taxa para remarcar?", "Quanto custa reagendar?", "Posso remarcar caso precise?",
       "Se eu tiver imprevisto posso reagendar?", "Não vou remarcar, pode manter.", "Não precisa reagendar",
@@ -113,13 +116,61 @@ for (const unit of ["SBC", "Osasco"]) {
     const clarification = await reply("sim");
     assert.match(clarification.body, /dia|data/iu);
     assert.doesNotMatch(clarification.body, /desmarc|cancel|confirmad/iu);
-    assert.equal(state.appointment.status, "pendente");
+    assert.equal(state.appointment.status, releases ? "desmarcou" : "pendente");
     assert.equal(+state.appointment.startTime, +start);
-    assert.deepEqual(state.notices, []);
-    assert.deepEqual(state.audits, []);
+    assert.deepEqual(state.notices, released);
+    assert.equal(state.audits.length, released.length);
     const moved = await reply("Quinta às 11h");
     assert.match(moved.body, /remarcada.*17\/12.*11:00/u);
-    assert.deepEqual(state.notices, ["rescheduled"]);
+    assert.equal(state.appointment.status, "pendente");
+    assert.deepEqual(state.notices, [...released, "rescheduled"]);
+  });
+
+  test(unit + " aviso de ausência depois do agendamento desmarca, avisa o grupo e convida para nova data", async () => {
+    const c = conversation(unit);
+    Object.assign(c.history[0], { respondedByName: "Automação de agendamento", body: "Sua presença já está confirmada." });
+    c.state.triggerData.bookingMessageId = "reminder";
+    delete c.state.triggerData.confirmationMessageId;
+    c.state.appointment.status = "confirmado";
+    const answer = await c.reply("Bom dia! Tudo bem ? Não consigo ir amanhã , vou juntar um dinheiro para eu fazer avaliação e já começar o procedimento");
+    assert.match(answer.body, /reagendarmos sua avaliação\?$/u);
+    assert.equal(answer.status, releases ? "desmarcou" : "confirmado");
+    assert.equal(c.state.appointment.status, releases ? "desmarcou" : "confirmado");
+    assert.deepEqual(c.state.notices, released);
+    await c.reply("Quinta às 11h");
+    assert.equal(c.state.appointment.status, "pendente");
+    assert.deepEqual(c.state.notices, [...released, "rescheduled"]);
+  });
+
+  if (releases) test(unit + " avaliação desmarcada pela equipe durante o convite volta à agenda com a nova data", async () => {
+    const c = conversation(unit);
+    await c.reply("Tive um imprevisto");
+    c.state.appointment.status = "desmarcou";
+    await c.reply("Quinta às 11h");
+    assert.equal(c.state.appointment.status, "pendente");
+    assert.equal(c.state.appointment.startTime.toISOString(), "2026-12-17T14:00:00.000Z");
+    assert.deepEqual(c.state.notices, ["rescheduled"]);
+  });
+
+  test(unit + " atraso, horário recusado, outro dia ou imprevisto sem ausência clara não desmarcam", async () => {
+    for (const text of ["Acho que não vou conseguir chegar no horário, estou muito atrasada", "Não consigo às 12h30",
+      "Sábado não consigo", "De manhã não consigo", "Tive um imprevisto", "Não consigo ir nesse horário", "Hoje não consigo ir, só amanhã"]) {
+      const { state, reply } = conversation(unit);
+      await reply(text);
+      assert.equal(state.appointment.status, "pendente", text);
+      assert.deepEqual(state.notices, [], text);
+    }
+    if (releases) {
+      const c = conversation(unit);
+      const first = await c.reply("Tive um imprevisto");
+      const second = await c.reply("Não vou conseguir ir");
+      assert.ok(second && second.body !== first.body, "não repete a mesma frase");
+      assert.equal(c.state.appointment.status, "desmarcou");
+    }
+    const refused = conversation(unit);
+    await refused.reply("Teria como remarcar para quinta às 11h?");
+    await refused.reply("Não consigo");
+    assert.equal(refused.state.appointment.status, "pendente", "recusou a oferta, não a visita");
   });
 
   test(unit + " aproveita a alternativa na própria mensagem sem oferecer o dia recusado", async () => {
@@ -128,10 +179,10 @@ for (const unit of ["SBC", "Osasco"]) {
     assert.match(answer.body, /17\/12.*11:00/u);
     assert.doesNotMatch(answer.body, /14\/12|cancel|desmarc|remarcada/iu);
     assert.equal(+state.appointment.startTime, +start);
-    assert.deepEqual(state.notices, []);
+    assert.deepEqual(state.notices, released);
     const result = await reply("Sim");
     assert.match(result.body, /remarcada.*17\/12.*11:00/u);
-    assert.deepEqual(state.notices, ["rescheduled"]);
+    assert.deepEqual(state.notices, [...released, "rescheduled"]);
   });
 
   test(unit + " nova opção após lembrete manual continua válida depois de uma dúvida sobre endereço", async () => {
@@ -144,10 +195,10 @@ for (const unit of ["SBC", "Osasco"]) {
     assert.match(offer?.body ?? "", /17\/12.*11:00/u);
     await c.aside("Qual o endereço?", addresses[unit]);
     await c.reply("Sim");
-    assert.deepEqual(c.state.notices, [], "o sim pode ser sobre o endereço");
+    assert.deepEqual(c.state.notices, released, "o sim pode ser sobre o endereço");
     const done = await c.reply("Quinta às 11h");
     assert.match(done?.body ?? "", /remarcada.*17\/12.*11:00/u);
-    assert.deepEqual(c.state.notices, ["rescheduled"]);
+    assert.deepEqual(c.state.notices, [...released, "rescheduled"]);
   });
 
   test(unit + " pedido de cancelamento explícito prevalece e não há insistência após recusa", async () => {
@@ -162,8 +213,20 @@ for (const unit of ["SBC", "Osasco"]) {
     assert.match((await reply("Não vai dar pra eu ir amanhã"))?.body ?? "", /reagend/iu);
     await reply("Pode cancelar");
     assert.deepEqual(state.notices, ["cancelled"]);
-    for (const text of ["Não vou conseguir ir e não quero reagendar", "Não vou conseguir ir, eu aviso depois",
-      "Não consigo pagar no cartão", "Tive um imprevisto, mas vou comparecer", "Se eu não conseguir ir amanhã?"]) {
+    for (const text of ["Não vou conseguir ir e não quero reagendar", "Não vou conseguir ir, eu aviso depois"]) {
+      const c = conversation(unit);
+      const answer = await c.reply(text);
+      if (!releases) {
+        assert.doesNotMatch(answer?.body ?? "", /reagend|remarc|desmarc|cancel/iu, text);
+        assert.deepEqual(c.state.notices, [], text);
+        continue;
+      }
+      assert.match(answer.body, /foi desmarcada/u, text);
+      assert.doesNotMatch(answer.body, /\?/u, text);
+      assert.equal(c.state.appointment.status, "desmarcou", text);
+      assert.deepEqual(c.state.notices, ["cancelled"], text);
+    }
+    for (const text of ["Não vou conseguir ir, mas não quero cancelar", "Não consigo pagar no cartão", "Tive um imprevisto, mas vou comparecer", "Se eu não conseguir ir amanhã?"]) {
       const c = conversation(unit);
       const answer = await c.reply(text);
       assert.doesNotMatch(answer?.body ?? "", /reagend|remarc|desmarc|cancel/iu, text);

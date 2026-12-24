@@ -225,7 +225,7 @@ test("repetir a mesma oferta encaminha para a equipe", async () => {
   assert.equal(+state.appointment.startTime, +start);
 });
 
-test("oferece outra data após lembrete manual, aviso de agendamento ou lembrete do dia, sem mexer na reserva", async () => {
+test("oferece outra data após lembrete manual, aviso de agendamento ou lembrete do dia, e já desmarca a avaliação", async () => {
   for (const kind of ["manual", "booking", "day"]) {
     fixture();
     const reminder = { ...outgoing };
@@ -249,8 +249,9 @@ test("oferece outra data após lembrete manual, aviso de agendamento ou lembrete
     const answer = await reply("Não vou poder comparecer", [reminder], now, [], false);
     assert.match(answer?.body ?? "", /reagend/iu, kind);
     assert.doesNotMatch(answer.body, /cancel|desmarc/iu);
-    assert.deepEqual(state.notices, []);
-    assert.deepEqual(state.audits, []);
+    assert.equal(state.appointment.status, "desmarcou", kind);
+    assert.deepEqual(state.notices.map(notice => notice.eventType), ["cancelled"], kind);
+    assert.equal(state.audits.length, 1, kind);
   }
 });
 

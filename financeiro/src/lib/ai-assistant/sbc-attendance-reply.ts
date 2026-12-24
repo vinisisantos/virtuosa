@@ -99,6 +99,44 @@ export function attendanceIntent(input: string, direct: boolean, awaitingSlot: b
   return "question";
 }
 
+const cannot = String.raw`(?:nao|n) (?:vou (?:mais )?(?:poder|conseguir?)|posso|consigo|conseguirei|poderei|irei (?:conseguir?|poder))(?: mais)?`;
+const going = String.raw`(?:ir|comparecer|estar|esta|sair|chegar)(?: (?:ai|la|presente))?`;
+const partial = String.raw`(?:de|com|sem|sozinh[oa]|as|antes|cedo|a tempo|n?(?:o|a|os|as|esse|este|essa|esta|esses|estes)(?: mesmo)? (?:horarios?|hora|manha|tarde|noite|consulta de)|nei|nem)`;
+const absent = new RegExp(String.raw`\b(?:${cannot} ${going}\b(?! ${partial}\b)|(?:nao|n) (?:(?:vai )?(?:dar|da)|dara)(?: mais)? (?:pra|para)(?: (?:eu|mim))? (?:ir|comparecer)\b(?! ${partial}\b)|(?:nao|n) (?:irei|comparecerei)(?= *(?:$|[.,!?;]|mais\b|hoje\b|hj\b|amanha\b|nesta data\b))|(?:${cannot}|(?:nao|n) (?:vou|vai dar))(?= *(?:mesmo|hoje|hj|amanha|nao|(?:(?:n[ao] )?(?:segunda|terca|quarta|quinta|sexta|sabado)(?:[ -]feira)?))* *(?:$|[.,!?;]|(?:pois|porque|pq|por conta|tive|aconteceu|estou|to|desculp\w*|obrigad[oa]|podemos|pode)\b)))`, "u");
+const narrowsAbsence = /\b(?:acho|talvez|so nao|se|agora|no momento|nesse caso|cedo|manha|tarde|noite|horarios?|semana que vem|proxim[ao]|atras\w*|chego|mas (?:eu )?(?:vou|irei|estarei))\b/u;
+const withoutDate = /\b(?:nao (?:quero(?! (?:cancelar|desmarcar|perder|desistir)\b)|tenho interesse)|sem interesse|desisti|(?:te |eu )?(?:aviso|chamo|procuro) depois|depois (?:eu )?(?:te )?(?:aviso|chamo|procuro)|reagendaremos|remarcaremos|(?:reagendo|remarco) depois)\b/u;
+
+/**
+ * Ausência inequívoca no dia marcado: só ela libera a vaga antes da nova escolha.
+ * Atraso, horário recusado, outro dia ou dúvida mantêm a avaliação na agenda.
+ */
+export function announcesAbsence(input: string, startTime: Date, saidAt: Date, direct = false) {
+  const text = normalize(input).replace(emoji, " ").replace(/…/gu, ". ").replace(/\n+/gu, ". ")
+    .replace(new RegExp(String.raw`\b${greeting}\b`, "gu"), " ").replace(/\s+/gu, " ").trim();
+  if (direct && /^(?:nao|n)(?: *(?:$|[.!]))/u.test(text) && !narrowsAbsence.test(text)) return true;
+  const match = absent.exec(text);
+  if (!match) return false;
+  const before = text.slice(0, match.index);
+  const tail = text.slice(match.index).split(/[.!?;]/u)[0];
+  const clause = before.split(/[.!?;]/u).at(-1) + tail.split(",")[0];
+  if (narrowsAbsence.test(clause) || /\b(?:atrasad[oa]|mas (?:eu )?(?:vou|irei|estarei))\b/u.test(text)) return false;
+  const booked = saoPauloDateKey(startTime);
+  const days = [...(before + tail.split(",")[0]).matchAll(/\b(hoje|hj|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado|dia (\d{1,2}))\b/gu)].map(([, day, number]) =>
+    number ? Number(number) === Number(booked.slice(8))
+      : day === "hoje" || day === "hj" ? booked === saoPauloDateKey(saidAt)
+      : day === "amanha" ? booked === saoPauloDateKey(new Date(+saidAt + dayMs))
+      : weekdays[new Date(booked + "T12:00:00Z").getUTCDay()] === day);
+  if (days.length) return days.some(Boolean);
+  // Só uma hora, sem o dia, recusa o horário e não a visita.
+  return !/\d/u.test(clause);
+}
+
+/** Avisou que não vem e encerrou o assunto: desmarcar sem insistir em nova data. */
+export function leavesWithoutNewDate(input: string) {
+  const text = normalize(input);
+  return withoutDate.test(text) && !/\?|\b(?:taxas?|multa|valor|custa|pagar|pagamento)\b/u.test(text);
+}
+
 /** Em "amanhã não consigo, pode ser quinta?", só quinta é candidata. */
 export function alternativeAfterAbsence(input: string) {
   const text = normalize(input);
