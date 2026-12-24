@@ -29,7 +29,8 @@ const REPLY = "O Botox full face sai por R$ 999,00. Posso te explicar como funci
 const DENISE = ["Boa tarde", "Tudo bem ?", "Gostaria de receber valores de procedimentos", "Botox", "E depilação"];
 
 test("só o pedido de procedimento da base muda o assunto; preenchimento do rosto continua com a equipe", () => {
-  for (const body of ["Botox", "E depilação", "Qual o valor do endolaser?", "Preenchimento de glúteo", "Quero harmonização de glúteos", "Fazem drenagem?"]) {
+  for (const body of ["Botox", "E depilação", "Qual o valor do endolaser?", "Preenchimento de glúteo", "Quero harmonização de glúteos", "Fazem drenagem?",
+    "Vocês têm CO2?", "Tratamento para estria", "Fazem bioestimulador de colágeno?", "Quanto custa o Velaryan"]) {
     assert.equal(asksOtherProcedure(body), true, body);
   }
   for (const body of ["Boa tarde", "Gostaria de receber tabelas de preços", "Preenchimento labial", "Bigode e olheira", "Botox e preenchimento labial",

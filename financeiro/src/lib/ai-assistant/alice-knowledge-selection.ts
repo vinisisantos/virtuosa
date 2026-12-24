@@ -22,7 +22,7 @@ const MAX_DOCUMENTS = 14;
 // estourava o teto e a seleção devolvia nulo, o que deixa a Alice muda na
 // conversa inteira. O teto existe para limitar o prompt, não para calar o
 // atendimento quando a base cresce.
-const MAX_CHARS = 40_600;
+const MAX_CHARS = 43_500;
 const PROCEDURE_DOCUMENTS = new Set([
   SBC_LIPO_LASER,
   "knowledge/gluteos-perfeitos.md",

@@ -79,7 +79,7 @@ export function administrativeReply(context: AliceAutonomousContext) {
     if (isOsascoFacialOffer(unit, context.prompt.CAMPANHA)) return null;
     const terms = !context.handoffReason && sbcLaserInstallmentTerms(context.prompt);
     const card = terms
-      ? `Para o Lipo Laser de tabela, é possível parcelar em ${terms} de crédito.`
+      ? `Para o Lipo Laser de tabela, é possível parcelar em ${terms} de crédito a partir de R$ 1.000,00. Abaixo desse valor, a parcela mínima costuma ser de R$ 100,00.`
       : "Você pode parcelar no cartão de crédito. O número de parcelas depende da oferta.";
     replies.push(card + " Também aceitamos Pix e débito. O boleto parcelado está sujeito à análise de crédito.");
   }

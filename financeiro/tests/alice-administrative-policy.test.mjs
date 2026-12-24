@@ -41,6 +41,7 @@ test("parcelamento curto só informa o limite confirmado da ficha de Lipo Laser 
       handoffReason: reason, messages: [source], source });
   };
   assert.match(ask(), /até 12 vezes sem juros no cartão/);
+  assert.match(ask(), /a partir de R\$ 1\.000,00\. Abaixo desse valor, a parcela mínima costuma ser de R\$ 100,00/);
   assert.match(ask({ text: "A avaliação é gratuita? Quais são as formas de pagamento?" }), /gratuita[\s\S]*até 12 vezes sem juros/);
   for (const params of [{ unit: "Osasco" }, { docs: [manual] }, { docs: [laser] }, { reason: "unsupported_procedure" }]) {
     assert.doesNotMatch(ask(params), /12 vezes/);

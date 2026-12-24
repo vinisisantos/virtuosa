@@ -1,7 +1,7 @@
 type ChatMessage = { fromMe: boolean; body: string; timestamp: Date };
 
 /** Procedimentos que a base da Alice explica ou precifica em SBC. */
-const known = String.raw`(?:botox|dysport|toxina botulinica|depila\w*|(?:endo|lipo)[ -]?laser|glute\w*|bumbum|gordura localizada|barriga trincada|celulites?|ultra ?former|microfocado|drenage(?:m|ns)|enzimas?)`;
+const known = String.raw`(?:botox|dysport|toxina botulinica|depila\w*|(?:endo|lipo)[ -]?laser|glute\w*|bumbum|gordura localizada|barriga trincada|celulites?|ultra ?former|microfocado|drenage(?:m|ns)|enzimas?|co2|heccus|velar[iy]an|bioestimul\w*|estrias?)`;
 const otherProcedure = new RegExp(String.raw`\b${known}\b`, "u");
 const declinesProcedure = new RegExp(String.raw`\b(?:nao|nem|sem)\b[^.!?\n]{0,30}\b${known}\b`, "u");
 /** "Preenchimento de glúteo" é outro protocolo. O preenchimento do rosto também aparece só pela região. */

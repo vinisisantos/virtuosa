@@ -59,7 +59,7 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
     for (const unit of ["SBC", "Osasco"]) {
       for (const campaignName of ["Glúteos Perfeitos", "Glúteos Perfeitos 120 ml"]) {
         const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: question });
-        assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_600);
+        assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 43_500);
         const pump = selected.find(doc => doc.source === "knowledge/gluteos-perfeitos.md");
         assert.equal(pump.content.includes("12 a 14 meses"), unit === "SBC");
         assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [question] }), null);
@@ -68,7 +68,7 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
     for (const [unit, campaignName] of [["SBC", "LIPO LASER"], ["SBC", "LIPO LASER 2"], ["Osasco", "LIPO LASER"],
       ["SBC", "ENDOLASER PINK FRIDAY"], ["SBC", "PACOTÃO DE NATAL"]]) {
       const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: laserQuestion });
-      assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_600);
+      assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 43_500);
       const text = selected.map(doc => doc.content).join("\n");
       if (unit !== "SBC" || campaignName !== "LIPO LASER") {
         assert.doesNotMatch(text, /10 sessões de drenagem por região|tape ou short/i);
@@ -95,7 +95,7 @@ test("a base real informa Botox full face e depilação de corpo inteiro nas dua
         const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName,
           messageText: "Gostaria de receber valores de procedimentos Botox E depilação" });
         const prices = selected.find(doc => doc.source === "knowledge/prices.md").content;
-        assert.match(prices, /Botox do terço superior: valor fechado \*\*R\$ 499,00\*\*/);
+        assert.match(prices, /Botox do terço superior: valor fechado \*\*R\$ 499,90\*\*/);
         assert.match(prices, /Botox full face \(rosto todo\): \*\*R\$ 999,00\*\*/);
         assert.match(prices, /Depilação a laser, corpo inteiro: \*\*R\$ 999,00 o pacote completo com 10 sessões\*\*/);
         assert.match(prices, /não informe desconto à vista/);
@@ -211,3 +211,23 @@ test("estimativa do Pump da clínica fica restrita a SBC e fora da ficha do reti
   }
   assert.equal(select("SBC", "Reticulado corporal").includes("12 a 14 meses"), false);
 });
+
+test("a base real informa os valores e as regras confirmados em 24/12 nas duas unidades",
+  { skip: !process.env.ALICE_TEST_KNOWLEDGE_DIR }, () => {
+    const read = path => readFileSync(join(process.env.ALICE_TEST_KNOWLEDGE_DIR, path), "utf8");
+    const docs = JSON.parse(read("runtime-scope.json")).activeDocuments.map(path => ({ path, content: read(path) }));
+    for (const unit of ["SBC", "Osasco"]) {
+      for (const campaignName of ["", "Botox", "Glúteos Perfeitos", "Barriga Trincada", "Gordura Localizada"]) {
+        const selected = selectAliceKnowledgeDocuments({ unit, campaignName, messageText: "Qual o valor?", documents: docs });
+        const content = source => selected.find(doc => doc.source === source).content;
+        const prices = content("knowledge/prices.md");
+        for (const value of ["terço superior: valor fechado **R$ 499,90**, em até 5x de R$ 99,98", "CO2: **R$ 799,90 por sessão e por região**",
+          "**a partir de R$ 1.800,00 no Pix** ou **R$ 2.100,00 no cartão**", "Drenagem avulsa: **R$ 999,00", "Velaryan para estrias: **R$ 999,00",
+          "só é marcada depois da avaliação"]) assert.ok(prices.includes(value), `${unit} ${campaignName}: ${value}`);
+        const manual = content("knowledge/manual-atendimento-sbc.md");
+        for (const rule of ["Pedido por uma pessoa específica", "Os procedimentos do voucher".toLowerCase(), "**Heccus:**", "não textos prontos"]) {
+          assert.ok(manual.includes(rule), `${unit} ${campaignName}: ${rule}`);
+        }
+      }
+    }
+  });
