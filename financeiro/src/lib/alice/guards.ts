@@ -78,7 +78,7 @@ export function guardAliceReply(proposal: unknown, context: AliceGuardContext): 
   if (!messages.length) return { status: "skip", reason: "empty_after_guard", proposal: null, events };
   const fearViolation = validateAliceFearReply(messages, context.fear || null, context.contactName);
   if (fearViolation) return { status: "handoff", reason: fearViolation, proposal: null, events: [...events, { code: fearViolation }] };
-  if (aliceAutonomyResponseClaimsBooking(messages)
+  if (aliceAutonomyResponseClaimsBooking(messages, context.appointment?.date)
     || !context.appointment && aliceImpliesRegisteredEvaluation(messages)) return { status: "handoff", reason: "unproven_booking", proposal: null, events: [...events, { code: "unproven_booking" }] };
   const presented = messages.some(containsPersonalPresentation);
   if (presented !== parsed.data.seApresentouNestaResposta) events.push({ code: "presentation_flag_corrected" });

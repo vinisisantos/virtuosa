@@ -6,6 +6,7 @@ import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-as
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { withoutSbcAttendanceDescriptions, withoutSbcOpeningHours } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { registeredEvaluationDate, withoutRegisteredEvaluation } from "#lib/ai-assistant/registered-evaluation";
 import { saoPauloDateKey } from "#lib/date-filter";
 
 type Clock = ClockToken;
@@ -50,7 +51,7 @@ function inspectScheduling(messages: string[], now: Date, prompt?: unknown, requ
     // Esta pergunta operacional repete somente a preferência antes de consultar a data.
     if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
     if (aliceOfferClaimsUnsupportedScarcity(message)) return fail("unsupported_scarcity");
-    let text = withoutSbcAttendanceDescriptions(normalize(message));
+    let text = withoutSbcAttendanceDescriptions(normalize(withoutRegisteredEvaluation(message, registeredEvaluationDate(prompt))));
     if (fields.UNIDADE === "SBC") text = withoutSbcOpeningHours(text);
     if (osasco) {
       text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");

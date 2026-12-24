@@ -1,4 +1,5 @@
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { withoutRegisteredEvaluation } from "#lib/ai-assistant/registered-evaluation";
 import { LEADS_SBC_INSTANCE_ID } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
 export const ALICE_AUTONOMY_CONFIG_KEY = "alice_autonomous_sbc_v1";
@@ -141,8 +142,9 @@ export function aliceTreatsPastVisitAsToday(messages: string[]) {
   return claimClauses(plainClaim(messages)).some(clause => expected.test(clause));
 }
 
-export function aliceAutonomyResponseClaimsBooking(messages: string[]) {
-  const text = plainClaim(messages);
+/** `registered` é a avaliação gravada no CRM: repetir a data exata dela é um fato, não uma reserva anunciada. */
+export function aliceAutonomyResponseClaimsBooking(messages: string[], registered?: Date | null) {
+  const text = plainClaim(messages.map(message => withoutRegisteredEvaluation(message, registered)));
   if (claimClauses(text).some(clause => agendaChange.test(clause))) return true;
   if (new RegExp(`\\b(?:agendei|agendamos|reservei|reservamos|remarquei|remarcamos|reagendei|reagendamos`
     + `|confirmamos sua (?:avaliacao|presenca)`

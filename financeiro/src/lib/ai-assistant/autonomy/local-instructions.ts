@@ -18,6 +18,17 @@ export const ALICE_RESUME_CORRECTION = [
   "confidence se refere somente aos fatos que você afirma.",
 ].join(" ");
 
+/** Segunda redação quando a apresentação repetida veio na mesma frase do conteúdo. */
+export const ALICE_PRESENTATION_CORRECTION = "SEM_REAPRESENTACAO: você já se apresentou nesta conversa. Escreva de novo sem dizer seu nome, sua função, “seja bem-vinda” ou que vai dar continuidade ao atendimento. Pode cumprimentar em poucas palavras e siga direto para a resposta, mesmo que a pessoa tenha voltado por outro anúncio.";
+
+/** Quem já tem avaliação gravada pode ouvir a data, mas a sessão só é combinada com a especialista. */
+export const ALICE_REGISTERED_EVALUATION = [
+  "AVALIACAO_REGISTRADA: DADOS_AGENDA_ATUAIS comprova uma avaliação já marcada para esta pessoa.",
+  "Ao citá-la, use uma frase só para isso, sem pergunta, com a data e a hora exatas: “Sua avaliação está marcada para DD/MM/AAAA, às HHh.” Esta frase é permitida mesmo quando outra regra proíbe dizer marcada.",
+  "Não ofereça uma segunda avaliação nem outros horários, a menos que a pessoa peça para mudar ou responda a uma data proposta pela equipe.",
+  "Se pedir vaga para fazer o procedimento ou a sessão, explique que a data da sessão é combinada com a especialista na avaliação, sem prometer vaga. Responda também às outras perguntas pendentes, como valor e região.",
+].join(" ");
+
 export function aliceLocalSchedulingInstructions(unit: unknown, retry = false) {
   let instructions = "";
   if (unit === "Osasco") {

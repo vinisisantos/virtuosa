@@ -484,17 +484,18 @@ export async function processAliceAutonomousTurn(
     const claimsUnprovenBooking = () => aliceAutonomyResponseClaimsBooking(messages.slice(responseIndex))
       || !bookingFollowup && !context.prompt.DADOS_AGENDA_ATUAIS && aliceImpliesRegisteredEvaluation(messages.slice(responseIndex));
     let retriedReply = false;
-    /** Uma única segunda redação: agenda afirmada sem prova ou, na retomada, revisão pedida. Devolve false sem nova resposta. */
+    /** Uma única segunda redação: agenda afirmada sem prova, apresentação repetida ou, na retomada, revisão pedida. Devolve false sem nova resposta. */
     const rewriteReply = async (reason?: string) => {
       const retryBudgetMs = deadline - Date.now() - 20_000;
       const askedReview = Boolean(firstRecoveryReply && reason?.startsWith("human_review"));
-      if (reason !== "unproven_booking" && !askedReview || retriedReply || retriedFearFormat || turn.nextMessageIndex || turn.firstSentAt
+      const repeatedIntro = reason === "presentation_not_separable";
+      if (reason !== "unproven_booking" && !repeatedIntro && !askedReview || retriedReply || retriedFearFormat || turn.nextMessageIndex || turn.firstSentAt
         || turn.appointmentId || bookingFollowup || context.handoffReason || context.memoryRuntime?.guard.fear || retryBudgetMs < 5_000
         || !await deps.validate(turn, token, "processing", database)) return false;
       retriedReply = true;
       let retry: AutonomousGeneration;
       try {
-        retry = await deps.generate({ ...context, bookingClaimRetry: true, resumeRetry: askedReview }, undefined, AbortSignal.timeout(retryBudgetMs));
+        retry = await deps.generate({ ...context, bookingClaimRetry: !repeatedIntro, resumeRetry: askedReview, presentationRetry: repeatedIntro }, undefined, AbortSignal.timeout(retryBudgetMs));
       } catch { return false; }
       await recordGenerationMetrics(retry);
       if (retry.needsHuman || retry.unitRedirect || !retry.messages.length || memoryRuntime && !retry.proposal

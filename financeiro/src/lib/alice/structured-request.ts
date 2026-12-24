@@ -3,10 +3,11 @@ import { isAliceMemoryScope, type AliceMemoryScope } from "@/lib/alice/memory-in
 import { readAliceContinuityControls } from "@/lib/alice/context-controls";
 import { ALICE_STRUCTURED_OUTPUT_JSON_SCHEMA } from "@/lib/alice/schema";
 import { aliceFearInstructions } from "@/lib/alice/fear-policy";
-import { ALICE_BOOKING_CLAIM_CORRECTION, ALICE_RESUME_CORRECTION, aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
+import { registeredEvaluationDate } from "#lib/ai-assistant/registered-evaluation";
+import { ALICE_BOOKING_CLAIM_CORRECTION, ALICE_PRESENTATION_CORRECTION, ALICE_REGISTERED_EVALUATION, ALICE_RESUME_CORRECTION, aliceLocalSchedulingInstructions } from "@/lib/ai-assistant/autonomy/local-instructions";
 
 export type AliceStructuredContext = {
-  scope: AliceMemoryScope; prompt: unknown; contactNames?: readonly string[]; schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; resumeRetry?: boolean; bookingFollowup?: boolean;
+  scope: AliceMemoryScope; prompt: unknown; contactNames?: readonly string[]; schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; resumeRetry?: boolean; presentationRetry?: boolean; bookingFollowup?: boolean;
 };
 export type AliceStructuredRequestErrorCode = "invalid_scope" | "invalid_context" | "context_too_large";
 
@@ -57,6 +58,8 @@ function structuredRequest(context: AliceStructuredContext, repair: boolean | "w
   request.system += aliceLocalSchedulingInstructions(scope.unidade, context.schedulingRetry);
   if (context.bookingClaimRetry) request.system += `\n${ALICE_BOOKING_CLAIM_CORRECTION}`;
   if (context.resumeRetry) request.system += `\n${ALICE_RESUME_CORRECTION}`;
+  if (context.presentationRetry) request.system += `\n${ALICE_PRESENTATION_CORRECTION}`;
+  if (scope.unidade === "SBC" && !context.bookingFollowup && registeredEvaluationDate(prompt)) request.system += `\n${ALICE_REGISTERED_EVALUATION}`;
   if (context.bookingFollowup) request.system += `\n${bookingFollowupInstruction}`;
   return request;
 }

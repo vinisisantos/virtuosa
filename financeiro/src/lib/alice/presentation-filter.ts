@@ -32,12 +32,15 @@ export function containsPersonalPresentation(text: string): boolean {
   return introductionPatterns[0].test(normalized(text));
 }
 
+// "Sou a Alice e vou te ajudar com as informações sobre o tratamento" ainda não responde nada.
+const offerOfHelp = /^(?:e )?(?:vou|estou aqui (?:para|pra)) (?:te )?ajudar(?: por aqui)?(?: com (?:as |suas |mais )?(?:informacoes|duvidas)(?: sobre(?: \p{L}+){1,5})?)?$/u;
+
 function presentationOnly(text: string, contactName: string | null) {
   if (!hasRepeatedPresentation(text)) return false;
   const residual = words(introductionPatterns.reduce((remaining, pattern) =>
     remaining.replace(new RegExp(pattern.source, "gu"), " "), normalized(text))).replace(/^e\b/u, "").trim();
   const name = contactName && words(contactName);
-  return !residual || residual === name || residual === name?.split(" ")[0];
+  return !residual || residual === name || residual === name?.split(" ")[0] || offerOfHelp.test(residual);
 }
 
 function separatePresentationSentence(segment: string, contactName: string | null) {
