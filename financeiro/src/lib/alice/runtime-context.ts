@@ -3,6 +3,7 @@ import { asksAboutPriceOrPayment } from "@/lib/ai-assistant/autonomy/scheduling-
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { placeCrossedReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
+import { asksGeneralAnesthesia } from "@/lib/ai-assistant/lipo-anesthesia";
 import { buildAliceContext, type AliceContextMessage } from "@/lib/alice/build-context";
 import { currentAliceAppointment } from "@/lib/alice/current-appointment";
 import { getOrCreateMemory, type AliceMemoryScope } from "@/lib/alice/memory";
@@ -84,7 +85,10 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
   const remainingClinical = fear?.generalInformationOnly ? classifyAliceHandoff({ unit, campaignName: campaign,
     incomingMessages: unanswered.map((message) => message.body.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase()
       .replace(/\b(?:dor|doi|riscos?|reac\w*|rejeic\w*|contraindic\w*)\b/gu, "")) }) : clinical;
-  const handoffReason = memory.escalarHumano || fear?.requiresHuman ? "clinical_safety" as const
+  // Quem já relatou alergia, doença ou reação não recebe a resposta geral sobre anestesia.
+  const personalAnesthesia = unit === "SBC" && aliceHealthHistoryRequiresHuman(memory.saudeObservacoes)
+    && unanswered.some(message => asksGeneralAnesthesia(message.body));
+  const handoffReason = memory.escalarHumano || fear?.requiresHuman || personalAnesthesia ? "clinical_safety" as const
     : approvedHealthReply ? null
     : clinical === "clinical_safety" && fear?.generalInformationOnly && !remainingClinical ? null
     : clinical || (unit === "Osasco" ? context.handoffReason : null);

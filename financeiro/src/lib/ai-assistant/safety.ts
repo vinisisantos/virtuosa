@@ -1,4 +1,5 @@
 import { isOsascoFacialOffer } from "../facial-osasco.ts";
+import { asksGeneralAnesthesia, isSbcLipoLaser } from "./lipo-anesthesia.ts";
 import type { AliceUnit } from "@/lib/ai-assistant/policy";
 
 export type AliceHandoffReason = "clinical_safety" | "unsupported_procedure";
@@ -91,7 +92,9 @@ export function classifyAliceHandoff(params: {
   // Pergunta geral sobre o serviço. Alergia, sintomas e decisão individual continuam na triagem.
   const generalAnesthesia = /^(?:(?:oi|ola)[!,. ]+)?(?:tem|usa|usam|voces usam|e com|voces utilizam|inclui) anestesia(?: local)?[?.! ]*$/u;
   const safetyText = facial ? params.incomingMessages.map(normalizeForSafety)
-    .filter(message => !generalAnesthesia.test(message.trim())).join(" ") : incoming;
+    .filter(message => !generalAnesthesia.test(message.trim())).join(" ")
+    : isSbcLipoLaser(params.unit, params.campaignName)
+      ? params.incomingMessages.filter(message => !asksGeneralAnesthesia(message)).map(normalizeForSafety).join(" ") : incoming;
   if (facial && /\b(?:visao (?:turva|embacada)|perda (?:de|da) visao|pele (?:branca|roxa|azulada)|inchou|muito inchad[oa]|necrose|pus|falta de ar)\b/u.test(incoming)) return "clinical_safety";
   if (hasActivePostoperativeDrain(incoming) || params.unit === "SBC" && /\b(?:glicemia|hipoglicemia|hiperglicemia)\b/u.test(incoming)) return "clinical_safety";
   if (/\b(?:doi|dor|riscos?|anestesi\w*|anvisa)\b/.test(safetyText)) return "clinical_safety";

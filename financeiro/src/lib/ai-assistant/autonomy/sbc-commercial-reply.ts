@@ -1,6 +1,7 @@
 import { sbcChristmasOfferFromOpening, aliceChristmasPromptOffer } from "@/lib/natal-sbc";
 import { sbcConversationPresentation } from "@/lib/ai-assistant/conversation-presentation";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
+import { sbcLipoAnesthesiaReply } from "@/lib/ai-assistant/lipo-anesthesia";
 import { pinkFridaySbcOfferFromPrefilledMessage, pinkFridaySbcPromptOffer } from "@/lib/pink-friday-sbc";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
@@ -19,6 +20,11 @@ export function sbcCommercialReply(context: AliceAutonomousContext) {
   if (context.prompt.UNIDADE !== "SBC" || context.bookingFollowup || context.prompt.ANEXOS_NAO_INTERPRETADOS
     || context.memoryRuntime?.guard.fear || context.handoffReason && context.handoffReason !== "model_requested") return null;
   const history = context.messages.filter(message => !message.fromMe || message.respondedByName !== "Automação de recepção");
+  if (!context.handoffReason) {
+    const anesthesia = sbcLipoAnesthesiaReply({ unit: "SBC", campaign: context.prompt.CAMPANHA, messages: history,
+      scheduled: Boolean(context.prompt.DADOS_AGENDA_ATUAIS) });
+    if (anesthesia) return anesthesia;
+  }
   const pending = history.slice(history.findLastIndex(message => message.fromMe) + 1);
   if (pending.length !== 1 || pending[0].id !== context.source.id || context.source.type !== "text") return null;
   const text = normalize(context.source.body);
