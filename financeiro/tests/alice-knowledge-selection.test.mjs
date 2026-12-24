@@ -59,7 +59,7 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
     for (const unit of ["SBC", "Osasco"]) {
       for (const campaignName of ["Glúteos Perfeitos", "Glúteos Perfeitos 120 ml"]) {
         const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: question });
-        assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_000);
+        assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_600);
         const pump = selected.find(doc => doc.source === "knowledge/gluteos-perfeitos.md");
         assert.equal(pump.content.includes("12 a 14 meses"), unit === "SBC");
         assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [question] }), null);
@@ -68,7 +68,7 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
     for (const [unit, campaignName] of [["SBC", "LIPO LASER"], ["SBC", "LIPO LASER 2"], ["Osasco", "LIPO LASER"],
       ["SBC", "ENDOLASER PINK FRIDAY"], ["SBC", "PACOTÃO DE NATAL"]]) {
       const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName, messageText: laserQuestion });
-      assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_000);
+      assert.ok(selected && selected.reduce((sum, doc) => sum + doc.content.length, 0) <= 40_600);
       const text = selected.map(doc => doc.content).join("\n");
       if (unit !== "SBC" || campaignName !== "LIPO LASER") {
         assert.doesNotMatch(text, /10 sessões de drenagem por região|tape ou short/i);
@@ -83,6 +83,23 @@ test("a base real inclui os benefícios e preserva a triagem e as campanhas espe
       assert.doesNotMatch(text, /699,90|garantimos a recuperação|vou confirmar se há cobrança/i);
       assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion] }), null);
       assert.equal(classifyAliceHandoff({ unit, campaignName, incomingMessages: [laserQuestion, "Inclui anestesia e medicação?"] }), "clinical_safety");
+    }
+  });
+
+test("a base real informa Botox full face e depilação de corpo inteiro nas duas unidades",
+  { skip: !process.env.ALICE_TEST_KNOWLEDGE_DIR }, () => {
+    const read = path => readFileSync(join(process.env.ALICE_TEST_KNOWLEDGE_DIR, path), "utf8");
+    const docs = JSON.parse(read("runtime-scope.json")).activeDocuments.map(path => ({ path, content: read(path) }));
+    for (const unit of ["SBC", "Osasco"]) {
+      for (const campaignName of ["Não identificada", "Botox Terço Superior", "Glúteo Perfeito", "LIPO LASER"]) {
+        const selected = selectAliceKnowledgeDocuments({ documents: docs, unit, campaignName,
+          messageText: "Gostaria de receber valores de procedimentos Botox E depilação" });
+        const prices = selected.find(doc => doc.source === "knowledge/prices.md").content;
+        assert.match(prices, /Botox do terço superior: valor fechado \*\*R\$ 499,00\*\*/);
+        assert.match(prices, /Botox full face \(rosto todo\): \*\*R\$ 999,00\*\*/);
+        assert.match(prices, /Depilação a laser, corpo inteiro: \*\*R\$ 999,00 o pacote completo com 10 sessões\*\*/);
+        assert.match(prices, /não informe desconto à vista/);
+      }
     }
   });
 

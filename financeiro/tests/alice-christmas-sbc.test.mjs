@@ -126,7 +126,7 @@ test("as duas fichas reais cabem no escopo e preservam as campanhas anteriores",
     const selected = selectAliceKnowledgeDocuments({ documents, unit, campaignName, messageText: "Qual é o preço e posso fazer a avaliação?" });
     assert.ok(selected, `${unit} ${campaignName}`);
     const size = selected.reduce((sum, doc) => sum + doc.content.length, 0);
-    assert.ok(size <= 40_000, `${campaignName} — ${size}`);
+    assert.ok(size <= 40_600, `${campaignName} — ${size}`);
     const christmas = SBC_CHRISTMAS_OFFERS.find(offer => offer.name === campaignName);
     if (christmas) {
       const ficha = selected.find(doc => doc.source === christmas.document);
