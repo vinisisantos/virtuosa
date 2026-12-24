@@ -32,7 +32,7 @@ async function hasClosedPackage(phone: string, database: Pick<typeof prisma, "$q
 /** Regra da gestão (24/12/2026): possível compra continua com a Alice; quem já comprou e fala do próprio procedimento vai para a equipe. */
 export async function teamMemberRequestNote(messages: readonly Message[], phone: string, database: Pick<typeof prisma, "$queryRaw">) {
   if (!asksForTeamMember(messages)) return null;
-  return "A pessoa procurou alguém da equipe pelo nome. Não diga que você é essa pessoa. "
+  return "A pessoa procurou alguém da equipe pelo nome. Não diga que você é essa pessoa nem que só você atende neste número: a equipe também atende por aqui. "
     + "Se o assunto for interesse em um procedimento, dúvida ou avaliação para uma possível compra, continue você mesma até o fim, sem transferir e sem pedir encaminhamento por causa do nome. "
     + "Se ela ainda não disse o assunto, acolha e pergunte como pode ajudar. "
     + "Peça encaminhamento à equipe somente se ela já comprou e quer falar sobre o procedimento dela. "

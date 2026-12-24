@@ -66,6 +66,7 @@ test("interesse em procedimento continua com a Alice, mesmo citando a Claudenice
   for (const memory of [true, false]) {
     const { prompt, turn, sends, handoffs } = await attend(["Quero falar com a Claudenice sobre o CO2, quanto custa?"], { output: { resposta: [REPLY] }, memory });
     assert.match(prompt.PEDIDO_POR_PESSOA, /continue você mesma/);
+    assert.match(prompt.PEDIDO_POR_PESSOA, /a equipe também atende por aqui/);
     assert.match(prompt.PEDIDO_POR_PESSOA, /não registra pacote fechado/);
     if (!memory) continue;
     assert.ok((sends.join(" ") + JSON.stringify(turn.messagesJson)).includes(REPLY), JSON.stringify({ sends, turn }));
