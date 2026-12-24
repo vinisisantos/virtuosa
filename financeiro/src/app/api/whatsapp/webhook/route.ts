@@ -1,4 +1,4 @@
-import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
+import { aliceMayAttend, aliceOnlyInChosenConversations } from "@/lib/ai-assistant/autonomy/unit-window";
 import { after, NextResponse } from "next/server";
 import { FACIAL_FILLER_CAMPAIGN_NAME, OSASCO_FACIAL_ID, osascoFacialOpening } from "@/lib/facial-osasco";
 import { sbcChristmasOffer } from "@/lib/natal-sbc";
@@ -2567,7 +2567,8 @@ async function processMessage(
     conversationId: conversation.id, instanceId: dbInstance.id, sourceMessageId: aliceSource.id,
     timestamp, receivedAt, fromMe: Boolean(isFromMe), sendable: isSendablePhone, payload,
   } : null;
-  if (aliceInbound && dbInstance.id === ALICE_AUTONOMY_INSTANCE_ID && msgType === "text"
+  if (aliceInbound && msgType === "text"
+    && (!aliceOnlyInChosenConversations(dbInstance.id) || conversation.aiMode === "agent")
     && isFreshAliceInboundEvent(aliceInbound) && await captureSbcEvaluationContactName({
       ...aliceInbound, contact, text: messageBody,
     })) {

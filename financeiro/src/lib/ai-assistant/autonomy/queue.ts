@@ -7,9 +7,11 @@ import { explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assista
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
-import { aliceMayAttend, autonomousUnit, LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
+import { ALICE_INSTANCE_IDS, ALICE_SBC_INSTANCE_IDS, aliceMayAttend, aliceOnlyInChosenConversations, autonomousUnit,
+  LEADS_OSASCO_INSTANCE_ID, weekendStart } from "@/lib/ai-assistant/autonomy/unit-window";
 import { canResumeAfterPresenceRequest } from "@/lib/ai-assistant/autonomy/sbc-presence-resume";
 import { followsPregnancyTriage, triageEvaluationRequest } from "@/lib/ai-assistant/autonomy/sbc-triage-evaluation";
+import { teamRepliedByPhone } from "@/lib/ai-assistant/autonomy/phone-reply";
 import { trackUnansweredSource } from "@/lib/ai-assistant/autonomy/unanswered";
 import { canResumeAfterSbcBooking } from "@/lib/ai-assistant/autonomy/sbc-after-booking";
 import { randomUUID } from "node:crypto";
@@ -45,21 +47,23 @@ export async function isAliceAutonomyActive(params: { conversationId: string; in
 
 export async function pauseAliceForHuman(conversationId: string, database = prisma, instanceId: string = ALICE_AUTONOMY_INSTANCE_ID) {
   if (!autonomousUnit(instanceId)) return 0;
-  return database.$transaction(async (tx) => {
-    // Responder depois de escolher Manual não pode converter uma pausa explícita em temporária.
-    const paused = await tx.whatsAppConversation.updateMany({
-      where: { id: conversationId, instanceId, OR: [
-        { aiMode: "agent" }, { aiModeUpdatedBy: null },
-        { aiModeUpdatedBy: { in: ["human-takeover", "alice-handoff", "alice-weekend-ended", "alice-global-pause"] } },
-      ] },
-      data: { aiMode: "manual", aiModeUpdatedAt: new Date(), aiModeUpdatedBy: "human-takeover" },
-    });
-    if (paused.count) await tx.aliceAutonomousTurn.updateMany({
-      where: { conversationId, instanceId, status: { in: ["queued", "processing"] } },
-      data: { status: "skipped", completedAt: new Date(), messagesJson: Prisma.JsonNull, claimToken: null, error: "human_takeover" },
-    });
-    return paused.count;
+  return database.$transaction((tx) => pauseForHumanInTransaction(conversationId, instanceId, tx));
+}
+
+async function pauseForHumanInTransaction(conversationId: string, instanceId: string, tx: Prisma.TransactionClient) {
+  // Responder depois de escolher Manual não pode converter uma pausa explícita em temporária.
+  const paused = await tx.whatsAppConversation.updateMany({
+    where: { id: conversationId, instanceId, OR: [
+      { aiMode: "agent" }, { aiModeUpdatedBy: null },
+      { aiModeUpdatedBy: { in: ["human-takeover", "alice-handoff", "alice-weekend-ended", "alice-global-pause"] } },
+    ] },
+    data: { aiMode: "manual", aiModeUpdatedAt: new Date(), aiModeUpdatedBy: "human-takeover" },
   });
+  if (paused.count) await tx.aliceAutonomousTurn.updateMany({
+    where: { conversationId, instanceId, status: { in: ["queued", "processing"] } },
+    data: { status: "skipped", completedAt: new Date(), messagesJson: Prisma.JsonNull, claimToken: null, error: "human_takeover" },
+  });
+  return paused.count;
 }
 
 type EnqueueAliceTurn = {
@@ -116,6 +120,16 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     });
     if (latest?.id !== source.id) return { queued: false, reason: "superseded" };
     if (!aliceAutonomyConversationEligible({ ...conversation, aiMode: "agent" })) return { queued: false, reason: "conversation_paused" };
+    if (aliceOnlyInChosenConversations(params.instanceId)) {
+      if (conversation.aiMode !== "agent" && !["alice-handoff", "alice-global-pause"].includes(conversation.aiModeUpdatedBy || "")) {
+        return { queued: false, reason: "not_chosen" };
+      }
+      if (conversation.aiModeUpdatedAt
+        && await teamRepliedByPhone({ conversationId: params.conversationId, since: conversation.aiModeUpdatedAt }, tx, now)) {
+        await pauseForHumanInTransaction(params.conversationId, params.instanceId, tx);
+        return { queued: false, reason: "human_takeover" };
+      }
+    }
     // Sugestões e Manual explícito continuam sob controle humano.
     let canResumeConversation = false;
     const afterHandoff = conversation.aiMode === "manual" && conversation.aiModeUpdatedBy === "alice-handoff" && params.origin === "inbound";
@@ -527,12 +541,12 @@ export async function claimAliceAutonomousTurn(database = prisma, target?: { id:
     const rows = await tx.$queryRaw<import("@prisma/client").AliceAutonomousTurn[]>(Prisma.sql`
     WITH candidate AS (
       SELECT q.id FROM "AliceAutonomousTurn" q
-      WHERE q.status = 'queued' AND q."availableAt" <= NOW() AND (q."instanceId" = ${ALICE_AUTONOMY_INSTANCE_ID} OR
+      WHERE q.status = 'queued' AND q."availableAt" <= NOW() AND (q."instanceId" IN (${Prisma.join([...ALICE_SBC_INSTANCE_IDS])}) OR
         (q."instanceId" = ${LEADS_OSASCO_INSTANCE_ID} AND q.unit='Osasco' AND q.origin='inbound'
          AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
         ${target ? Prisma.sql`AND q.id=${target.id}` : Prisma.empty}
         ${target?.from === "continuation" ? Prisma.sql`AND q."nextMessageIndex">0` : Prisma.empty}
-        ${target?.from === "activation" ? Prisma.sql`AND q."instanceId"=${ALICE_AUTONOMY_INSTANCE_ID} AND q.unit='SBC'
+        ${target?.from === "activation" ? Prisma.sql`AND q."instanceId" IN (${Prisma.join([...ALICE_SBC_INSTANCE_IDS])}) AND q.unit='SBC'
           AND NOT EXISTS (SELECT 1 FROM "AppSetting" WHERE key=${ALICE_AUTONOMY_WORKER_STATE_KEY}
             AND NULLIF(value::jsonb->>'blockedUntil','')::timestamptz>NOW())` : Prisma.empty}
         AND ${Prisma.raw(aliceWorkerCapacitySql("q"))}
@@ -549,7 +563,7 @@ export async function recoverAliceAutonomousTurns(database = prisma, now = new D
   const stale = new Date(now.getTime() - ALICE_AUTONOMY_LEASE_MS);
   return database.$transaction(async (tx) => {
     const interrupted = await tx.aliceAutonomousTurn.findMany({
-      where: { instanceId: { in: [ALICE_AUTONOMY_INSTANCE_ID, LEADS_OSASCO_INSTANCE_ID] }, status: { in: ["processing", "sending"] }, claimedAt: { lt: stale } },
+      where: { instanceId: { in: [...ALICE_INSTANCE_IDS] }, status: { in: ["processing", "sending"] }, claimedAt: { lt: stale } },
       select: { id: true, conversationId: true }, take: 25,
     });
     if (!interrupted.length) return { uncertain: 0, failed: 0 };
@@ -581,7 +595,7 @@ export async function recoverAliceAutonomousTurns(database = prisma, now = new D
         AND "conversationId" IN (${Prisma.join(unhealthy.map((item) => item.conversationId))}) RETURNING "messageId"`);
     const ownershipRequired = unhealthy.filter((item) => item.status !== "needs_human");
     if (ownershipRequired.length) await tx.whatsAppConversation.updateMany({
-      where: { id: { in: ownershipRequired.map((item) => item.conversationId) }, instanceId: { in: [ALICE_AUTONOMY_INSTANCE_ID, LEADS_OSASCO_INSTANCE_ID] }, aiMode: "agent" },
+      where: { id: { in: ownershipRequired.map((item) => item.conversationId) }, instanceId: { in: [...ALICE_INSTANCE_IDS] }, aiMode: "agent" },
       data: { aiMode: "manual", aiModeUpdatedAt: now, aiModeUpdatedBy: "alice-interrupted" },
     });
     return { uncertain: recovered.filter((item) => item.status === "uncertain").length,

@@ -3,7 +3,7 @@ import { sbcOpeningQuestion } from "./sbc-return-policy.ts";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
 import { aliceEvaluationAllowedPeriods } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
-import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { asksOnlyMissingBookingChoice, isSbcBookingChoiceClarification, sbcSchedulingChoiceReply } from "@/lib/ai-assistant/sbc-scheduling-exchange";
 import { readSchedulingIntent, type SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { saoPauloDateKey } from "#lib/date-filter";
@@ -137,7 +137,7 @@ export function sbcSchedulingContinuityReply(context: AliceAutonomousContext, no
   // A recuperação por modelo responde à dúvida comercial antes de retomar a agenda.
   if (asksAboutPriceOrPayment.test(text)
     || (context.prompt.ANUNCIO_DE_ORIGEM_RECEBIDO_HOJE === true && /\b(?:promocao|oferta|vigente|validade)\b/u.test(text))) return null;
-  const clinic = getEvaluationScheduleUnitConfig({ unit, instanceId: context.conversation.instance.id });
+  const clinic = getEvaluationScheduleUnitConfigByUnit(unit);
   if (!clinic) return null;
   const wantsAddress = /\b(?:endereco|localizacao|onde fica|(?:fica|ficam) (?:onde|aonde))\b/u.test(text);
   const savedChoiceReply = sbcSchedulingChoiceReply(state, context.source.id, now, context.messages[lastTeam]?.body);

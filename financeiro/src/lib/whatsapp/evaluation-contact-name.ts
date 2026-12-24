@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { nameGivenForEvaluation } from "@/lib/ai-assistant/evaluation-name-reply";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_SBC_INSTANCE_IDS } from "@/lib/ai-assistant/autonomy/unit-window";
 import { extractLeadName } from "@/lib/whatsapp/lead-name";
 import { isAlphanumericProfileName, shouldUpdateContactName } from "@/lib/whatsapp/contact-name";
 
@@ -16,7 +16,7 @@ export async function captureSbcEvaluationContactName(params: {
   const { contact, conversationId, instanceId, sourceMessageId, text } = params;
   // O nome dado em resposta à pergunta de cadastro tem precedência sobre um apelido com dígitos.
   const existingName = isAlphanumericProfileName(contact.name?.trim() || "") ? null : contact.name;
-  if (instanceId !== ALICE_AUTONOMY_INSTANCE_ID
+  if (!ALICE_SBC_INSTANCE_IDS.includes(instanceId)
     || !shouldUpdateContactName(existingName, extractLeadName(text, { allowBareName: true }), contact.phone)) return false;
 
   // Ler a pergunta, a resposta e uma eventual reabertura de campanha, mesmo

@@ -26,8 +26,8 @@ function fixture(options = {}) {
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const unit = options.unit || "SBC";
   const phone = options.phone || "5511999999999";
-  const instanceId = unit === "Osasco" ? weekend.LEADS_OSASCO_INSTANCE_ID : autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID;
-  const configKey = unit === "Osasco" ? weekend.OSASCO_WEEKEND_CONFIG_KEY : autonomyPolicy.ALICE_AUTONOMY_CONFIG_KEY;
+  const instanceId = options.instanceId || (unit === "Osasco" ? weekend.LEADS_OSASCO_INSTANCE_ID : autonomyPolicy.ALICE_AUTONOMY_INSTANCE_ID);
+  const configKey = autonomyPolicy.aliceAutonomyConfigKey(instanceId);
   const slot = options.slot || buildSbcEvaluationOptions(new Date(now))[0];
   const [date, time] = slot.split("T");
   const [year, month, day] = date.split("-");
@@ -529,6 +529,17 @@ test("agendamento da Alice preserva a caixa de origem e dispara um único aviso 
   await f.state.after[0]();
   assert.deepEqual(f.state.groupNotices, ["notice-sbc"]);
   assert.equal(f.state.sent, 1, "confirmação individual não se duplica");
+});
+
+test("agendamento pela Comercial usa a própria configuração e respeita a pausa da caixa", async () => {
+  const instanceId = weekend.COMERCIAL_SBC_INSTANCE_ID;
+  const f = fixture({ autonomy: true, instanceId });
+  assert.equal((await f.run()).status, "booked");
+  assert.equal(f.state.appointmentInput.sourceInstanceId, instanceId);
+  assert.equal(f.state.sent, 1);
+  const paused = fixture({ autonomy: true, instanceId, pausedAutonomy: true });
+  assert.notEqual((await paused.run()).status, "booked");
+  assert.equal(paused.state.sent, 0);
 });
 
 test('pedido direto da cliente agenda no modo autônomo e não nas sugestões', async () => {

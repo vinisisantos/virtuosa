@@ -7,6 +7,7 @@ import { loadAliceAutonomyConfig, aliceAutonomyRuntimeStatus } from "@/lib/ai-as
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_MODEL, aliceRetryableTurnError,
   ALICE_AUTONOMY_RECOVERY_WINDOW_MS, aliceRetryAttemptLimit, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
 import { activateAliceConversation } from "@/lib/ai-assistant/autonomy/activate";
+import { ALICE_SBC_INSTANCE_IDS } from "@/lib/ai-assistant/autonomy/unit-window";
 import { aliceAutonomySummaryQuery, aliceBacklogQuery, type AliceBacklogRow } from "@/lib/ai-assistant/autonomy/admin-queries";
 import { createAliceBacklogPreview, verifyAliceBacklogPreview } from "@/lib/ai-assistant/autonomy/preview";
 import { ALICE_AUTONOMY_CRON_JOB, ALICE_AUTONOMY_WORKER_STATE_KEY } from "@/lib/ai-assistant/autonomy/scheduler";
@@ -177,9 +178,9 @@ export async function setAliceAutonomyEnabled(input: unknown, actor: Pick<AuthPa
     await tx.appSetting.upsert({ where: { key: ALICE_AUTONOMY_CONFIG_KEY }, create: { key: ALICE_AUTONOMY_CONFIG_KEY, value: JSON.stringify(value) }, update: { value: JSON.stringify(value) } });
     if (body.enabled && !current.enabled) await tx.appSetting.upsert({ where: { key: ALICE_AUTONOMY_WORKER_STATE_KEY }, create: { key: ALICE_AUTONOMY_WORKER_STATE_KEY, value: "{}" }, update: { value: "{}" } });
     if (!body.enabled) {
-      await tx.aliceAutonomousTurn.updateMany({ where: { instanceId: ALICE_AUTONOMY_INSTANCE_ID, status: "queued" },
+      await tx.aliceAutonomousTurn.updateMany({ where: { instanceId: { in: [...ALICE_SBC_INSTANCE_IDS] }, status: "queued" },
         data: { status: "skipped", completedAt: now, claimToken: null, messagesJson: Prisma.JsonNull, error: "global_pause" } });
-      await tx.whatsAppConversation.updateMany({ where: { instanceId: ALICE_AUTONOMY_INSTANCE_ID, aiMode: "agent" },
+      await tx.whatsAppConversation.updateMany({ where: { instanceId: { in: [...ALICE_SBC_INSTANCE_IDS] }, aiMode: "agent" },
         data: { aiMode: "manual", aiModeUpdatedAt: now, aiModeUpdatedBy: "alice-global-pause" } });
     }
     const added = cohort.length ? await tx.$queryRaw<{ id: string }[]>(Prisma.sql`

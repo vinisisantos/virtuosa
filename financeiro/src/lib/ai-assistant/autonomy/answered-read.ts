@@ -1,6 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_SBC_INSTANCE_IDS, LEADS_OSASCO_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/unit-window";
 
 /** Baixa apenas o contador interno; não assume/encerra a conversa nem emite recibo no WhatsApp. */
 export async function markCompletedAliceRepliesRead(tx: Prisma.TransactionClient, turnIds: string[]) {
@@ -12,7 +11,7 @@ export async function markCompletedAliceRepliesRead(tx: Prisma.TransactionClient
       SELECT c.id, c.xmin AS version FROM "AliceAutonomousTurn" t
       JOIN "WhatsAppConversation" c ON c.id=t."conversationId" AND c."instanceId"=t."instanceId"
       JOIN "WhatsAppMessage" src ON src.id=t."sourceMessageId" AND src."conversationId"=c.id
-      WHERE t.id IN (${Prisma.join(turnIds)}) AND ((t."instanceId"=${ALICE_AUTONOMY_INSTANCE_ID} AND t.unit='SBC')
+      WHERE t.id IN (${Prisma.join(turnIds)}) AND ((t."instanceId" IN (${Prisma.join([...ALICE_SBC_INSTANCE_IDS])}) AND t.unit='SBC')
           OR (t."instanceId"=${LEADS_OSASCO_INSTANCE_ID} AND t.unit='Osasco'))
         AND t.status='sent' AND t."firstSentAt" IS NOT NULL AND t."completedAt" IS NOT NULL
         AND NOT src."fromMe" AND src.status<>'deleted'

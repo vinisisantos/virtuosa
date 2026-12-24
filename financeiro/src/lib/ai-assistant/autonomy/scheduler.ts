@@ -1,4 +1,4 @@
-import { aliceWorkerCapacitySql, LEADS_OSASCO_INSTANCE_ID, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
+import { aliceWorkerCapacitySql, COMERCIAL_SBC_CONFIG_KEY, COMERCIAL_SBC_INSTANCE_ID, LEADS_OSASCO_INSTANCE_ID, OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
 
@@ -21,14 +21,18 @@ export function aliceAutonomyDispatchCommand(secret: string) {
   AND NOT EXISTS (SELECT 1 FROM public."AppSetting" WHERE key=${literal(ALICE_AUTONOMY_WORKER_STATE_KEY)}
     AND NULLIF(value::jsonb->>'blockedUntil','')::timestamptz>now())
   AND EXISTS (WITH settings AS MATERIALIZED (
-        SELECT key,value FROM public."AppSetting" WHERE key IN (${literal(ALICE_AUTONOMY_CONFIG_KEY)},${literal(OSASCO_WEEKEND_CONFIG_KEY)})
+        SELECT key,value FROM public."AppSetting" WHERE key IN (${literal(ALICE_AUTONOMY_CONFIG_KEY)},${literal(OSASCO_WEEKEND_CONFIG_KEY)},${literal(COMERCIAL_SBC_CONFIG_KEY)})
       )
       SELECT 1 FROM public."AliceAutonomousTurn" t
       JOIN settings cfg ON cfg.key = CASE t."instanceId"
-        WHEN ${literal(ALICE_AUTONOMY_INSTANCE_ID)} THEN ${literal(ALICE_AUTONOMY_CONFIG_KEY)} WHEN ${literal(LEADS_OSASCO_INSTANCE_ID)} THEN ${literal(OSASCO_WEEKEND_CONFIG_KEY)} END
+        WHEN ${literal(ALICE_AUTONOMY_INSTANCE_ID)} THEN ${literal(ALICE_AUTONOMY_CONFIG_KEY)} WHEN ${literal(LEADS_OSASCO_INSTANCE_ID)} THEN ${literal(OSASCO_WEEKEND_CONFIG_KEY)}
+        WHEN ${literal(COMERCIAL_SBC_INSTANCE_ID)} THEN ${literal(COMERCIAL_SBC_CONFIG_KEY)} END
       WHERE ${aliceWorkerCapacitySql("t")}
         AND cfg.value::jsonb->>'enabled'='true' AND cfg.value::jsonb->>'instanceId'=t."instanceId"
-        AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
+        AND (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)}
+          OR (t."instanceId"=${literal(COMERCIAL_SBC_INSTANCE_ID)} AND EXISTS (SELECT 1 FROM settings sbc
+            WHERE sbc.key=${literal(ALICE_AUTONOMY_CONFIG_KEY)} AND sbc.value::jsonb->>'enabled'='true'))
+          OR (t."instanceId"=${literal(LEADS_OSASCO_INSTANCE_ID)} AND EXTRACT(ISODOW FROM now() AT TIME ZONE 'America/Sao_Paulo') IN (6,7)))
         AND ((t.status='queued' AND t."availableAt"<=now())
           OR (t."instanceId"=${literal(ALICE_AUTONOMY_INSTANCE_ID)} AND t.unit='SBC' AND t."replyDueAt"<=now() AND t.status IN ('skipped','needs_human','failed'))
           OR (t.status IN ('processing','sending') AND t."claimedAt"<now()-interval '2 minutes')));`;

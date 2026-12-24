@@ -1,4 +1,5 @@
-import { getEvaluationScheduleUnitConfig } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
+import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { getEvaluationScheduleUnitConfigByUnit } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 import { isOsascoFacialOffer } from "../../facial-osasco.ts";
 import { sbcLaserInstallmentTerms } from "@/lib/ai-assistant/alice-knowledge-selection";
 import { isEvaluationLocationRequest } from "@/lib/ai-assistant/evaluation-reply-segments";
@@ -43,7 +44,8 @@ function openingAndQuestions([first, ...rest]: string[]) {
 /** Último recurso ao retomar um pedido de outro dia: quem pediu o endereço o recebe mesmo sem redação aceita. */
 export function resumedAddressReply(context: AliceAutonomousContext) {
   if (context.handoffReason || context.memoryRuntime?.guard.fear || context.bookingFollowup || context.prompt.ANEXOS_NAO_INTERPRETADOS) return null;
-  const clinic = getEvaluationScheduleUnitConfig({ unit: String(context.prompt.UNIDADE), instanceId: context.conversation.instance.id });
+  const unit = autonomousUnit(context.conversation.instance.id);
+  const clinic = unit === context.prompt.UNIDADE ? getEvaluationScheduleUnitConfigByUnit(unit) : null;
   const pending = context.messages.slice(context.messages.findLastIndex(m => m.fromMe) + 1);
   if (!clinic || pending.at(-1)?.id !== context.source.id || pending.some(m => m.type !== "text")) return null;
   const text = pending.map(m => m.body).join(" ").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -58,7 +60,7 @@ export function administrativeReply(context: AliceAutonomousContext) {
     || context.handoffReason === "clinical_safety" || context.source.type !== "text") return null;
   const unit = context.prompt.UNIDADE;
   if (unit !== "SBC" && unit !== "Osasco") return null;
-  const clinic = getEvaluationScheduleUnitConfig({ unit, instanceId: context.conversation.instance.id });
+  const clinic = autonomousUnit(context.conversation.instance.id) === unit ? getEvaluationScheduleUnitConfigByUnit(unit) : null;
   if (!clinic) return null;
   const history = context.catalogHistory || context.messages;
   const last = history.findLastIndex(m => m.fromMe && m.respondedByName !== "Automação de recepção"

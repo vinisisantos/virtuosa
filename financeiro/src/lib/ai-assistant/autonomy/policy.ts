@@ -1,4 +1,5 @@
-import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { autonomousUnit, COMERCIAL_SBC_CONFIG_KEY, COMERCIAL_SBC_INSTANCE_ID, LEADS_OSASCO_INSTANCE_ID,
+  OSASCO_WEEKEND_CONFIG_KEY } from "@/lib/ai-assistant/autonomy/unit-window";
 import { withoutRegisteredEvaluation } from "#lib/ai-assistant/registered-evaluation";
 import { LEADS_SBC_INSTANCE_ID } from "@/lib/whatsapp/evaluation-schedule-confirmation-message";
 
@@ -12,6 +13,11 @@ export const ALICE_AUTONOMY_COMPLEMENT_MS = 3_000;
 export const ALICE_AUTONOMY_LEASE_MS = 120_000;
 export const ALICE_AUTONOMY_RECOVERY_WINDOW_MS = 100 * 60 * 60 * 1000;
 export const ALICE_AUTONOMY_ACTIVE_STATES = ["queued", "processing", "sending"];
+
+export function aliceAutonomyConfigKey(instanceId?: string) {
+  if (instanceId === LEADS_OSASCO_INSTANCE_ID) return OSASCO_WEEKEND_CONFIG_KEY;
+  return instanceId === COMERCIAL_SBC_INSTANCE_ID ? COMERCIAL_SBC_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
+}
 
 export type AliceHumanReviewReason = "human_review_requested" | "human_review_low_confidence";
 const HUMAN_REVIEW_ERRORS = new Set(["human_review", "human_review_requested", "human_review_low_confidence"]);

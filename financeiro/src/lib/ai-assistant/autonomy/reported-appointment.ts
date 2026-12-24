@@ -4,7 +4,7 @@ import { chooseRequestedEvaluationSlot } from "@/lib/ai-assistant/evaluation-cho
 import { normalizeEvaluationDate } from "@/lib/ai-assistant/evaluation-reply-segments";
 import { sbcEvaluationOptionsOn } from "@/lib/ai-assistant/sbc-scheduling-policy";
 import type { AliceAutonomousContext } from "@/lib/ai-assistant/autonomy/context";
-import { ALICE_AUTONOMY_INSTANCE_ID } from "@/lib/ai-assistant/autonomy/policy";
+import { ALICE_SBC_INSTANCE_IDS } from "@/lib/ai-assistant/autonomy/unit-window";
 
 const normalize = (value: string) => normalizeEvaluationDate(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const clock = /\b(?:([01]?\d|2[0-3])(?:h([0-5]\d)?|:([0-5]\d)|\s+horas?)|(?:as|pras)\s+([01]?\d|2[0-3])(?![:h\d]))\b/gu;
@@ -16,7 +16,7 @@ export const isSbcReportedTimeQuestion = (text: string) => Boolean(readDayQuesti
 const displayTime = (value: string) => value.replace(":", "h").replace(/h00$/u, "h").replace(/^0(?=\d)/u, "");
 
 export function sbcReportedTimePreference(context: AliceAutonomousContext, now: Date) {
-  if (context.prompt.UNIDADE !== "SBC" || context.conversation.instance.id !== ALICE_AUTONOMY_INSTANCE_ID ||
+  if (context.prompt.UNIDADE !== "SBC" || !ALICE_SBC_INSTANCE_IDS.includes(context.conversation.instance.id) ||
     context.handoffReason || context.bookingFollowup || context.memoryRuntime?.guard.fear || context.memoryRuntime?.guard.appointment ||
     context.prompt.DADOS_AGENDA_ATUAIS || context.source.type !== "text") return null;
   const lastTeam = context.messages.findLastIndex(m => m.fromMe);

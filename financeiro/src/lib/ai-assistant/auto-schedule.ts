@@ -26,7 +26,7 @@ import { acceptedCampaignMessage } from "@/lib/ai-assistant/accepted-campaign";
 import type { SchedulingState } from "@/lib/ai-assistant/scheduling-state";
 import { clearAliceSchedulingState } from "@/lib/ai-assistant/scheduling-state-repository";
 import { validateAliceBookingClaim, type AliceBookingClaim } from "@/lib/ai-assistant/autonomy/booking-authorization";
-import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
+import { aliceAutonomyConfigKey, ALICE_AUTONOMY_LEASE_MS, parseAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/policy";
 import { AI_ASSISTANT_CONFIG_KEY, parseAiAssistantConfig } from "@/lib/ai-assistant/policy";
 import { projectAliceAudioHistory } from "@/lib/alice/audio/history";
 
@@ -130,7 +130,7 @@ export async function tryAliceAutoSchedule(params: {
   const sbc = unit === "SBC" && (params.instanceUnit === "SBC" || (params.instanceUnit === "Todas" && params.contactUnit === "SBC"));
   if (params.safetyHold || (!sbc && !osasco)) return { status: "not_applicable" };
   const activationKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : "alice_auto_schedule_sbc_v1";
-  const autonomyKey = osasco ? OSASCO_WEEKEND_CONFIG_KEY : ALICE_AUTONOMY_CONFIG_KEY;
+  const autonomyKey = aliceAutonomyConfigKey(params.instanceId);
   // Pedido direto da cliente só vale no modo autônomo; nas sugestões a equipe decide.
   const exchangeOptions = { allowNameReply: Boolean(params.autonomyClaim), ...(osasco && { availableSlots: params.availableSlots }),
     allowHumanOffer: !params.autonomyClaim, allowDirectRequest: Boolean(params.autonomyClaim), allowNameLocationQuestion: sbc,

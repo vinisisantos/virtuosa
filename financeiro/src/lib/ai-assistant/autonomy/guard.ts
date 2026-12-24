@@ -1,4 +1,5 @@
-import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { aliceMayAttend, aliceOnlyInChosenConversations, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { teamRepliedByPhone } from "@/lib/ai-assistant/autonomy/phone-reply";
 import type { AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { loadCrossedAliceReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
@@ -18,7 +19,7 @@ export async function validateAliceAutonomousTurn(
       conversationId: turn.conversationId, instanceId: turn.instanceId, sourceMessageId: turn.sourceMessageId,
       claimedAt: { gte: new Date(Date.now() - ALICE_AUTONOMY_LEASE_MS) } }, select: { id: true } }),
     database.whatsAppConversation.findFirst({ where: { id: turn.conversationId, instanceId: turn.instanceId }, select: {
-      instanceId: true, aiMode: true, status: true, blockedAt: true, archivedAt: true, commercialPaused: true,
+      instanceId: true, aiMode: true, aiModeUpdatedAt: true, status: true, blockedAt: true, archivedAt: true, commercialPaused: true,
       instance: { select: { status: true, unit: true } }, commercialHolds: { select: { dealId: true }, take: 1 },
     } }),
     database.whatsAppMessage.findMany({ where: { conversationId: turn.conversationId, status: { not: "deleted" },
@@ -28,6 +29,8 @@ export async function validateAliceAutonomousTurn(
   ]);
   if (!current || !conversation || !aliceAutonomyConversationEligible(conversation)
     || conversation.instance.status !== "connected" || conversation.instance.unit !== autonomousUnit(turn.instanceId) || conversation.commercialHolds.length) return false;
+  if (aliceOnlyInChosenConversations(turn.instanceId) && conversation.aiModeUpdatedAt
+    && await teamRepliedByPhone({ conversationId: turn.conversationId, since: conversation.aiModeUpdatedAt }, database)) return false;
   const own = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
   const latestCustomer = messages.findIndex(message => !message.fromMe);
   if (latestCustomer < 0 || messages[latestCustomer].id !== turn.sourceMessageId) return false;
