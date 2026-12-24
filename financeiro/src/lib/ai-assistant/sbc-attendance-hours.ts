@@ -5,16 +5,16 @@ import { saoPauloDateKey } from "#lib/date-filter";
  * sem esta tabela a Alice ofertava 21 horários no Natal e 21 no Ano Novo.
  * Datas já passadas podem ser removidas sem mudar comportamento.
  */
-const SBC_NEW_YEAR_RECESS = { from: "2026-12-31", to: "2027-01-03", reopen: "2027-01-04" } as const;
 export const SBC_RECESS = [
   { from: "2026-12-24", to: "2026-12-25", reopen: "2026-12-26" },
-  SBC_NEW_YEAR_RECESS,
+  { from: "2026-12-31", to: "2027-01-01", reopen: "2027-01-02" },
 ] as const;
 export const SBC_SHORT_DAYS: Record<string, number> = { "2026-12-05": 12 * 60 + 30 };
 
 /** Data explícita além deste horizonte não vira oferta nem remarcação. */
 export const SBC_SCHEDULING_HORIZON_DAYS = 30;
-export const SBC_JANUARY_OPEN = { since: "2026-12-15", first: SBC_NEW_YEAR_RECESS.reopen, until: "2027-01-31" };
+/** `first` é a segunda-feira que inicia a contagem das semanas de janeiro, não a reabertura. */
+export const SBC_JANUARY_OPEN = { since: "2026-12-15", first: "2027-01-04", until: "2027-01-31" };
 
 export function sbcSchedulingHorizonDays(today: string) {
   const { since, until } = SBC_JANUARY_OPEN;

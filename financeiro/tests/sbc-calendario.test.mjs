@@ -26,11 +26,11 @@ test("SBC já agenda janeiro inteiro e continua a oferecer avaliações durante 
     assert.equal(grid[0], "2026-12-26T08:00");
     assert.equal(grid.at(-1), "2026-12-30T20:00");
   }
-  for (const when of ["2026-12-30T20:01", "2026-12-31T23:51", "2027-01-03T09:00"]) {
+  for (const when of ["2026-12-30T20:01", "2026-12-31T23:51", "2027-01-01T09:00"]) {
     const clock = new Date(when + ":00-03:00");
     const grid = buildSbcEvaluationOptions(clock);
-    assert.equal(grid[0], "2027-01-04T10:00");
-    assert.ok(grid.every(slot => slot >= "2027-01-04" && slot < "2027-01-11"));
+    assert.equal(grid[0], "2027-01-02T08:00");
+    assert.ok(grid.every(slot => slot >= "2027-01-02" && slot < "2027-01-09" && !slot.startsWith("2027-01-03")));
     assert.match(sbcRecessInstruction(clock).join(" "), /agendar.*janeiro/i);
   }
   assert.equal(rescheduleOptions("Quero remarcar para 29/01 às 14h", [], today).chosen, true);
@@ -65,12 +65,15 @@ test("SBC atende entre Natal e Ano Novo na grade normal de cada dia", () => {
   }
   assert.deepEqual(times("2026-12-27"), []); // Domingo
   assert.equal(sbcRecessOn("2026-12-27"), null);
-  for (const key of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"]) {
+  for (const key of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"]) {
     assert.deepEqual(sbcEvaluationOptionsOn(key, now), [], key);
     assert.ok(sbcRecessOn(key), key);
   }
+  // Sábado 02/01 abre na grade de sábado; 03/01 é domingo comum.
+  assert.deepEqual(times("2027-01-02"), times("2026-12-19"));
+  assert.deepEqual(times("2027-01-03"), []);
+  for (const key of ["2027-01-02", "2027-01-03", "2027-01-04"]) assert.equal(sbcRecessOn(key), null, key);
   assert.ok(sbcEvaluationOptionsOn("2027-01-04", now).length > 0);
-  assert.equal(sbcRecessOn("2027-01-04"), null);
 
   const slots = buildSbcEvaluationOptions(new Date("2026-12-22T09:00:00-03:00"));
   assert.deepEqual([...new Set(slots.map(slot => slot.slice(0, 10)))],
@@ -132,10 +135,10 @@ test("o recesso entra no prompt e sai sozinho depois dele", () => {
   const [aviso] = sbcRecessInstruction(now);
   assert.match(aviso, /de 24\/12 a 25\/12/i);
   assert.match(aviso, /retomamos em 26\/12/);
-  assert.match(aviso, /de 31\/12 a 03\/01/i);
-  assert.match(aviso, /retomamos em 04\/01/);
+  assert.match(aviso, /de 31\/12 a 01\/01/i);
+  assert.match(aviso, /retomamos em 02\/01/);
   const [aposNatal] = sbcRecessInstruction(new Date("2026-12-26T00:00:00-03:00"));
   assert.doesNotMatch(aposNatal, /24\/12/);
-  assert.match(aposNatal, /de 31\/12 a 03\/01/i);
-  assert.deepEqual(sbcRecessInstruction(new Date("2027-01-04T09:00:00-03:00")), []);
+  assert.match(aposNatal, /de 31\/12 a 01\/01/i);
+  assert.deepEqual(sbcRecessInstruction(new Date("2027-01-02T09:00:00-03:00")), []);
 });

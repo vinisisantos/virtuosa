@@ -18,7 +18,7 @@ test("dia fechado é explicado e o próximo dia aberto já vem com horários", (
     ["Dia 27/12 as 13hrs", "Para segunda-feira, 28/12/2026, posso agendar sua avaliação às 13h. Pode ser?"],
     ["Domingo à tarde", "Para segunda-feira, 28/12/2026, posso agendar sua avaliação às 14h ou 16h. Qual horário fica melhor?"],
     ["24/12 a noite", "Para segunda-feira, 28/12/2026, posso agendar sua avaliação às 18h ou 19h. Qual horário fica melhor?"],
-    ["31/12", "Para segunda-feira, 04/01/2027, posso agendar sua avaliação às 10h, 14h ou 18h. Qual horário fica melhor?"],
+    ["31/12", "Para sábado, 02/01/2027, posso agendar sua avaliação às 08h ou 08h30. Qual horário fica melhor?"],
   ]) {
     const reply = offer([ask, ["cliente", said]]);
     assert.equal(reply?.body, closed + rest, said);
