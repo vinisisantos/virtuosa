@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
+import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { aliceHealthHistoryRequiresHuman } from "@/lib/alice/fear-policy";
 
 const FINISHED = ["needs_human", "failed", "skipped"];
 /** Assuntos que a equipe precisa responder antes de a Alice voltar. A chave é o erro gravado no turno. */
@@ -25,6 +27,21 @@ const refusalText: Record<Exclude<PendingRefusal, "declined">, string> = {
 export const pendingRefusalText = (reason: Exclude<PendingRefusal, "declined">) => refusalText[reason];
 
 /**
+ * O alerta de saúde fica gravado na conversa. Depois que alguém da equipe respondeu, ele só vale
+ * se o que a pessoa escreveu em seguida também tratar de saúde.
+ */
+async function teamAnsweredHealthConcern(turn: { conversationId: string; sourceMessageId: string; unit: string }, tx: Prisma.TransactionClient) {
+  const recent = await tx.whatsAppMessage.findMany({ where: { conversationId: turn.conversationId, status: { notIn: ["deleted", "failed", "error"] },
+    NOT: { type: "secretEncryptedMessage", body: "" } },
+    select: { id: true, fromMe: true, type: true, body: true, respondedBy: true }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 30 });
+  const answer = recent.findIndex(message => message.fromMe);
+  const pending = recent.slice(0, Math.max(answer, 0));
+  return Boolean(recent[answer]?.respondedBy) && pending.some(message => message.id === turn.sourceMessageId)
+    && pending.every(message => message.type === "text" && message.body.trim() && !aliceHealthHistoryRequiresHuman(message.body))
+    && classifyAliceHandoff({ unit: turn.unit === "Osasco" ? "Osasco" : "SBC", incomingMessages: pending.map(message => message.body) }) !== "clinical_safety";
+}
+
+/**
  * O clique da equipe reabre qualquer mensagem encerrada sem envio, seja qual for o erro ou o número de tentativas.
  * Só roda por ação explícita e sob lockAliceQueue. A resposta barrada é descartada e a conversa é relida.
  */
@@ -37,7 +54,8 @@ export async function reopenPendingAliceTurn(turnId: string, tx: Prisma.Transact
   if (turn.status === "uncertain" || error.includes("uncertain") || turn.firstSentAt || turn.nextMessageIndex !== 0
     || !Array.isArray(turn.providerMessageIds) || turn.providerMessageIds.length) return "uncertain_send";
   if (error === "customer_declined") return "declined";
-  if (TEAM_FIRST[error]) return TEAM_FIRST[error];
+  const healthAnswered = error === "clinical_safety" && await teamAnsweredHealthConcern(turn, tx);
+  if (TEAM_FIRST[error] && !healthAnswered) return TEAM_FIRST[error];
   if (!FINISHED.includes(turn.status) || turn.claimToken) return "unknown";
   // A trava de envio compara a janela com a criação do turno: reabrir um de outra janela não responderia ninguém.
   if (!aliceMayAttend(turn.instanceId, now, turn.createdAt)) return "outside_window";
@@ -47,7 +65,7 @@ export async function reopenPendingAliceTurn(turnId: string, tx: Prisma.Transact
     tx.leadMemory.findFirst({ where: { conversationId: turn.conversationId, unidade: turn.unit, escalarHumano: true }, select: { id: true } }),
   ]);
   if (booking || turn.appointmentId) return "booking";
-  if (escalated) return "clinical";
+  if (escalated && !healthAnswered && !await teamAnsweredHealthConcern(turn, tx)) return "clinical";
   const reopened = await tx.aliceAutonomousTurn.updateMany({
     where: { id: turn.id, status: turn.status, claimToken: null, firstSentAt: null, nextMessageIndex: 0, appointmentId: null },
     // replyRecoveryAt faz a Alice reler pela data em que a mensagem foi escrita e não tratar um horário vencido como escolha.

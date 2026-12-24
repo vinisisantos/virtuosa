@@ -106,6 +106,32 @@ test('a retomada vale para as outras pausas manuais e segue barrando caso clíni
   } finally { await f.pg.close(); }
 });
 
+test('alerta antigo de saúde não impede o clique depois de a equipe responder; assunto de saúde pendente impede', async () => {
+  for (const [body, answeredBy, error, reopens] of [
+    ['Abdomen , braços', 'user-1', 'human_takeover', true],
+    ['Abdomen , braços', 'user-1', 'clinical_safety', true],
+    ['Abdomen , braços', null, 'human_takeover', false],
+    ['Abdomen, mas estou amamentando', 'user-1', 'human_takeover', false],
+    ['Abdomen, tive uma reação alérgica', 'user-1', 'human_takeover', false],
+  ]) {
+    const f = await fixture('human-takeover');
+    try {
+      await f.pg.query(`INSERT INTO "WhatsAppMessage" (id,"conversationId","messageId","fromMe",body,type,status,timestamp,"createdAt","respondedByName","respondedBy") VALUES
+        ('saude','conversation-a','saude',FALSE,'Estou amamentando atualmente','text','read',$1,$1,NULL,NULL),
+        ('equipe','conversation-a','equipe',TRUE,'Qual região mais te incomoda?','text','read',$2,$2,'Equipe',$3)`,
+      [new Date(+now - 25 * 86_400_000), new Date(+now - 180_000), answeredBy]);
+      await f.pg.query(`UPDATE "WhatsAppMessage" SET body=$1 WHERE id='source-a'`, [body]);
+      await f.pg.query(`UPDATE "AliceAutonomousTurn" SET error=$1 WHERE id='turn-a'`, [error]);
+      await f.pg.query(`INSERT INTO "LeadMemory" (id,"conversationId",unidade,"escalarHumano","motivoEscalonamento","updatedAt")
+        VALUES ('memory','conversation-a','SBC',TRUE,'clinical_safety',NOW())`);
+      if (reopens) {
+        await f.activate();
+        assert.equal((await f.turn()).status, 'queued', body);
+      } else await assert.rejects(() => f.activate(), /assunto de saúde/, body);
+    } finally { await f.pg.close(); }
+  }
+});
+
 /**
  * Caso da Jaqueline: a resposta operacional esbarrou na trava de agendamento
  * não comprovado e o turno foi rejeitado antes de qualquer geração. A retomada
