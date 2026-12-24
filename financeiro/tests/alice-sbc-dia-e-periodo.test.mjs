@@ -58,7 +58,7 @@ test("a escolha do horário depois da oferta segue para a reserva", () => {
 
 test("hora, ressalva, outro assunto, dia fechado e semana corrente não viram essa oferta", () => {
   for (const reply of ["12", "10 de manhã", "10 da manhã", "dia 12 não consigo", "12/01 à tarde, quanto custa?", "dia 12 ou 13 à tarde",
-    "segunda dia 12 à tarde", "03/01 à tarde", "28/12 período da tarde", "45 tarde"]) {
+    "segunda dia 12 à tarde", "28/12 período da tarde", "45 tarde"]) {
     assert.equal(offer(askDay, ["cliente", reply]), null, reply);
   }
   assert.equal(offer(["alice", "Qual horário fica melhor para você?"], ["cliente", "10 manhã"]), null);
@@ -66,13 +66,14 @@ test("hora, ressalva, outro assunto, dia fechado e semana corrente não viram es
   assert.equal(offer(askDay, ["cliente", "Podemos agendar para o dia 12"], ["cliente", "Dia 13 à tarde"]), null);
 });
 
-test("no atendimento completo, a oferta sai sem gerar outra resposta e sem repetir a pergunta", async () => {
+for (const closed of [false, true]) test(`no atendimento completo, a oferta ${closed ? "no lugar de um dia fechado " : ""}sai sem gerar outra resposta e sem repetir a pergunta`, async () => {
   const f = await runnerFixture(claimAliceAutonomousTurn);
   try {
     const now = +f.state.clock;
     const day = Array.from({ length: 12 }, (_, i) => new Date(now + (i + 10) * 86_400_000).toISOString().slice(0, 10))
       .find(key => sbcEvaluationOptionsOn(key, new Date(now)).some(slot => slot.endsWith("T16:00")));
-    const said = `${day.slice(8)}/${day.slice(5, 7)} período da tarde`;
+    const sunday = Array.from({ length: 7 }, (_, i) => new Date(now + (i + 1) * 86_400_000)).find(date => date.getUTCDay() === 0).toISOString().slice(0, 10);
+    const said = closed ? `Dia ${sunday.slice(8)}/${sunday.slice(5, 7)} as 13hrs` : `${day.slice(8)}/${day.slice(5, 7)} período da tarde`;
     const load = f.deps.loadContext;
     f.deps.loadContext = async (...args) => {
       const context = await load(...args);
@@ -88,6 +89,11 @@ test("no atendimento completo, a oferta sai sem gerar outra resposta e sem repet
     assert.equal(await processAliceAutonomousTurn(f.claim, {}, f.deps), "sent", (await f.readTurn()).error);
     assert.equal(f.state.generations, 0);
     assert.equal(f.state.sends.length, 1);
+    if (closed) {
+      assert.match(f.state.sends[0], /^Nesse dia estaremos sem atendimento\.\n\nPara [^,]+, \d{2}\/\d{2}\/\d{4}, posso agendar sua avaliação às 13h\. Pode ser\?$/u);
+      assert.match(f.state.schedulingRows.get("conversation-a").offeredSlots.join(), /^\d{4}-\d{2}-\d{2}T13:00$/u);
+      return;
+    }
     assert.match(f.state.sends[0], new RegExp(`^Para [^,]+, ${day.split("-").reverse().join("/")}, posso agendar sua avaliação às 14h ou 16h`, "u"));
     assert.deepEqual(f.state.schedulingRows.get("conversation-a").offeredSlots, [`${day}T14:00`, `${day}T16:00`]);
   } finally { await f.pg.close(); }

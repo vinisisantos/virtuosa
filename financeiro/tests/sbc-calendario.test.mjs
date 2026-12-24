@@ -90,7 +90,9 @@ test("SBC atende entre Natal e Ano Novo na grade normal de cada dia", () => {
     assert.equal(choice?.slot, offer.slots[0]);
   }
   for (const day of [24, 25, 27, 31]) {
-    assert.equal(sbcRequestedEvaluationOffer([question, message(2, day + "/12")], today), null);
+    const alternative = sbcRequestedEvaluationOffer([question, message(2, day + "/12")], today);
+    assert.match(alternative.body, /^Nesse dia estaremos sem atendimento\./u);
+    assert.ok(alternative.slots.every(slot => !sbcRecessOn(slot.slice(0, 10)) && slot > "2026-12-" + day + "T24"), String(day));
     assert.ok(!selectSbcSchedulingExchange([question, message(2, "Pode agendar dia " + day + "/12 às 11h")],
       today, { allowDirectRequest: true })?.slot);
   }
