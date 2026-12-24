@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { manualOnlyPhoneKey } from "@/lib/manual-only-contact";
+import { loadCrossedAliceReplies, placeCrossedReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
 import { ALICE_AUTONOMY_INSTANCE_ID, aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 
 const WAIT_MS = 3 * 60 * 60 * 1000;
@@ -97,8 +98,11 @@ export async function resumeDueSbcReply(database = prisma, now = new Date()) {
     if (key && await tx.client.findFirst({ where: { manualOnlyPhoneKey: key }, select: { id: true } })) return false;
     const history = await tx.whatsAppMessage.findMany({ where: { conversationId: item.conversationId, status: { not: "deleted" },
       NOT: { type: "secretEncryptedMessage", body: "" } }, orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 30,
-      select: { id: true, fromMe: true, body: true, type: true, respondedByName: true } });
-    if (!pendingCustomerRequest(history, item.sourceMessageId)) return false;
+      select: { id: true, messageId: true, timestamp: true, fromMe: true, body: true, type: true, respondedBy: true, respondedByName: true } });
+    const crossed = await loadCrossedAliceReplies(history.slice(0, history.findIndex(m => m.id === item.sourceMessageId)),
+      item.conversationId, item.sourceMessageId, tx);
+    const dialogue = placeCrossedReplies([...history].reverse(), crossed).reverse();
+    if (!pendingCustomerRequest(dialogue, item.sourceMessageId)) return false;
     const specialistReview = await tx.leadMemory.findFirst({ where: { conversationId: item.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
     const enrolled = await tx.whatsAppConversation.updateMany({ where: { ...scope, aiMode: conversation.aiMode, aiModeUpdatedAt: conversation.aiModeUpdatedAt, aiModeUpdatedBy: conversation.aiModeUpdatedBy },
       data: { aiMode: "agent", aiModeUpdatedAt: now, aiModeUpdatedBy: "alice-sbc-unanswered" } });

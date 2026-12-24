@@ -6,6 +6,7 @@ import { aliceCanResumeGeneralFear, aliceHealthHistoryRequiresHuman } from "@/li
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { ALICE_AUTONOMY_RECOVERY_WINDOW_MS } from "@/lib/ai-assistant/autonomy/policy";
 import { enqueueAliceTurnInTransaction, lockAliceQueue } from "@/lib/ai-assistant/autonomy/queue";
+import { loadCrossedAliceReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
 import { pendingRefusalText, reopenPendingAliceTurn } from "@/lib/ai-assistant/autonomy/pending-reopen";
 import { recoverAlicePeriodNegotiation } from "@/lib/ai-assistant/autonomy/period-negotiation-recovery";
 import { isSbcBookingChoiceClarification } from "@/lib/ai-assistant/sbc-scheduling-exchange";
@@ -39,12 +40,21 @@ export function activateAliceConversation(conversationId: string, prior: ModeSna
       data: { aiMode: "agent", aiModeUpdatedAt: now, aiModeUpdatedBy: operator },
     });
     if (!changed.count) throw new AiAssistantError("A conversa mudou ou está pausada. Atualize antes de ativar a Alice.", 409);
-    const latest = await tx.whatsAppMessage.findFirst({
+    const history = {
       where: { conversationId, status: { not: "deleted" }, NOT: { type: "secretEncryptedMessage", body: "" } },
-      select: { id: true, timestamp: true, createdAt: true, fromMe: true, type: true, body: true,
+      select: { id: true, messageId: true, timestamp: true, createdAt: true, fromMe: true, type: true, body: true,
         respondedBy: true, respondedByName: true },
       orderBy: [{ timestamp: "desc" }, { id: "desc" }],
-    });
+    } satisfies Prisma.WhatsAppMessageFindManyArgs;
+    let latest = await tx.whatsAppMessage.findFirst(history);
+    if (latest?.fromMe && !latest.respondedBy && latest.respondedByName === "Alice") {
+      // Uma saída da Alice que cruzou com a mensagem da cliente não a respondeu.
+      const recent = await tx.whatsAppMessage.findMany({ ...history, take: 10 });
+      const customerIndex = recent.findIndex(message => !message.fromMe);
+      const crossed = customerIndex > 0 ? await loadCrossedAliceReplies(recent.slice(0, customerIndex), conversationId,
+        recent[customerIndex].id, tx) : [];
+      if (crossed.length && crossed.length === customerIndex) latest = recent[customerIndex];
+    }
     if (expectedSourceMessageId && (latest?.id !== expectedSourceMessageId || latest.fromMe)) {
       throw new AiAssistantError("A conversa já mudou; a mensagem selecionada não será retomada.", 409);
     }

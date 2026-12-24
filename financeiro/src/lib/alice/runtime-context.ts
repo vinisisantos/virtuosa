@@ -2,6 +2,7 @@ import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import { asksAboutPriceOrPayment } from "@/lib/ai-assistant/autonomy/scheduling-continuity";
 import { Prisma, type AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { placeCrossedReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
 import { buildAliceContext, type AliceContextMessage } from "@/lib/alice/build-context";
 import { currentAliceAppointment } from "@/lib/alice/current-appointment";
 import { getOrCreateMemory, type AliceMemoryScope } from "@/lib/alice/memory";
@@ -42,7 +43,8 @@ export async function loadAliceMemoryContext(context: LegacyAliceAutonomousConte
       type,"fromMe",status,timestamp,"createdAt","respondedByName","respondedBy" FROM "WhatsAppMessage"
     WHERE "conversationId"=${scope.conversationId} AND status<>'deleted'
       AND NOT (type='secretEncryptedMessage' AND btrim(body)='') ORDER BY timestamp,id LIMIT 1001`);
-  const history = await projectAliceAudioHistory(rows, scope.conversationId, scope.instanceId, database);
+  const history = placeCrossedReplies(await projectAliceAudioHistory(rows, scope.conversationId, scope.instanceId, database),
+    context.crossedReplies);
   if (history.length > 1_000) throw new Error("alice_history_budget_exceeded");
   if (history.findLast((message) => !message.fromMe)?.id !== turn.sourceMessageId) throw new Error("alice_history_source_changed");
   const legacyCampaign = typeof context.prompt.CAMPANHA === "string" ? context.prompt.CAMPANHA : "Não identificada";

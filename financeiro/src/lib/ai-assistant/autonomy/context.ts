@@ -1,6 +1,7 @@
 import { OSASCO_FACIAL_OFFER, osascoFacialLead } from "../../facial-osasco.ts";
 import { containsAliceIntroduction } from "@/lib/ai-assistant/conversation-presentation";
 import { autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
+import { loadCrossedAliceReplies, placeCrossedReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
 import { EVALUATION_NAME_ALREADY_KNOWN } from "@/lib/ai-assistant/evaluation-name-reply";
 import { slotsOnExplicitEvaluationDate } from "@/lib/ai-assistant/sbc-requested-evaluation-offer";
 import { addDaysToDateKey } from "#lib/evaluation-availability";
@@ -46,14 +47,16 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
       respondedByName: true, respondedBy: true },
     orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 30,
   })).reverse();
-  const messages = await projectAliceAudioHistory(rows, turn.conversationId, turn.instanceId, database);
-  const source = messages.findLast((message) => !message.fromMe);
+  const received = await projectAliceAudioHistory(rows, turn.conversationId, turn.instanceId, database);
+  const source = received.findLast((message) => !message.fromMe);
   if (!source || source.id !== turn.sourceMessageId) return null;
   const ownMessages = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds.filter((id): id is string => typeof id === "string") : [];
-  const sourceIndex = messages.findIndex((message) => message.id === source.id);
-  const intervention = messages.slice(sourceIndex + 1).some((message) => message.fromMe
+  const sourceIndex = received.findIndex((message) => message.id === source.id);
+  const others = received.slice(sourceIndex + 1).filter((message) => message.fromMe
     && !ownMessages.includes(message.messageId) && message.respondedByName !== "Automação de recepção");
-  if (intervention) return null;
+  const crossedReplies = await loadCrossedAliceReplies(others, turn.conversationId, source.id, database);
+  if (others.some((message) => !crossedReplies.some(reply => reply.messageId === message.messageId))) return null;
+  const messages = placeCrossedReplies(received, crossedReplies);
   const bookingFollowup = turn.messagesJson && typeof turn.messagesJson === "object" && !Array.isArray(turn.messagesJson)
     && turn.messagesJson.kind === "booking_followup";
   const continuation = turn.nextMessageIndex > 0 && turn.messagesJson !== null && !bookingFollowup;
@@ -120,7 +123,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
     }
   }
   return {
-    conversation, messages, source, mediaTextContext, originCampaignName,
+    conversation, messages, crossedReplies, source, mediaTextContext, originCampaignName,
     contactName, contactNames, appointment, campaignOpenedAt: topicStart, explicitTopic: topic,
     handoffReason: handoffReason || (!knowledge && !continuation ? "model_requested" as const : null),
     prompt: {
@@ -144,7 +147,7 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
 
 export type LegacyAliceAutonomousContext = NonNullable<Awaited<ReturnType<typeof loadLegacyAliceContext>>>;
 export type AliceAutonomousContext = LegacyAliceAutonomousContext & { memoryRuntime?: AliceMemoryRuntime;
-  schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; resumeRetry?: boolean; bookingFollowup?: boolean;
+  schedulingRetry?: boolean; fearFormatRetry?: boolean; bookingClaimRetry?: boolean; resumeRetry?: boolean; presentationRetry?: boolean; bookingFollowup?: boolean;
   approvedHealthReply?: { body: string; healthNote: string } | null; catalogHistory?: LegacyAliceAutonomousContext["messages"] };
 
 export async function loadAliceAutonomousContext(turn: AliceAutonomousTurn, database = prisma,

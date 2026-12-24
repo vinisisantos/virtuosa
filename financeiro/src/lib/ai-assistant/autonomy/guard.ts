@@ -1,6 +1,7 @@
 import { aliceMayAttend, autonomousUnit } from "@/lib/ai-assistant/autonomy/unit-window";
 import type { AliceAutonomousTurn } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { loadCrossedAliceReplies } from "@/lib/ai-assistant/autonomy/crossed-replies";
 import { loadAliceAutonomyConfig } from "@/lib/ai-assistant/autonomy/config";
 import { ALICE_AUTONOMY_LEASE_MS, aliceAutonomyConversationEligible } from "@/lib/ai-assistant/autonomy/policy";
 
@@ -22,15 +23,17 @@ export async function validateAliceAutonomousTurn(
     } }),
     database.whatsAppMessage.findMany({ where: { conversationId: turn.conversationId, status: { not: "deleted" },
       NOT: { type: "secretEncryptedMessage", body: "" } },
-      select: { id: true, messageId: true, fromMe: true, respondedByName: true },
+      select: { id: true, messageId: true, fromMe: true, respondedBy: true, respondedByName: true },
       orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 30 }),
   ]);
   if (!current || !conversation || !aliceAutonomyConversationEligible(conversation)
     || conversation.instance.status !== "connected" || conversation.instance.unit !== autonomousUnit(turn.instanceId) || conversation.commercialHolds.length) return false;
   const own = Array.isArray(turn.providerMessageIds) ? turn.providerMessageIds : [];
-  for (const message of messages) {
-    if (!message.fromMe) return message.id === turn.sourceMessageId;
-    if (!own.includes(message.messageId) && message.respondedByName !== "Automação de recepção") return false;
-  }
-  return false;
+  const latestCustomer = messages.findIndex(message => !message.fromMe);
+  if (latestCustomer < 0 || messages[latestCustomer].id !== turn.sourceMessageId) return false;
+  const others = messages.slice(0, latestCustomer).filter(message => !own.includes(message.messageId)
+    && message.respondedByName !== "Automação de recepção");
+  if (!others.length) return true;
+  const crossed = await loadCrossedAliceReplies(others, turn.conversationId, turn.sourceMessageId, database);
+  return others.every(message => crossed.some(reply => reply.messageId === message.messageId));
 }
