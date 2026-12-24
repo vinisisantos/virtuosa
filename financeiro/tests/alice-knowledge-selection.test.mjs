@@ -222,10 +222,11 @@ test("a base real informa os valores e as regras confirmados em 24/12 nas duas u
         const content = source => selected.find(doc => doc.source === source).content;
         const prices = content("knowledge/prices.md");
         for (const value of ["terço superior: valor fechado **R$ 499,90**, em até 5x de R$ 99,98", "CO2: **R$ 799,90 por sessão e por região**",
-          "**a partir de R$ 1.800,00 no Pix** ou **R$ 2.100,00 no cartão**", "Drenagem avulsa: **R$ 999,00", "Velaryan para estrias: **R$ 999,00",
+          "**a partir de R$ 1.800,00 no Pix** ou **R$ 2.100,00 no cartão**", "Valor por frasco", "Drenagem avulsa: **R$ 999,00", "Velaryan para estrias: **R$ 999,00",
           "só é marcada depois da avaliação"]) assert.ok(prices.includes(value), `${unit} ${campaignName}: ${value}`);
         const manual = content("knowledge/manual-atendimento-sbc.md");
-        for (const rule of ["Pedido por uma pessoa específica", "Os procedimentos do voucher".toLowerCase(), "**Heccus:**", "não textos prontos"]) {
+        for (const rule of ["Pedido por uma pessoa específica", "Os procedimentos do voucher".toLowerCase(), "**Heccus:**", "não textos prontos", "sem data escrita, não há prazo específico",
+          "Atende qualquer região do corpo"]) {
           assert.ok(manual.includes(rule), `${unit} ${campaignName}: ${rule}`);
         }
       }
