@@ -6,6 +6,7 @@ import { offeredWeekdaysMatchDates, readEvaluationOfferRange } from "@/lib/ai-as
 import { ALICE_MAX_OFFERED_SLOTS, aliceEvaluationAllowedPeriods, aliceOfferClaimsUnsupportedScarcity,
   evaluationSlotPeriod } from "@/lib/ai-assistant/evaluation-offer-policy";
 import { withoutSbcAttendanceDescriptions, withoutSbcOpeningHours } from "@/lib/ai-assistant/sbc-attendance-hours";
+import { withoutSbcRecessExplanations } from "@/lib/ai-assistant/sbc-recess-explanation";
 import { registeredEvaluationDate, withoutRegisteredEvaluation } from "#lib/ai-assistant/registered-evaluation";
 import { saoPauloDateKey } from "#lib/date-filter";
 
@@ -52,7 +53,11 @@ function inspectScheduling(messages: string[], now: Date, prompt?: unknown, requ
     if (fields.UNIDADE === "SBC" && isSbcReportedTimeQuestion(message)) continue;
     if (aliceOfferClaimsUnsupportedScarcity(message)) return fail("unsupported_scarcity");
     let text = withoutSbcAttendanceDescriptions(normalize(withoutRegisteredEvaluation(message, registeredEvaluationDate(prompt))));
-    if (fields.UNIDADE === "SBC") text = withoutSbcOpeningHours(text);
+    if (fields.UNIDADE === "SBC") {
+      text = withoutSbcOpeningHours(text);
+      // Explicar o recesso não oferta o dia. Com horário na mensagem, a conferência continua completa.
+      if (schedulingClocks(text)?.length === 0) text = withoutSbcRecessExplanations(text);
+    }
     if (osasco) {
       text = text.replace(normalize(OSASCO_SATURDAY_CLOSING), " ");
       // Explicar que a unidade fecha no feriado não é ofertar o dia. Com horário na frase, segue a validação.
