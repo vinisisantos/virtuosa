@@ -109,16 +109,19 @@ export function recoverUnprovenBooking(context: AliceAutonomousContext, now: Dat
 }
 
 const schedulingTopic = /\b(?:agend\w*|marcar|remarc\w*|horarios?|horas?|avaliac\w*|datas?|quando|segunda|terca|quarta|quinta|sexta|sabados?|domingo|semana|manha|tarde|noite|hoje|amanha|periodo|dias?|vagas?|\d{1,2}\s*h\w*|\d{1,2}:\d{2}|\d{1,2}\/\d{1,2})\b/u;
+// "Bom dia" e "boa tarde" citam dia e período sem tratar da agenda.
+const greeting = /\b(?:bom\s+dia|boas?\s+(?:tarde|noite)s?)\b/gu;
 const otherQuestion = /\?|^(?:e |mas )?(?:como|onde|qual|quais|quanto|quantas?|quantos|o que|porque|por que|queria (?:saber|ver)|tem)\b/u;
 
 /** A pergunta de agenda só substitui a resposta quando a cliente está mesmo tratando da agenda. */
 export function repliesAboutScheduling(context: AliceAutonomousContext) {
   const lastTeam = context.messages.findLastIndex((message) => message.fromMe);
-  const pending = context.messages.slice(lastTeam + 1).filter((message) => !message.fromMe).map((message) => normalize(message.body).trim());
+  const pending = context.messages.slice(lastTeam + 1).filter((message) => !message.fromMe)
+    .map((message) => normalize(message.body).replace(greeting, " ").trim());
   if (pending.some((text) => schedulingTopic.test(text) || /\b(?:endereco|localizacao)\b/u.test(text))) return true;
   // Vale a última pergunta da equipe: "Qual região?" depois de citar a avaliação não é conversa de agenda.
   // Pedidos sem interrogação ("me confirme um único horário") valem pela mensagem inteira.
-  const team = normalize(context.messages[lastTeam]?.body || "");
+  const team = normalize(context.messages[lastTeam]?.body || "").replace(greeting, " ");
   const asked = team.match(/[^.!?\n]+\?/gu)?.at(-1) || team;
   return schedulingTopic.test(asked) && !pending.some((text) => otherQuestion.test(text));
 }
