@@ -5,6 +5,7 @@ import { administrativeTopics } from "@/lib/ai-assistant/autonomy/administrative
 import { osascoFacialOpening } from "../../facial-osasco.ts";
 import { explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { asksOtherProcedure } from "#lib/ai-assistant/sbc-other-procedure";
 import { osascoEvaluationInquiryReply } from "#lib/ai-assistant/autonomy/osasco-agenda";
 import { aliceWorkerCapacitySql } from "#lib/ai-assistant/autonomy/unit-window";
 import { ALICE_INSTANCE_IDS, ALICE_SBC_INSTANCE_IDS, aliceMayAttend, aliceOnlyInChosenConversations, autonomousUnit,
@@ -138,12 +139,14 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     const newCommercialQuestion = afterHandoff && source.type === "text"
       && Boolean(nextTopic || unit === "SBC" && AD_OPENING.test(source.body) || administrativeTopics([source.body]))
       && !classifyAliceHandoff({ unit, campaignName: nextTopic, incomingMessages: [source.body] });
+    const otherProcedure = afterHandoff && source.type === "text" && asksOtherProcedure(source.body)
+      && !classifyAliceHandoff({ unit, incomingMessages: [source.body] });
     if (unit === "SBC" && afterHandoff) {
       const priorTurn = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
         select: { sourceMessageId: true, status: true, error: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
       if (priorTurn && priorTurn.sourceMessageId !== source.id && ["needs_human", "failed"].includes(priorTurn.status)
         && (aliceCanContinueAfterSoftHandoff(priorTurn.error || "")
-          || priorTurn.error === "unsupported_procedure" && newCommercialQuestion)) {
+          || priorTurn.error === "unsupported_procedure" && (newCommercialQuestion || otherProcedure))) {
         const escalated = await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
         canResumeConversation = !escalated;
       } else if (priorTurn?.status === "needs_human" && priorTurn.error === "clinical_safety"

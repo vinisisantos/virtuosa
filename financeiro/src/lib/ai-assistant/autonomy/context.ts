@@ -24,6 +24,7 @@ import { quotedMessageContext } from "@/lib/ai-assistant/quoted-message";
 import { aliceMediaTextContext } from "@/lib/ai-assistant/autonomy/media-text";
 import { sbcChristmasLeadOffer, sbcChristmasOffer } from "@/lib/natal-sbc";
 import { isGenericCampaignName } from "@/lib/campaign-labels";
+import { fromFacialFillerAd, otherProcedureRequest } from "#lib/ai-assistant/sbc-other-procedure";
 import { pinkFridaySbcOffer } from "@/lib/pink-friday-sbc";
 import { arrivedFromIdentifiedAdToday, belongsToCurrentCampaign, explicitAliceTopic, latestAliceCampaignOpening } from "@/lib/ai-assistant/promotion-validity";
 
@@ -85,10 +86,13 @@ async function loadLegacyAliceContext(turn: AliceAutonomousTurn, database = pris
   const topic = subject && (unsupportedAliceProcedure(originCampaignName)
     || rows.some(m => !m.fromMe && m.timestamp < subject.timestamp && unsupportedAliceProcedure(m.body)))
     ? explicitAliceTopic(subject.body) : null;
-  const topicStart = topic ? subject?.timestamp : opening?.timestamp || facialSince;
-  const campaignName = topic || (facial ? opening?.name || OSASCO_FACIAL_OFFER : null) || christmasLead?.name
+  const adCampaignName = topic || (facial ? opening?.name || OSASCO_FACIAL_OFFER : null) || christmasLead?.name
     || (opening && (unit === "Osasco" || sameDayOpening || (christmasOpening && unclassified)) ? opening.name : originCampaignName);
-  const arrivedByAdToday = !topic && (sameDayOpening
+  // O preenchimento do rosto é da equipe em SBC. Quem veio por ele e pede outro procedimento da base é atendido sem oferta de origem.
+  const otherRequest = unit === "SBC" && fromFacialFillerAd(adCampaignName) ? otherProcedureRequest(messages.filter(isAliceTextInput)) : null;
+  const campaignName = otherRequest ? "Não identificada" : adCampaignName;
+  const topicStart = otherRequest?.timestamp || (topic ? subject?.timestamp : opening?.timestamp || facialSince);
+  const arrivedByAdToday = !topic && !otherRequest && (sameDayOpening
     || arrivedFromIdentifiedAdToday(matches.length === 1 ? matches[0] : undefined, originCampaignName, now));
   const crmName = matches.length === 1 ? normalizeAppointmentClientName(matches[0].name) : null;
   const resolveName = unit === "SBC" ? resolveSbcAliceContactName : resolveAiAssistantContactName;

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { aliceMayAttend } from "@/lib/ai-assistant/autonomy/unit-window";
 import { classifyAliceHandoff } from "@/lib/ai-assistant/safety";
+import { otherProcedureRequest } from "#lib/ai-assistant/sbc-other-procedure";
 import { aliceHealthHistoryRequiresHuman } from "@/lib/alice/fear-policy";
 
 const FINISHED = ["needs_human", "failed", "skipped"];
@@ -41,6 +42,15 @@ async function teamAnsweredHealthConcern(turn: { conversationId: string; sourceM
     && classifyAliceHandoff({ unit: turn.unit === "Osasco" ? "Osasco" : "SBC", incomingMessages: pending.map(message => message.body) }) !== "clinical_safety";
 }
 
+/** Em SBC, quem veio por um procedimento fora da base e agora pede outro que a Alice atende pode ser retomado. */
+async function asksSupportedProcedure(turn: { conversationId: string; unit: string }, tx: Prisma.TransactionClient) {
+  if (turn.unit !== "SBC") return false;
+  const recent = await tx.whatsAppMessage.findMany({ where: { conversationId: turn.conversationId, type: "text",
+    status: { notIn: ["deleted", "failed", "error"] } }, select: { fromMe: true, body: true, timestamp: true },
+    orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: 30 });
+  return otherProcedureRequest(recent.reverse()) !== null;
+}
+
 /**
  * O clique da equipe reabre qualquer mensagem encerrada sem envio, seja qual for o erro ou o número de tentativas.
  * Só roda por ação explícita e sob lockAliceQueue. A resposta barrada é descartada e a conversa é relida.
@@ -55,7 +65,8 @@ export async function reopenPendingAliceTurn(turnId: string, tx: Prisma.Transact
     || !Array.isArray(turn.providerMessageIds) || turn.providerMessageIds.length) return "uncertain_send";
   if (error === "customer_declined") return "declined";
   const healthAnswered = error === "clinical_safety" && await teamAnsweredHealthConcern(turn, tx);
-  if (TEAM_FIRST[error] && !healthAnswered) return TEAM_FIRST[error];
+  const supportedNow = error === "unsupported_procedure" && await asksSupportedProcedure(turn, tx);
+  if (TEAM_FIRST[error] && !healthAnswered && !supportedNow) return TEAM_FIRST[error];
   if (!FINISHED.includes(turn.status) || turn.claimToken) return "unknown";
   // A trava de envio compara a janela com a criação do turno: reabrir um de outra janela não responderia ninguém.
   if (!aliceMayAttend(turn.instanceId, now, turn.createdAt)) return "outside_window";
