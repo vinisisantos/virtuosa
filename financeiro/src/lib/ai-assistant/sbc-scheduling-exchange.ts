@@ -117,7 +117,7 @@ const periodPreference = `(?:${preference} )?${period}`;
 const negotiating = new RegExp(`^(?:(?:${preference} )?${day}|${periodPreference}(?: ${day})?|${day} ${periodPreference})$`, 'u');
 const periodOnChosenDay = /^(?:qual|que) (?:periodo|horario) (?:(?:fica|ficaria) melhor (?:para|pra) voce(?: (?:fazer|realizar) sua avaliacao)?|voce prefere)(?: (?:nesse|neste) dia)?$/u;
 const numericDate = /(?:(?:dia )?\d{1,2}\/\d{1,2}(?:\/\d{4})?|dia \d{1,2})/u.source;
-const onlyChosenDate = new RegExp(`^(?:(?:pode ser|prefiro|quero) )?(?:${day}(?: ${numericDate})?|${numericDate}|hoje|amanha)$`, 'u');
+const onlyChosenDate = new RegExp(`^(?:(?:pode ser|prefiro|quero) )?(?:${day}(?: ${numericDate})?|${numericDate}|hoje|hj|amanha)$`, 'u');
 const dateAndTime = (text: string) => /\b\d{1,2}\/\d{1,2}\b/u.test(text) && /\b\d{1,2}(?:h|:\d{2}|\s+horas?)/iu.test(text);
 const withdrewOffer = (text: string) => /\b(?:nao (?:tenho|temos|ha|existe\w*) mais|nao (?:esta|estao|e|sera).{0,20}disponiv\w*|indisponiv\w*|ja (?:foi preenchid\w*|preencheram)|cancelad\w*|fech(?:ou|ad\w*)|outro dia|outro horario|alterad\w*)\b/u.test(normalize(text));
 
@@ -241,8 +241,8 @@ type ExchangeOptions = { allowNameReply?: boolean; availableSlots?: readonly str
   allowDirectRequest?: boolean; allowNameLocationQuestion?: boolean; state?: SchedulingState | null };
 
 /** "Amanhã" vale a partir do dia em que a cliente escreveu, mesmo que a fila passe da meia-noite. */
-function spokenDateKey(replies: readonly Message[], now: Date) {
-  const relative = replies.findLast(message => /\b(?:hoje|amanha)\b/u.test(normalize(message.body)));
+export function spokenDateKey(replies: readonly Pick<Message, 'body' | 'timestamp'>[], now: Date) {
+  const relative = replies.findLast(message => /\b(?:hoje|hj|amanha)\b/u.test(normalize(message.body)));
   return saoPauloDateKey(relative?.timestamp || now);
 }
 

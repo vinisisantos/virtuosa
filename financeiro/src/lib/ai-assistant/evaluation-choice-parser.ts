@@ -139,7 +139,7 @@ export function chooseOfferedEvaluationSlot(offerBody: string, replyBody: string
   return choices.length === 1 && permitted.includes(choices[0]) ? choices[0] : null;
 }
 
-const relativeDayPattern = /\b(hoje|amanha)\b/gu;
+const relativeDayPattern = /\b(hoje|hj|amanha)\b/gu;
 const dayOfMonthPattern = /\bdia (\d{1,2})\b/gu;
 export function mentionsEvaluationDate(value: string) {
   const text = normalize(value);
@@ -224,7 +224,7 @@ export function readEvaluationRequest(selections: readonly string[], permitted: 
   }
   for (const day of text.matchAll(relativeDayPattern)) {
     if (!todayKey) return null;
-    const key = day[1] === 'hoje' ? todayKey : nextDateKey(todayKey);
+    const key = day[1] !== 'amanha' ? todayKey : nextDateKey(todayKey);
     if (!add(dateKeys.filter((candidate) => candidate === key))) return null;
   }
   for (const day of text.replace(datePattern, ' ').matchAll(dayOfMonthPattern)) {

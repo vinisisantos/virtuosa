@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { sbcSchedulingParts, type SbcSchedulingPrompt, type SchedulingReply } from "#lib/ai-assistant/sbc-scheduling-exchange";
+import { sbcSchedulingParts, spokenDateKey, type SbcSchedulingPrompt, type SchedulingReply } from "#lib/ai-assistant/sbc-scheduling-exchange";
 import { readEvaluationRequest } from "#lib/ai-assistant/evaluation-choice-parser";
 import { splitDirectEvaluationReplies } from "#lib/ai-assistant/evaluation-reply-segments";
 import { mergeSchedulingIntent, readSchedulingIntent, type SchedulingIntent, type SchedulingState }
@@ -73,7 +73,8 @@ export async function recordAliceSchedulingChoice(params: {
   const parsed = splitDirectEvaluationReplies(params.sbcPrompt
     ? sbcSchedulingParts(params.sbcPrompt.message, params.replies, current, params.sbcPrompt.now)
     : params.replies.map(reply => reply.body));
-  const choice = !parsed.blocked && readEvaluationRequest(parsed.selections, params.grid);
+  const choice = !parsed.blocked && readEvaluationRequest(parsed.selections, params.grid,
+    params.sbcPrompt && spokenDateKey(params.replies, params.sbcPrompt.now));
   if (!choice || choice.time && choice.time === parsed.rejectedTime) return current;
   const { period } = readSchedulingIntent(choice.text, params.grid);
   const read: SchedulingIntent = { dayKey: choice.dayKey, period, time: choice.time };

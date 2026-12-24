@@ -26,6 +26,12 @@ import { ALICE_AUTONOMY_WORKER_STATE_KEY } from "@/lib/ai-assistant/autonomy/sch
 import { ALICE_AUTONOMY_CONFIG_KEY, ALICE_AUTONOMY_INSTANCE_ID, ALICE_AUTONOMY_LEASE_MS, aliceAutonomyAvailableAt,
   ALICE_AUTONOMY_RECOVERY_WINDOW_MS, aliceAutonomyConversationEligible, aliceCanContinueAfterSoftHandoff, aliceRetryAttemptLimit } from "@/lib/ai-assistant/autonomy/policy";
 
+/** Frase pronta dos anúncios ("Vim pelo LIPO LASER 699,00, posso ter mais informações sobre isso?"). Texto a mais não conta. */
+const AD_OPENING = /^\s*(?:ol[aá]|oi)[!,. ]+(?:eu )?vim pel[oa] [^?!\n]{3,50}?\s*,\s*(?:e )?(?:posso ter|quero|gostaria de saber) mais (?:informa[cç][oõ]es)?(?: ?sobre isso)?\s*[?!.]*\s*$/iu;
+
+/** Paradas em que a Alice não conseguiu redigir ou concluir a resposta, sem assunto de saúde nem envio incerto. */
+const UNANSWERED_STOPS = new Set(["repeated_choice_clarification", "presentation_not_separable", "unproven_booking"]);
+
 export async function isAliceAutonomyActive(params: { conversationId: string; instanceId: string }, database = prisma) {
   if (!aliceMayAttend(params.instanceId)) return false;
   const config = await loadAliceAutonomyConfig(database, params.instanceId);
@@ -116,7 +122,7 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
     const nextTopic = afterHandoff && source.type === "text"
       ? latestAliceCampaignOpening([{ ...source, fromMe: false }], now, source.timestamp, unit)?.name || explicitAliceTopic(source.body) : null;
     const newCommercialQuestion = afterHandoff && source.type === "text"
-      && Boolean(nextTopic || administrativeTopics([source.body]))
+      && Boolean(nextTopic || unit === "SBC" && AD_OPENING.test(source.body) || administrativeTopics([source.body]))
       && !classifyAliceHandoff({ unit, campaignName: nextTopic, incomingMessages: [source.body] });
     if (unit === "SBC" && afterHandoff) {
       const priorTurn = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId },
@@ -151,6 +157,14 @@ export async function enqueueAliceTurnInTransaction(params: EnqueueAliceTurn, tx
           canResumeConversation = !selectSbcSchedulingExchange(history.reverse());
         }
       }
+    }
+    if (unit === "SBC" && newCommercialQuestion && !canResumeConversation) {
+      // Voltar por outro anúncio ou perguntar valor abre um assunto novo. Uma parada antiga da própria Alice,
+      // sem nada enviado, não pode calar esse retorno. Quem a equipe assumiu continua em "human-takeover".
+      const stopped = await tx.aliceAutonomousTurn.findFirst({ where: { conversationId: params.conversationId, instanceId: params.instanceId,
+        status: { in: ["needs_human", "failed"] } }, select: { sourceMessageId: true, error: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+      canResumeConversation = Boolean(stopped && stopped.sourceMessageId !== source.id && UNANSWERED_STOPS.has(stopped.error || ""))
+        && !await tx.leadMemory.findFirst({ where: { conversationId: params.conversationId, unidade: "SBC", escalarHumano: true }, select: { id: true } });
     }
     if (unit === "SBC" && afterHandoff && !canResumeConversation && conversation.aiModeUpdatedAt) {
       canResumeConversation = await canResumeAfterPresenceRequest(tx, { conversationId: params.conversationId,

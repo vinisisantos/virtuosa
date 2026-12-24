@@ -11,7 +11,7 @@ export const evaluationTemporalReference = new RegExp([
   String.raw`\b\d{1,2}\/\d{1,2}\b`,
   clockPattern.source,
   String.raw`\b(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?\b`,
-  String.raw`\b(?:manha|tarde|noite|primeiro horario|hoje|amanha)\b`,
+  String.raw`\b(?:manha|tarde|noite|primeiro horario|hoje|hj|amanha)\b`,
 ].join('|'), 'u');
 // Resposta curta a uma oferta, como "11" ou "ss, sexta 11"; o horário só vale se coincidir com a oferta.
 const bareHourSelection = /^(?:(?:ss|sim|ok|pode ser|pode)[,\s]+)?(?:(?:(?:na|no)\s+)?(?:segunda|terca|quarta|quinta|sexta|sabado)(?: ?feira)?[,\s]+)?(?:(?:as|a)\s+)?\d{1,2}$/u;
